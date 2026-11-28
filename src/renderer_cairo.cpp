@@ -161,28 +161,64 @@ void RendererCairo::visit(const Text* t_text)
   }
   cairo_save(cr);
 
-  cairo_select_font_face(
-      cr, t_text->text.font_family.c_str(),
-      t_text->text.italic ? CAIRO_FONT_SLANT_ITALIC : CAIRO_FONT_SLANT_NORMAL,
-      (t_text->text.weight >= 700) ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-  cairo_set_font_size(cr, t_text->text.fontsize);
+  // Pieces of the string with the family that draws them: the toy font API
+  // has no glyph fallback of its own.
+  struct Piece
+  {
+    std::string str;
+    const std::string* family;
+  };
+
+  std::vector<Piece> pieces;
+  const auto& str = t_text->str;
+  std::size_t pos = 0;
+  for (const auto& run : t_text->text.fallback)
+  {
+    if (run.begin > pos)
+    {
+      pieces.push_back({str.substr(pos, run.begin - pos), &t_text->text.font_family});
+    }
+    pieces.push_back({str.substr(run.begin, run.end - run.begin), &run.font_family});
+    pos = run.end;
+  }
+  if (pos < str.size() || pieces.empty())
+  {
+    pieces.push_back({str.substr(pos), &t_text->text.font_family});
+  }
+
+  const auto slant =
+      t_text->text.italic ? CAIRO_FONT_SLANT_ITALIC : CAIRO_FONT_SLANT_NORMAL;
+  const auto weight =
+      (t_text->text.weight >= 700) ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL;
+  const auto select = [&](const Piece& p)
+  {
+    cairo_select_font_face(cr, p.family->c_str(), slant, weight);
+    cairo_set_font_size(cr, t_text->text.fontsize);
+  };
 
   cairo_move_to(cr, t_text->pos.x, t_text->pos.y);
-  if (t_text->hadj != 0.0 || t_text->rot != 0.0)
+  if (t_text->rot != 0.0)
   {
-    cairo_text_extents_t te;
-    cairo_text_extents(cr, t_text->str.c_str(), &te);
-    if (t_text->rot != 0.0)
+    cairo_rotate(cr, -t_text->rot / 180.0 * MATH_PI);
+  }
+  if (t_text->hadj != 0.0)
+  {
+    double advance = 0;
+    for (const auto& p : pieces)
     {
-      cairo_rotate(cr, -t_text->rot / 180.0 * MATH_PI);
+      select(p);
+      cairo_text_extents_t te;
+      cairo_text_extents(cr, p.str.c_str(), &te);
+      advance += te.x_advance;
     }
-    if (t_text->hadj != 0.0)
-    {
-      cairo_rel_move_to(cr, -te.x_advance * t_text->hadj, 0);
-    }
+    cairo_rel_move_to(cr, -advance * t_text->hadj, 0);
   }
   set_color(cr, t_text->col);
-  cairo_show_text(cr, t_text->str.c_str());
+  for (const auto& p : pieces)
+  {
+    select(p);
+    cairo_show_text(cr, p.str.c_str());
+  }
 
   cairo_restore(cr);
 }

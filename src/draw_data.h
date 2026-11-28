@@ -143,6 +143,14 @@ struct LineInfo
   double lmitre;
 };
 
+// Byte range of a text string that the main font cannot draw.
+struct FontRun
+{
+  std::size_t begin;
+  std::size_t end;
+  std::string font_family;
+};
+
 struct TextInfo
 {
   int weight;
@@ -153,6 +161,8 @@ struct TextInfo
   double txtwidth_px;
   // CSS generic family to fall back on, may be empty
   std::string font_generic;
+  // Ranges to draw with a fallback font (renderers without font fallback)
+  std::vector<FontRun> fallback;
 };
 
 // Draw calls

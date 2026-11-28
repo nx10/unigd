@@ -1,11 +1,14 @@
 
 #include "unigd_dev.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 #include <cpp11/as.hpp>
 #include <cpp11/doubles.hpp>
@@ -477,6 +480,78 @@ void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEconte
                                         gvertex<double>{x2, y2}));
 }
 
+// Family of the font systemfonts falls back to for one character, empty if
+// the font itself has the glyph. Cached per font and character.
+static const std::string& fallback_family(const FontCacheEntry& t_font,
+                                          const std::string& t_char)
+{
+  static std::unordered_map<std::string, std::string> cache;
+  std::string key = fmt::format("{}\n{}\n{}", t_font.file, t_font.index, t_char);
+  auto it = cache.find(key);
+  if (it != cache.end())
+  {
+    return it->second;
+  }
+  std::string family;
+  const FontSettings fb =
+      get_fallback(t_char.c_str(), t_font.file.c_str(), static_cast<int>(t_font.index));
+  if (fb.file[0] != '\0' && (t_font.file != fb.file || t_font.index != fb.index))
+  {
+    char buf[100];
+    if (get_font_family(fb.file, static_cast<int>(fb.index), buf, 100))
+    {
+      family = std::string(buf, strnlen(buf, 100));
+    }
+  }
+  return cache.emplace(std::move(key), std::move(family)).first->second;
+}
+
+// Byte ranges of a UTF-8 string that need a fallback font. ASCII is assumed
+// to be covered by the main font.
+static std::vector<renderers::FontRun> fallback_runs(const FontCacheEntry& t_font,
+                                                     const char* t_str)
+{
+  std::vector<renderers::FontRun> runs;
+  const std::size_t n = std::strlen(t_str);
+  std::size_t i = 0;
+  while (i < n)
+  {
+    const auto lead = static_cast<unsigned char>(t_str[i]);
+    std::size_t len = 1;
+    if (lead >= 0xF0)
+    {
+      len = 4;
+    }
+    else if (lead >= 0xE0)
+    {
+      len = 3;
+    }
+    else if (lead >= 0xC0)
+    {
+      len = 2;
+    }
+    len = std::min(len, n - i);
+    if (lead >= 0x80)
+    {
+      const std::string ch(t_str + i, len);
+      const auto& family = fallback_family(t_font, ch);
+      if (!family.empty())
+      {
+        if (!runs.empty() && runs.back().end == i && runs.back().font_family == family)
+        {
+          runs.back().end = i + len;
+        }
+        else
+        {
+          runs.push_back({i, i + len, family});
+        }
+      }
+    }
+    i += len;
+  }
+  return runs;
+}
+
 void unigd_device::dev_text(double x, double y, const char* str, double rot, double hadj,
                             pGEcontext gc, pDevDesc dd)
 {
@@ -486,7 +561,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
       gc->col, gvertex<double>{x, y}, str, rot, hadj,
       renderers::TextInfo{font.weight, font.features_css, font.name, gc->cex * gc->ps,
                           is_italic(gc->fontface), dev_strWidth(str, gc, dd),
-                          font.generic}));
+                          font.generic, fallback_runs(font, str)}));
 }
 
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
