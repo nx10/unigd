@@ -403,6 +403,11 @@ test_that("the API revision is read from info()", {
   expect_equal(unigd_test_api_revision_(), 1L)
 })
 
+test_that("tasks queued while R thread tasks run wait for the next round", {
+  # Clients that keep queuing tasks must not keep R from running its code.
+  expect_equal(unigd_test_task_batches_(3), 1:3)
+})
+
 test_that("replaying, removing or clearing from code a replay runs is an error", {
   ugd(width = 400, height = 300)
   on.exit(dev.off())

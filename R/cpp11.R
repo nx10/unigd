@@ -88,6 +88,10 @@ unigd_test_state_changes_ <- function() {
   .Call(`_unigd_unigd_test_state_changes_`)
 }
 
+unigd_test_task_batches_ <- function(n) {
+  .Call(`_unigd_unigd_test_task_batches_`, n)
+}
+
 unigd_test_api_revision_ <- function() {
   .Call(`_unigd_unigd_test_api_revision_`)
 }

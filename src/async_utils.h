@@ -78,6 +78,12 @@ class threadsafe_queue
     return res;
   }
 
+  std::size_t size() const
+  {
+    std::lock_guard<std::mutex> lk(mut);
+    return data_queue.size();
+  }
+
   bool empty() const
   {
     std::lock_guard<std::mutex> lk(mut);

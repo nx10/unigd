@@ -8,6 +8,7 @@
 #include <thread>
 
 #include <cpp11/function.hpp>
+#include <cpp11/integers.hpp>
 #include <cpp11/list.hpp>
 #define R_NO_REMAP
 #include <R_ext/GraphicsEngine.h>
@@ -441,6 +442,45 @@ cpp11::list unigd_test_callback_detach_();
 [[cpp11::register]] int unigd_test_state_changes_()
 {
   return state_changes;
+}
+
+namespace
+{
+// Counts its run and queues the next one, `left` in all.
+struct chain_task
+{
+  std::shared_ptr<int> count;
+  int left;
+
+  void operator()()
+  {
+    ++*count;
+    if (left > 1)
+    {
+      unigd::async::r_thread(chain_task{count, left - 1});
+    }
+  }
+};
+}  // namespace
+
+// Queues a task that queues the next one (`n` in all), then runs the queued
+// tasks `n` times. Returns how many of them had run after each time: tasks
+// queued by a running task wait for the next time.
+[[cpp11::register]] cpp11::integers unigd_test_task_batches_(int n)
+{
+  cpp11::writable::integers runs;
+  if (n <= 0)
+  {
+    return runs;
+  }
+  auto count = std::make_shared<int>(0);
+  unigd::async::r_thread(chain_task{count, n});
+  for (int i = 0; i < n; ++i)
+  {
+    unigd::async::run_queued_tasks();
+    runs.push_back(*count);
+  }
+  return runs;
 }
 
 // unigd_api_v1_revision() as a LinkingTo client sees it.

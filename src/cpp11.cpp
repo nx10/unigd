@@ -166,6 +166,13 @@ extern "C" SEXP _unigd_unigd_test_state_changes_() {
   END_CPP11
 }
 // unigd_test.cpp
+cpp11::integers unigd_test_task_batches_(int n);
+extern "C" SEXP _unigd_unigd_test_task_batches_(SEXP n) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_task_batches_(cpp11::as_cpp<cpp11::decay_t<int>>(n)));
+  END_CPP11
+}
+// unigd_test.cpp
 int unigd_test_api_revision_();
 extern "C" SEXP _unigd_unigd_test_api_revision_() {
   BEGIN_CPP11
@@ -196,6 +203,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_callback_detach_",     (DL_FUNC) &_unigd_unigd_test_callback_detach_,     0},
     {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
     {"_unigd_unigd_test_state_changes_",       (DL_FUNC) &_unigd_unigd_test_state_changes_,       0},
+    {"_unigd_unigd_test_task_batches_",        (DL_FUNC) &_unigd_unigd_test_task_batches_,        1},
     {"_unigd_unigd_toplevel_",                 (DL_FUNC) &_unigd_unigd_toplevel_,                 0},
     {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      6},
     {NULL, NULL, 0}

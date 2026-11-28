@@ -39,10 +39,12 @@ inline void r_print_error(const char* message)
   REprintf("Error (unigd IPC): %s\n", message);
 }
 
+// Runs the tasks queued so far. Later ones wait for their notification, so
+// R gets control back even while clients keep queuing tasks.
 inline void process_tasks()
 {
   function_wrapper task;
-  while (work_queue.try_pop(task))
+  for (auto n = work_queue.size(); n > 0 && work_queue.try_pop(task); --n)
   {
     task.call();
   }
