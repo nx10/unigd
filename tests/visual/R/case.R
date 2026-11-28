@@ -5,13 +5,6 @@
 cairo_ids <- c("png", "png-base64", "tiff", "pdf", "ps", "eps")
 svg_ids <- c("svg", "svgp", "svgz", "svgzp")
 
-# The one size mismatch with a known cause: both dimensions scaled by
-# 72 / 72.27, give or take a pixel of rounding.
-tikz_units_bug <- "TikZ uses TeX points (1/72.27 in), not 1/72 in"
-tikz_units_size <- function(v) {
-  abs(v$out_w - v$ref_w * 72 / 72.27) <= 1 && abs(v$out_h - v$ref_h * 72 / 72.27) <= 1
-}
-
 # Severity used for baselines: a higher rank is worse.
 status_rank <- c(ok = 0, minor = 1, warn = 1, unsupported = 1, diff = 2, fail = 2,
                  size = 2, error = 3, skipped = 3, missing = 3)
@@ -192,9 +185,6 @@ run_case <- function(case, cfg) {
             v[c("score", "bad_px", "mean", "blob", "sharp")]
           row$content <- content_status(case, v, cfg)
           row$status <- if (v$size_ok) row$content else "size"
-          if (!v$size_ok && col$renderer == "tikz" && tikz_units_size(v)) {
-            row$known <- add_known(row$known, tikz_units_bug)
-          }
           row$note <- join(c(r$value$note, v$note))
           row$output <- rel(out_png)
           row$diff <- rel(diff_png)

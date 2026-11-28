@@ -75,8 +75,7 @@ visual_cases <- list(
       segments(0.05, y + 0.06, 0.95, y + 0.06, lty = "dashed", lwd = lwds[i])
       segments(0.05, y - 0.06, 0.95, y - 0.06, lty = "dotdash", lwd = lwds[i])
     }
-  }, known = list(tikz = "dash lengths not scaled by lwd"),
-  desc = "Dash patterns must scale with line width."),
+  }, desc = "Dash patterns must scale with line width."),
 
   vcase("lines_lwd", "lines", function() {
     canvas()
@@ -198,8 +197,7 @@ visual_cases <- list(
     path2(0.82, "winding", TRUE)
     text(c(0.18, 0.5, 0.82), 0.15, c("winding", "evenodd", "winding rev"),
          cex = 0.8)
-  }, known = list(tikz = "evenodd ignored"),
-  strings = c("winding", "evenodd", "winding rev"),
+  }, strings = c("winding", "evenodd", "winding rev"),
   desc = "Paths with holes: only the middle shape (evenodd, same direction) and the right one show a hole."),
 
   vcase("path_rings", "shapes", function() {
@@ -211,8 +209,7 @@ visual_cases <- list(
     ys <- unlist(lapply(r, function(p) c(p$y, NA)))
     polypath(xs[-length(xs)], ys[-length(ys)], col = "steelblue",
              border = "navy", rule = "evenodd")
-  }, known = list(tikz = "evenodd ignored"),
-  desc = "Four concentric rings with evenodd: alternating filled bands."),
+  }, desc = "Four concentric rings with evenodd: alternating filled bands."),
 
   # ---- Points ----------------------------------------------------------
 
@@ -244,8 +241,7 @@ visual_cases <- list(
     }
     rect(0.1, 0.05, 0.9, 0.95, border = adjustcolor("blue", 0.4), lwd = 12,
          col = NA)
-  }, known = list(tikz = "stroke alpha written as fill opacity"),
-  desc = "Semi-transparent strokes over stripes."),
+  }, desc = "Semi-transparent strokes over stripes."),
 
   vcase("alpha_fill", "alpha", function() {
     canvas()
@@ -291,8 +287,7 @@ visual_cases <- list(
       text(x, 0.5, paste0("rot", angles[i]), srt = angles[i], adj = c(0, 0),
            cex = 1.3)
     }
-  }, known = list(tikz = "negative rotation dropped"),
-  strings = paste0("rot", c(-90, -45, -30, 0, 30, 45, 90, 180)),
+  }, strings = paste0("rot", c(-90, -45, -30, 0, 30, 45, 90, 180)),
   desc = "Text rotated at positive and negative angles around the red anchor."),
 
   vcase("text_hadj", "text", function() {
@@ -347,8 +342,7 @@ visual_cases <- list(
            "hash # under _ braces { }",
            "a~b^c\\d")
     for (i in seq_along(s)) text(0.05, 1 - i / 6, s[i], adj = c(0, 0.5))
-  }, known = list(tikz = "\\textasciitilde etc. unterminated"),
-  strings = c("quotes: 'single' \"double\" `back`", "slash \\ tilde ~ caret ^",
+  }, strings = c("quotes: 'single' \"double\" `back`", "slash \\ tilde ~ caret ^",
               "amp & lt < gt > pct % dollar $", "hash # under _ braces { }",
               "a~b^c\\d"),
   desc = "Characters that need escaping in SVG, JSON and LaTeX."),
@@ -539,7 +533,7 @@ visual_cases <- list(
     unigd::ugd_test_pattern()
   }, known = list(cairo = "rotation pivot is top-left",
                   `svg*` = "rotation pivot is top-left",
-                  tikz = "rasters not supported; evenodd ignored; stroke alpha written as fill opacity"),
+                  tikz = "rasters not supported"),
   width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),
 
   # ---- Pages -----------------------------------------------------------

@@ -34,13 +34,13 @@ static inline void write_tex_escaped(fmt::memory_buffer& os, const std::string& 
         fmt::format_to(std::back_inserter(os), "\\}}");
         break;
       case '~':
-        fmt::format_to(std::back_inserter(os), "\\textasciitilde");
+        fmt::format_to(std::back_inserter(os), "\\textasciitilde{{}}");
         break;
       case '^':
-        fmt::format_to(std::back_inserter(os), "\\textasciicircum");
+        fmt::format_to(std::back_inserter(os), "\\textasciicircum{{}}");
         break;
       case '\\':
-        fmt::format_to(std::back_inserter(os), "\\textbackslash");
+        fmt::format_to(std::back_inserter(os), "\\textbackslash{{}}");
         break;
       default:
         fmt::format_to(std::back_inserter(os), "{}", c);
@@ -73,7 +73,7 @@ static inline void tex_fill_or_omit(fmt::memory_buffer& os, color_t col)
 static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
 {
   // 1 lwd = 1/96", but units in rest of document are 1/72"
-  fmt::format_to(std::back_inserter(os), "line width={:.2f}pt", line.lwd / 96.0 * 72);
+  fmt::format_to(std::back_inserter(os), "line width={:.2f}bp", line.lwd / 96.0 * 72);
 
   if (line.col != color::rgba(0, 0, 0, 255))
   {
@@ -88,7 +88,7 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
       tex_xcolor_rgb(os, line.col);
       if (alpha != 255)
       {
-        fmt::format_to(std::back_inserter(os), ",fill opacity={:.2f}", alpha / 255.0);
+        fmt::format_to(std::back_inserter(os), ",draw opacity={:.2f}", alpha / 255.0);
       }
     }
   }
@@ -101,27 +101,30 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
     case LineInfo::LTY::SOLID:  // default svg setting, so don't need to write out
       break;
     default:
+    {
       // For details
       // https://github.com/wch/r-source/blob/trunk/src/include/R_ext/GraphicsEngine.h#L337
-      fmt::format_to(std::back_inserter(os), ",dash pattern=on {}", lty & 15);
+      // Dash lengths scale with lwd (not below 1), like R's cairo devices.
+      const double unit = ((line.lwd > 1) ? line.lwd : 1) / 96.0 * 72;
+      fmt::format_to(std::back_inserter(os), ",dash pattern=on {:.2f}bp",
+                     (lty & 15) * unit);
       lty = lty >> 4;
       // Remaining numbers
       for (int i = 1; i < 8 && lty & 15; i++)
       {
-        fmt::format_to(std::back_inserter(os), " {} {}", (i % 2 == 0) ? "on" : "off",
-                       lty & 15);
+        fmt::format_to(std::back_inserter(os), " {} {:.2f}bp",
+                       (i % 2 == 0) ? "on" : "off", (lty & 15) * unit);
         lty = lty >> 4;
       }
       break;
+    }
   }
 
-  // Set line end shape
+  // Set line end shape (round is the picture default)
   switch (line.lend)
   {
-    case LineInfo::GC_ROUND_CAP:
-      fmt::format_to(std::back_inserter(os), ",line cap=round");
-      break;
     case LineInfo::GC_BUTT_CAP:
+      fmt::format_to(std::back_inserter(os), ",line cap=butt");
       break;
     case LineInfo::GC_SQUARE_CAP:
       fmt::format_to(std::back_inserter(os), ",line cap=rect");
@@ -130,16 +133,14 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
       break;
   }
 
-  // Set line join shape
+  // Set line join shape (round is the picture default)
   switch (line.ljoin)
   {
-    case LineInfo::GC_ROUND_JOIN:
-      fmt::format_to(std::back_inserter(os), ",line join=round");
-      break;
     case LineInfo::GC_BEVEL_JOIN:
       fmt::format_to(std::back_inserter(os), ",line join=bevel");
       break;
     case LineInfo::GC_MITRE_JOIN:
+      fmt::format_to(std::back_inserter(os), ",line join=miter");
       if (std::fabs(line.lmitre - 10.0) > 1e-3)
       {
         fmt::format_to(std::back_inserter(os), ",miter limit={:.2f}", line.lmitre);
@@ -164,10 +165,11 @@ void RendererTikZ::get_data(const uint8_t** t_buf, size_t* t_size) const
 
 void RendererTikZ::page(const Page& t_page)
 {
-  fmt::format_to(std::back_inserter(os),
-                 R""(\begin{{tikzpicture}}[x=1pt,y=-1pt,scale={:.2f}])""
-                 "\n",
-                 m_scale);
+  fmt::format_to(
+      std::back_inserter(os),
+      R""(\begin{{tikzpicture}}[x=1bp,y=-1bp,scale={:.2f},line cap=round,line join=round])""
+      "\n",
+      m_scale);
 
   auto bg_alpha = color::alpha(t_page.fill);
   if (bg_alpha != 0)
@@ -242,7 +244,7 @@ void RendererTikZ::visit(const Text* t_text)
                    color::alpha(t_text->col) / 255.0);
   }
 
-  if (t_text->rot > 0)
+  if (t_text->rot != 0)
   {
     fmt::format_to(std::back_inserter(os), R""(,rotate={:.2f})"", t_text->rot);
   }
@@ -264,7 +266,7 @@ void RendererTikZ::visit(const Text* t_text)
 
   fmt::format_to(
       std::back_inserter(os),
-      R""(,inner sep=0pt, outer sep=0pt, scale={:.2f}] at ({:.2f},{:.2f}) {{\fontsize{{{:.2f}}}{{\baselineskip}}\selectfont )"",
+      R""(,inner sep=0pt, outer sep=0pt, scale={:.2f}] at ({:.2f},{:.2f}) {{\fontsize{{{:.2f}bp}}{{\baselineskip}}\selectfont )"",
       m_scale, t_text->pos.x, t_text->pos.y, t_text->text.fontsize);
   write_tex_escaped(os, t_text->str);
   fmt::format_to(std::back_inserter(os), R""(}};)"");
@@ -319,6 +321,10 @@ void RendererTikZ::visit(const Polygon* t_polygon)
 void RendererTikZ::visit(const Path* t_path)
 {
   fmt::format_to(std::back_inserter(os), R""(\draw[)"");
+  if (!t_path->winding)
+  {
+    fmt::format_to(std::back_inserter(os), "even odd rule,");
+  }
   tex_fill_or_omit(os, t_path->fill);
   tex_lineinfo(os, t_path->line);
   fmt::format_to(std::back_inserter(os), R""(] )"");

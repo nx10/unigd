@@ -110,3 +110,65 @@ test_that("meta output is valid JSON", {
   expect_equal(doc$draw_calls, 1)
 })
 
+
+tikz_lines <- function(code, ...) {
+  strsplit(render_as("tikz", code, ...), "\n", fixed = TRUE)[[1]]
+}
+
+test_that("TikZ uses big points and round caps and joins by default", {
+  s <- tikz_lines({
+    plot.new()
+    lines(c(0, 1), c(0.5, 0.5))
+    lines(c(0, 1), c(0.2, 0.2), lend = "butt", ljoin = "mitre")
+  })
+  expect_match(s[1], "x=1bp,y=-1bp", fixed = TRUE)
+  expect_match(s[1], "line cap=round,line join=round", fixed = TRUE)
+  draws <- grep("^\\\\draw\\[line width", s, value = TRUE)
+  expect_false(any(grepl("line cap=round|line join=round", draws)))
+  expect_true(any(grepl("line cap=butt,line join=miter", draws, fixed = TRUE)))
+})
+
+test_that("TikZ escapes special characters", {
+  s <- render_as("tikz", {
+    plot.new()
+    text(0.5, 0.5, "a~b^c\\d")
+  })
+  expect_match(s, "a\\textasciitilde{}b\\textasciicircum{}c\\textbackslash{}d",
+               fixed = TRUE)
+})
+
+test_that("TikZ keeps negative rotation", {
+  s <- render_as("tikz", {
+    plot.new()
+    text(0.5, 0.5, "a", srt = -45)
+  })
+  expect_match(s, "rotate=-45.00", fixed = TRUE)
+})
+
+test_that("TikZ stroke alpha is draw opacity", {
+  s <- render_as("tikz", {
+    plot.new()
+    lines(c(0, 1), c(0.5, 0.5), col = "#FF000080")
+  })
+  expect_match(s, "draw opacity=0.50", fixed = TRUE)
+  expect_false(grepl("fill opacity", s, fixed = TRUE))
+})
+
+test_that("TikZ paths use the fill rule", {
+  s <- render_as("tikz", {
+    plot.new()
+    polypath(c(0.1, 0.9, 0.9, 0.1, NA, 0.3, 0.7, 0.7, 0.3),
+             c(0.1, 0.1, 0.9, 0.9, NA, 0.3, 0.3, 0.7, 0.7),
+             col = "red", rule = "evenodd")
+  })
+  expect_match(s, "\\draw[even odd rule,", fixed = TRUE)
+})
+
+test_that("TikZ dash lengths scale with lwd", {
+  s <- render_as("tikz", {
+    plot.new()
+    lines(c(0, 1), c(0.5, 0.5), lty = "dashed", lwd = 2)
+  })
+  expect_match(s, "dash pattern=on 6.00bp off 6.00bp", fixed = TRUE)
+})
+
