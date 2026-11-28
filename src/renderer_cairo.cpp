@@ -135,15 +135,29 @@ cairo_pattern_t* RendererCairo::create_pattern(const Pattern& t_pattern)
       {
         return nullptr;
       }
-      // The tile is drawn to fill the group surface (of the surface's size, as
-      // no clip is set yet), which the pattern then maps back to the tile.
+      // The tile is drawn on a surface of its own at the output's resolution,
+      // scaled to fill it exactly (as R's Cairo device fills a group the size
+      // of the window), and the pattern maps the surface back to the tile.
+      const auto side = [&](double t_len)
+      {
+        return static_cast<int>(
+            std::min(std::max(std::ceil(t_len * m_scale), 1.0), double{max_image_side}));
+      };
+      const int w = side(tile.width);
+      const int h = side(tile.height);
       cairo_matrix_t tm;
-      cairo_matrix_init_scale(&tm, m_width / tile.width, m_height / tile.height);
+      cairo_matrix_init_scale(&tm, w / tile.width, h / tile.height);
       cairo_matrix_translate(&tm, -tile.x, -tile.y);
-      cairo_push_group(cr);
+      cairo_surface_t* target = cairo_surface_create_similar(
+          cairo_get_target(cr), CAIRO_CONTENT_COLOR_ALPHA, w, h);
+      cairo_t* outer = cr;
+      cr = cairo_create(target);
       cairo_set_matrix(cr, &tm);
       render_page(t_pattern.content.get());
-      pattern = cairo_pop_group(cr);
+      cairo_destroy(cr);
+      cr = outer;
+      pattern = cairo_pattern_create_for_surface(target);
+      cairo_surface_destroy(target);
       cairo_pattern_set_matrix(pattern, &tm);
       break;
     }
@@ -209,7 +223,6 @@ bool RendererCairo::set_fill(color_t t_fill, const Pattern* t_pattern)
 
 void RendererCairo::render_page(const Page* t_page)
 {
-  // Groups take the extents of the clip, so before the page clips.
   create_patterns(t_page->dcs);
 
   if (!color::transparent(t_page->fill))
@@ -599,16 +612,7 @@ static bool vector_size(const Page& t_page, double t_scale)
 
 bool RendererCairo::draw(const Page& t_page, double t_scale)
 {
-  if (cairo_surface_get_type(surface) == CAIRO_SURFACE_TYPE_IMAGE)
-  {
-    m_width = cairo_image_surface_get_width(surface);
-    m_height = cairo_image_surface_get_height(surface);
-  }
-  else
-  {
-    m_width = t_page.size.x * t_scale;
-    m_height = t_page.size.y * t_scale;
-  }
+  m_scale = t_scale;
   cr = cairo_create(surface);
   cairo_scale(cr, t_scale, t_scale);
   render_page(&t_page);

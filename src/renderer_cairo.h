@@ -42,9 +42,8 @@ class RendererCairo : public draw_call_visitor
   // Cairo patterns of the patterns the page uses (null if one can not be
   // drawn), created before drawing.
   std::unordered_map<const Pattern*, cairo_pattern_t*> m_patterns;
-  // Size of the surface in device units.
-  double m_width{0};
-  double m_height{0};
+  // Device units per point.
+  double m_scale{1};
 
   void create_patterns(const DrawStream& t_dcs);
   cairo_pattern_t* create_pattern(const Pattern& t_pattern);

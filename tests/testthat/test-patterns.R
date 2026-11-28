@@ -128,6 +128,77 @@ test_that("an error in a tiling pattern keeps the page drawing", {
   expect_null(doc$patterns)
 })
 
+test_that("a tiling pattern error at top level drops the failed drawing", {
+  # R cleans up (GEonExit) before the C++ frames of the tile unwind; run in a
+  # script so the error reaches top level.
+  skip_on_cran()
+  skip_if_not_installed("jsonlite")
+  script <- tempfile(fileext = ".R")
+  on.exit(unlink(script))
+  writeLines(c(
+    "options(catch.script.errors = TRUE)",
+    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")),
+    "library(unigd)",
+    "ugd(width = 300, height = 200)",
+    "d <- dev.cur()",
+    "grid::grid.newpage()",
+    "n <- 0",
+    "registerS3method('drawDetails', 'unigd_tile_fail', function(x, recording) {",
+    "  n <<- n + 1",
+    "  grid::grid.circle(r = 0.1)",
+    "  if (n >= 2) stop('tile failed')",
+    "}, envir = asNamespace('grid'))",
+    "# the first rect is drawn before the second one's pattern fails",
+    "grid::grid.rect(x = c(0.25, 0.75), width = 0.4, gp = grid::gpar(",
+    "  fill = grid::pattern(grid::grob(cl = 'unigd_tile_fail'), group = FALSE)))",
+    "{",
+    "  unigd:::unigd_test_call_start_(d, 'render', 333, 222)",
+    "  unigd:::unigd_test_call_poll_(3000)",
+    "  r <- unigd:::unigd_test_call_finish_()",
+    "}",
+    "cat('served', grepl('width=\"333.00\"', r$output, fixed = TRUE), '\\n')",
+    "grid::grid.circle(r = 0.05)",
+    "types <- function(...) vapply(jsonlite::fromJSON(ugd_render(as = 'json', ...),",
+    "  simplifyVector = FALSE)$draw_calls, function(d) d$type, '')",
+    "cat('page', types(), '\\n')",
+    "cat('replay', types(width = 333, height = 222), '\\n')"
+  ), script)
+  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script),
+                                  stdout = TRUE, stderr = TRUE))
+  line <- function(key) {
+    l <- grep(paste0("^", key, " "), out, value = TRUE)
+    if (length(l) == 0) return(NA_character_)
+    trimws(sub(paste0("^", key, " "), "", l[1]))
+  }
+  expect_match(paste(out, collapse = "\n"), "tile failed", fixed = TRUE)
+  # not busy: a client render right after the error replays at its size
+  expect_equal(line("served"), "TRUE")
+  # the page matches its replay
+  expect_equal(line("page"), "circle")
+  expect_equal(line("replay"), "circle")
+})
+
+test_that("Cairo vector tiles repeat at the tile size on fractional pages", {
+  skip_if_not("pdf" %in% ugd_renderers()$id)
+  ugd(width = 300.3, height = 225.3)
+  on.exit(dev.off())
+  grid::grid.newpage()
+  grid::grid.rect(gp = grid::gpar(fill = grid::pattern(
+    grid::circleGrob(r = 0.3), width = grid::unit(20, "bigpts"),
+    height = grid::unit(15, "bigpts"), extend = "repeat")))
+  raw <- ugd_render(as = "pdf")
+  pdf <- rawToChar(raw[raw != as.raw(0)])
+  Encoding(pdf) <- "bytes"
+  num <- function(re) {
+    as.numeric(regmatches(pdf, regexec(re, pdf, useBytes = TRUE))[[1]][-1])
+  }
+  xstep <- num("/XStep ([0-9.]+)")
+  ystep <- num("/YStep ([0-9.]+)")
+  m <- num("/Matrix \\[ ([-0-9.]+) [-0-9.]+ [-0-9.]+ ([-0-9.]+)")
+  expect_equal(xstep * abs(m[1]), 20, tolerance = 1e-6)
+  expect_equal(ystep * abs(m[2]), 15, tolerance = 1e-6)
+})
+
 test_that("plots without patterns have no pattern output", {
   skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)

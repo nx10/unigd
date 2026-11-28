@@ -208,12 +208,15 @@ Shapes can be filled with linear and radial gradients and with tiling
 patterns (`grid::linearGradient()`, `grid::radialGradient()` and
 `grid::pattern()`, R >= 4.1), as in R's Cairo-based devices. The SVG and Cairo
 renderers (PNG, TIFF, PDF, PS, EPS) draw them with every extend mode (`"pad"`,
-`"repeat"`, `"reflect"` and `"none"`), with two exceptions in SVG, which can
-not extend the edge pixels of a tile: a tiling pattern with `extend = "pad"`
-is drawn once, like `"none"`, and how a radial gradient whose start circle
-lies outside its end circle looks depends on the viewer. TikZ has no
-equivalent: it fills a shape with a gradient in the mean color of the
-gradient's stops and leaves a shape with a tiling pattern unfilled.
+`"repeat"`, `"reflect"` and `"none"`). In SVG, which can not extend the edge
+pixels of a tile, a tiling pattern with `extend = "pad"` is drawn once, like
+`"none"`. A radial gradient whose start circle has a radius (`r1 > 0`) is
+written with the SVG 2 attribute `fr`, so it needs an SVG 2 viewer (current
+browsers and librsvg); older viewers start it at a point. How a radial
+gradient whose start circle lies outside its end circle looks depends on the
+viewer. TikZ has no equivalent: it fills a shape with a gradient in the mean
+color of the gradient's stops and leaves a shape with a tiling pattern
+unfilled.
 
 In `"json"` output, a fill that uses a pattern has a `"pattern"` field next to
 its `"fill"`: the index of the pattern in the page's `"patterns"` array, which

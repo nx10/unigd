@@ -419,6 +419,9 @@ class unigd_device : public generic_dev<unigd_device>
   // The content of the tiling pattern being recorded: drawing and clipping go
   // there instead of to the page.
   renderers::Page* m_tile{nullptr};
+  // Calls of dev_onExit(), which cleans up after an error that reached top
+  // level: the drawing a failed tile would restore is dropped as well.
+  unsigned m_exits{0};
 
   // Draw calls are dropped: no page to draw on and no tile being recorded.
   bool discarding() const { return m_tile == nullptr && m_target.is_void(); }

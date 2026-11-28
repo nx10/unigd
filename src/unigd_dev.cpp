@@ -286,7 +286,7 @@ bool unigd_device::replay_in_progress()
 
 bool unigd_device::drawing_in_progress()
 {
-  if (m_in_mode)
+  if (m_in_mode || m_tile != nullptr)
   {
     return true;
   }
@@ -964,6 +964,7 @@ void unigd_device::dev_onExit(pDevDesc dd)
   // The failed graphics call is not recorded on the display list, so its
   // partial primitives are dropped to keep the page consistent with replays.
   m_dc_buffer.clear();
+  ++m_exits;
 }
 
 void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* descent,
@@ -1294,21 +1295,25 @@ std::unique_ptr<renderers::Page> unigd_device::record_tile(SEXP t_fun, pDevDesc 
   tile->fill = renderers::color::rgba(255, 255, 255, 0);
 
   // Restores the drawing of the page (or outer tile), also if the function
-  // fails.
+  // fails, unless dev_onExit() dropped it since.
   struct scope
   {
     unigd_device* dev;
     renderers::DrawStream outer;
     renderers::Page* outer_tile;
     bool in_mode;
+    unsigned exits;
 
     ~scope()
     {
-      dev->m_dc_buffer = std::move(outer);
       dev->m_tile = outer_tile;
-      dev->m_in_mode = in_mode;
+      if (dev->m_exits == exits)
+      {
+        dev->m_dc_buffer = std::move(outer);
+        dev->m_in_mode = in_mode;
+      }
     }
-  } restore{this, std::move(m_dc_buffer), m_tile, m_in_mode};
+  } restore{this, std::move(m_dc_buffer), m_tile, m_in_mode, m_exits};
 
   m_tile = tile.get();
 
