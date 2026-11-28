@@ -255,9 +255,9 @@ class unigd_device : public generic_dev<unigd_device>
   // R's jump out of the last catch_interrupt(); run_protected() continues it.
   SEXP m_deferred_unwind{nullptr};
 
-  // Runs t_fun. A jump out of R code in it is deferred and t_interrupted
-  // returned: for an interrupt, what t_fun did up to it is the call's result;
-  // an R error fails the call (see run_protected()).
+  // Runs t_fun. A jump out of R code in it (an interrupt or an R error, which
+  // R prints) is deferred and t_interrupted returned: what t_fun did up to it
+  // is the call's result (see run_protected()).
   template <typename F>
   bool catch_interrupt(F t_fun, bool t_interrupted)
   {
@@ -288,24 +288,16 @@ class unigd_device : public generic_dev<unigd_device>
     unigd_device* m_dev;
   };
 
-  // Calls state_change on scope exit once armed, also if the operation fails
-  // after changing plots. Declared before rewrite_guard, so clients can call
-  // back in.
-  class notify_scope
-  {
-   public:
-    explicit notify_scope(unigd_device* t_dev) : m_dev(t_dev) {}
+  // Notifies the client of a remove or clear. Only on success: a failure
+  // leaves m_notify_pending, delivered once R is idle, so the client is never
+  // called while an R jump unwinds.
+  void notify_changed();
 
-    ~notify_scope();
-    notify_scope(const notify_scope&) = delete;
-    notify_scope& operator=(const notify_scope&) = delete;
-
-    void arm() { m_armed = true; }
-
-   private:
-    unigd_device* m_dev;
-    bool m_armed{false};
-  };
+  // The display list belongs to the newest plot. False after removing the
+  // newest plot when the one before it had no snapshot to replay: the display
+  // list still holds the removed plot, so the remaining one keeps its stored
+  // drawing until the next new page.
+  bool m_newest_replayable{true};
 
   // Between mode(1) and mode(0).
   bool m_in_mode{false};

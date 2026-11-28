@@ -179,15 +179,26 @@ void start_call(int devnum, const std::string& op, double width, double height,
         std::string output;
         const auto newest = static_cast<UNIGD_PLOT_ID>(-1);
         const auto wait = static_cast<uint32_t>(wait_ms);
-        if (op == "render")
+        if (op == "render" || op == "render_first")
         {
+          // render_first: the first plot instead of the newest.
+          UNIGD_PLOT_ID id = newest;
+          if (op == "render_first")
+          {
+            unigd_find_results found;
+            auto find = api->device_plots_find(handle, 0, 1, &found);
+            if (found.size > 0)
+            {
+              id = found.ids[0];
+            }
+            api->device_plots_find_destroy(find);
+          }
           unigd_render_access access;
-          auto render = wait_ms < 0
-                            ? api->device_render_create(handle, "svg", newest,
-                                                        {width, height, 1}, &access)
-                            : api->device_render_create_wait(handle, "svg", newest,
-                                                             {width, height, 1}, &access,
-                                                             wait, &status);
+          auto render = wait_ms < 0 ? api->device_render_create(
+                                          handle, "svg", id, {width, height, 1}, &access)
+                                    : api->device_render_create_wait(
+                                          handle, "svg", id, {width, height, 1}, &access,
+                                          wait, &status);
           ok = render != nullptr && access.size > 0;
           if (ok)
           {
@@ -234,8 +245,9 @@ void start_call(int devnum, const std::string& op, double width, double height,
 }
 }  // namespace
 
-// Starts `op` ("render" at width x height, "remove" or "clear" of the newest
-// plot) on device `devnum` from another thread.
+// Starts `op` ("render" at width x height, "render_first" for the first plot,
+// "remove" or "clear" of the newest plot) on device `devnum` from another
+// thread.
 [[cpp11::register]] void unigd_test_call_start_(int devnum, std::string op, double width,
                                                 double height)
 {
@@ -369,18 +381,20 @@ unigd_graphics_client callback_client{
     [](void*) -> const char* { return "unigd test callback"; }};
 }  // namespace
 
+cpp11::list unigd_test_callback_detach_();
+
 // Attaches a client to device `devnum` that counts state_change callbacks and,
 // with a width, renders the newest plot at width x height from each (on R's
 // main thread, as the C API allows).
 [[cpp11::register]] void unigd_test_callback_attach_(int devnum, double width,
                                                      double height)
 {
+  unigd_test_callback_detach_();
   unigd_api_v1* api = nullptr;
   if (unigd_api_v1_create(&api) != 0 || !api)
   {
     cpp11::stop("Could not create API");
   }
-  callback_state = callback_client_state();
   callback_state.api = api;
   callback_state.width = width;
   callback_state.height = height;
