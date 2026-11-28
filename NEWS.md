@@ -1,6 +1,10 @@
 # unigd (development version)
 
 - Now requires R >= 4.3.0. unigd uses C++17 (`std::string_view`), and R 4.3 is the first release that compiles packages as C++17 by default.
+- Re-rendering a plot at a new size, removing a plot and `ugd_clear()` now act on the unigd device itself. Before, they replayed into and resized whichever device was current (e.g. an open `png()` or `pdf()`), and `reset_par` was applied to that device.
+- `reset_par = TRUE` now records the graphics parameters of the new unigd device. Before, it read them from the previously current device, which could open a stray default device.
+- Removing a plot by an invalid index or an unknown plot ID no longer removes the newest plot or corrupts the plot history, and removing an earlier plot no longer drops later drawing on the current plot.
+- Drawing operations buffered before a clipping change now keep their clipping region.
 - C API: render, remove and clear calls fail instead of blocking once the device is closing, so `dev.off()` no longer deadlocks while a client (e.g. 'httpgd') waits for one of them. C++ exceptions no longer escape the C API, device handles can be released from any thread (the device itself is always released on R's main thread), and attaching to a device that is not a unigd device fails instead of causing undefined behaviour.
 - Fixed a missing GC protection in `ugd_state()` when a client is attached.
 - Windows: reloading the package (e.g. with `pkgload::load_all()`) no longer sends R thread tasks to the window of the previous DLL instance. On all platforms, C API calls fail instead of hanging if the R thread notification channel could not be created.

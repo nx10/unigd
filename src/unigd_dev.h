@@ -64,6 +64,10 @@ class unigd_device : public generic_dev<unigd_device>
 
   unigd_device(const device_params& t_params);
 
+  // Capture par() for reset_par. Call right after create(), while this device
+  // is current.
+  void capture_reset_par();
+
   unigd_device(const unigd_device&) = delete;
   unigd_device& operator=(unigd_device&) = delete;
   unigd_device& operator=(const unigd_device&) = delete;
@@ -90,14 +94,14 @@ class unigd_device : public generic_dev<unigd_device>
 
   ex::device_state plt_state();
   ex::find_results plt_query(int offset, int limit);
-  int plt_index(int32_t id);
+  int plt_index(ex::plot_id_t id);
 
   // Asynchronous access (any thread)
 
   std::unique_ptr<ex::render_data> api_render(ex::renderer_id_t t_renderer_id,
-                                              int32_t t_plot_id, double t_width,
+                                              ex::plot_id_t t_plot_id, double t_width,
                                               double t_height, double t_scale);
-  bool api_remove(int32_t t_id);
+  bool api_remove(ex::plot_id_t t_id);
   bool api_clear();
 
  protected:
@@ -146,7 +150,15 @@ class unigd_device : public generic_dev<unigd_device>
   // threads stop waiting for the R thread once this is set.
   std::atomic<bool> m_closing{false};
 
+  // > 0 while this device is temporarily made current (scoped_select).
+  int m_select_depth{0};
+  class scoped_select;
+
   void put(std::unique_ptr<renderers::DrawCall>&& t_dc);
+  void flush_dc_buffer(bool t_silent);
+
+  // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
+  std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
 
   // Run t_fun(device) on the R thread and wait for the result, or return
   // t_fail if the device is (or starts) closing.

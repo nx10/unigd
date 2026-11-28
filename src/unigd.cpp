@@ -42,7 +42,14 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   const unigd::device_params dparams{ibg, width, height, pointsize, aliases, reset_par};
 
-  return std::make_shared<unigd::unigd_device>(dparams)->create("unigd");
+  auto dev = std::make_shared<unigd::unigd_device>(dparams);
+  const int devnum = dev->create("unigd");
+  if (reset_par)
+  {
+    // The new device is current now, so par() reads its parameters.
+    dev->capture_reset_par();
+  }
+  return devnum;
 }
 
 [[cpp11::register]] cpp11::list unigd_state_(int devnum)

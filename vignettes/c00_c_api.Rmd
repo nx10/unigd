@@ -321,6 +321,9 @@ api->device_plots_remove(handle, plot_id);  // returns true on success
 api->device_plots_clear(handle);            // returns true on success
 ```
 
+`device_plots_remove` returns `false` if `plot_id` does not exist (for example
+because the plot was removed in the meantime).
+
 ## Rendering plots
 
 Rendering is a two-step process: create the render (which may trigger a redraw),
@@ -353,6 +356,10 @@ if (render_h) {
 api->device_render_destroy(render_h);
 api->renderers_find_destroy(rinfo_h);
 ```
+
+Pass `(UNIGD_PLOT_ID)-1` as the plot ID to render the newest plot.
+`device_render_create` returns `NULL` if the plot ID does not exist, the
+renderer is unknown, rendering fails, or the device is closing.
 
 To enumerate all available renderers:
 

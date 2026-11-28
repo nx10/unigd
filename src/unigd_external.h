@@ -19,6 +19,9 @@ using renderer_id_t = UNIGD_RENDERER_ID;
 
 using graphics_client = unigd_graphics_client;
 
+// Plot ID that selects the newest plot in the C API.
+constexpr plot_id_t plot_id_newest = static_cast<plot_id_t>(-1);
+
 inline char* copy_c_str(std::string str)
 {
   const auto size = str.size();

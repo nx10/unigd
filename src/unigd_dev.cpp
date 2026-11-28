@@ -132,10 +132,49 @@ unigd_device::unigd_device(const device_params& t_params)
 
   m_data_store = std::make_shared<page_store>();
 
-  m_reset_par = t_params.reset_par ? r_graphics_par_get() : cpp11::list();
-
   m_initialized = true;
 }
+
+void unigd_device::capture_reset_par()
+{
+  m_reset_par = r_graphics_par_get();
+}
+
+// Makes this device current for the guard's lifetime and restores the
+// previously current device afterwards. par() and display list replay act on
+// the current device. (De)activation callbacks are ignored meanwhile.
+class unigd_device::scoped_select
+{
+ public:
+  explicit scoped_select(unigd_device* t_dev) : m_dev(t_dev)
+  {
+    m_dev->m_select_depth++;
+    const int self = GEdeviceNumber(desc2GEDesc(m_dev->own_pDevDesc()));
+    m_prev = curDevice();
+    if (self != 0 && m_prev != self)
+    {
+      selectDevice(self);
+      m_switched = true;
+    }
+  }
+
+  ~scoped_select()
+  {
+    if (m_switched)
+    {
+      selectDevice(m_prev);
+    }
+    m_dev->m_select_depth--;
+  }
+
+  scoped_select(const scoped_select&) = delete;
+  scoped_select& operator=(const scoped_select&) = delete;
+
+ private:
+  unigd_device* m_dev;
+  int m_prev{0};
+  bool m_switched{false};
+};
 
 bool unigd_device::attach_client(ex::graphics_client* t_client,
                                  UNIGD_CLIENT_ID t_client_id, void* t_client_data)
@@ -257,7 +296,7 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 
 void unigd_device::dev_activate(pDevDesc dd)
 {
-  if (!m_initialized)
+  if (!m_initialized || m_select_depth > 0)
   {
     return;
   }
@@ -271,7 +310,7 @@ void unigd_device::dev_activate(pDevDesc dd)
 
 void unigd_device::dev_deactivate(pDevDesc dd)
 {
-  if (!m_initialized)
+  if (!m_initialized || m_select_depth > 0)
   {
     return;
   }
@@ -291,10 +330,7 @@ void unigd_device::dev_mode(int mode, pDevDesc dd)
     return;
   }
 
-  // flush buffer
-  m_data_store->add_dc(m_target.get_index(), std::move(m_dc_buffer), replaying);
-  m_dc_buffer =
-      std::vector<std::unique_ptr<unigd::renderers::DrawCall>>();  // reinitialize
+  flush_dc_buffer(replaying);
 
   if (m_client)
   {
@@ -366,6 +402,11 @@ void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc
   {
     return;
   }
+  // Buffered calls belong to the previous clip region.
+  if (!m_dc_buffer.empty())
+  {
+    flush_dc_buffer(true);
+  }
   m_data_store->clip(m_target.get_index(), normalize_rect(x0, y0, x1, y1));
 }
 
@@ -378,6 +419,7 @@ void unigd_device::dev_size(double* left, double* right, double* bottom, double*
  * "Figure margins too large" protection.
  * Including the graphics headers and reading the values directly
  * is about 40 times faster, but is probably not allowed by CRAN.
+ * Reads the current device: call inside scoped_select.
  */
 inline gvertex<double> find_minsize()
 {
@@ -541,19 +583,24 @@ void unigd_device::put(std::unique_ptr<renderers::DrawCall>&& t_dc)
     return;
   }
 
-  // debug_println("DC put");
   m_dc_buffer.emplace_back(std::move(t_dc));
-  // m_data_store->add_dc(m_target.get_index(), dc, replaying);
 }
 
+void unigd_device::flush_dc_buffer(bool t_silent)
+{
+  m_data_store->add_dc(m_target.get_index(), std::move(m_dc_buffer), t_silent);
+  m_dc_buffer = std::vector<std::unique_ptr<unigd::renderers::DrawCall>>();
+}
+
+// index must be a normalized (absolute) page index.
 void unigd_device::plt_prerender(int index, double width, double height)
 {
-  if (index == -1)
+  pDevDesc dd = own_pDevDesc();
+  if (dd == nullptr)
   {
-    index = m_target.get_newest_index();
+    return;
   }
-
-  pDevDesc dd = get_active_pDevDesc();
+  scoped_select select(this);
 
   debug_print("[render_page] index=%i\n", index);
 
@@ -593,8 +640,9 @@ bool unigd_device::plt_clear()
   m_target.set_void();
   m_target.set_newest_index(-1);
 
-  if (m_reset_par.size() != 0)
+  if (m_reset_par.size() != 0 && own_pDevDesc() != nullptr)
   {
+    scoped_select select(this);
     const auto par = cpp11::package("graphics")["par"];
     par(m_reset_par);
   }
@@ -609,38 +657,55 @@ bool unigd_device::plt_clear()
 
 bool unigd_device::plt_remove(int index)
 {
-  if (index == -1)
+  pDevDesc dd = own_pDevDesc();
+  const auto index_norm = m_data_store->normalize_index(index);
+  if (dd == nullptr || !index_norm)
   {
-    index = m_target.get_newest_index();
+    return false;
   }
+  index = *index_norm;
 
   // remove from store
-  bool r = m_data_store->remove(index, false);
+  if (!m_data_store->remove(index, false))
+  {
+    return false;
+  }
 
   // remove from history
-
-  pDevDesc dd = get_active_pDevDesc();
-
   debug_print("[hist_remove] index = %i\n", index);
-  replaying = true;
   m_history.remove(index);
-  if (index == m_target.get_newest_index() && index > 0)
+
+  const int newest = m_target.get_newest_index();
+  if (index == newest)
   {
-    debug_print("   -> last removed replay new last\n");
-    m_target.set_index(m_target.get_newest_index() - 1);
-    resize_device_to_page(dd);
-    m_history.play(m_target.get_newest_index() - 1,
-                   dd);  // recreate state of the element before last element
+    if (index > 0)
+    {
+      debug_print("   -> last removed replay new last\n");
+      scoped_select select(this);
+      replaying = true;
+      m_target.set_index(newest - 1);
+      resize_device_to_page(dd);
+      m_history.play(newest - 1, dd);  // recreate state of the element before last
+      replaying = false;
+    }
+    else
+    {
+      m_target.set_void();
+    }
   }
-  m_target.set_newest_index(m_target.get_newest_index() - 1);
-  replaying = false;
+  else if (index < newest && !m_target.is_void() && m_target.get_index() > index)
+  {
+    // later pages moved down by one
+    m_target.set_index(m_target.get_index() - 1);
+  }
+  m_target.set_newest_index(newest - 1);
 
   if (m_client)
   {
     m_client->state_change(m_client_data);
   }
 
-  return r;
+  return true;
 }
 
 bool unigd_device::plt_render(int index, double width, double height,
@@ -667,7 +732,7 @@ bool unigd_device::plt_render(int index, double width, double height,
   return m_data_store->render(*index_norm, t_renderer, t_scale);
 }
 
-int unigd_device::plt_index(int32_t id)
+int unigd_device::plt_index(ex::plot_id_t id)
 {
   return m_data_store->find_index(id).value_or(-1);
 }
@@ -680,6 +745,20 @@ ex::device_state unigd_device::plt_state()
 ex::find_results unigd_device::plt_query(int offset, int limit)
 {
   return m_data_store->query(offset, limit);
+}
+
+std::experimental::optional<int> unigd_device::resolve_plot_id(ex::plot_id_t t_id)
+{
+  if (t_id == ex::plot_id_newest)
+  {
+    return m_data_store->normalize_index(-1);
+  }
+  const auto index = m_data_store->find_index(t_id);
+  if (!index)
+  {
+    return std::experimental::nullopt;
+  }
+  return static_cast<int>(*index);
 }
 
 template <typename T, typename F>
@@ -720,13 +799,17 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
   return result.get();
 }
 
-bool unigd_device::api_remove(int32_t id)
+bool unigd_device::api_remove(ex::plot_id_t t_id)
 {
   try
   {
-    const auto plot_idx = plt_index(id);
     return run_on_r_thread(
-        [plot_idx](unigd_device* dev) { return dev->plt_remove(plot_idx); }, false);
+        [t_id](unigd_device* dev)
+        {
+          const auto index = dev->resolve_plot_id(t_id);
+          return index && dev->plt_remove(*index);
+        },
+        false);
   }
   catch (...)
   {
@@ -747,7 +830,7 @@ bool unigd_device::api_clear()
 }
 
 std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_renderer_id,
-                                                          int32_t t_plot_id,
+                                                          ex::plot_id_t t_plot_id,
                                                           double t_width, double t_height,
                                                           double t_scale)
 {
@@ -757,7 +840,6 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
     {
       return nullptr;
     }
-    const auto plot_idx = plt_index(t_plot_id);
 
     renderers::renderer_map_entry ren;
     if (!renderers::find(t_renderer_id, &ren))
@@ -769,13 +851,19 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
     auto renderer =
         std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
 
-    if (!m_data_store->render_if_size(plot_idx, renderer->get(), t_scale,
-                                      {t_width, t_height}) &&
+    const bool cached =
+        (t_plot_id == ex::plot_id_newest)
+            ? m_data_store->render_if_size(-1, renderer->get(), t_scale,
+                                           {t_width, t_height})
+            : m_data_store->render_id_if_size(t_plot_id, renderer->get(), t_scale,
+                                              {t_width, t_height});
+    if (!cached &&
         !run_on_r_thread(
-            [renderer, plot_idx, t_width, t_height, t_scale](unigd_device* dev)
+            [renderer, t_plot_id, t_width, t_height, t_scale](unigd_device* dev)
             {
-              return dev->plt_render(plot_idx, t_width, t_height, renderer->get(),
-                                     t_scale);
+              const auto index = dev->resolve_plot_id(t_plot_id);
+              return index &&
+                     dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
             },
             false))
     {
