@@ -199,7 +199,8 @@ to capture its ID.
   plot complexity.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
-  colors end in `00`), as understood by R and CSS.
+  colors end in `00`), as understood by R and CSS. Numbers that are not finite
+  are written as `null`.
 
 ## Performance considerations
 

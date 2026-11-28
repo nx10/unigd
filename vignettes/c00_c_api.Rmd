@@ -354,6 +354,10 @@ api->device_render_destroy(render_h);
 api->renderers_find_destroy(rinfo_h);
 ```
 
+The buffer holds the renderer's output format. For the `"json"` renderer,
+colors are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise, and
+non-finite numbers are `null` (see the `"json"` entry in the guide vignette).
+
 To enumerate all available renderers:
 
 ```cpp
