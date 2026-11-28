@@ -181,7 +181,7 @@ bool page_store::render(ex::plot_relative_t t_index, renderers::render_target* t
   }
   auto index = m_index_to_pos(t_index);
   t_renderer->render(m_pages[index], std::fabs(t_scale));
-  return true;
+  return t_renderer->ok();
 }
 
 bool page_store::render_if_size(ex::plot_relative_t t_index,
@@ -215,7 +215,7 @@ bool page_store::render_if_size(ex::plot_relative_t t_index,
   }
 
   t_renderer->render(m_pages[index], std::fabs(t_scale));
-  return true;
+  return t_renderer->ok();
 }
 
 std::experimental::optional<ex::plot_index_t> page_store::find_index(ex::plot_id_t t_id)

@@ -199,7 +199,7 @@ visual_cases <- list(
     path2(0.82, "winding", TRUE)
     text(c(0.18, 0.5, 0.82), 0.15, c("winding", "evenodd", "winding rev"),
          cex = 0.8)
-  }, known = list(cairo = "evenodd ignored", tikz = "evenodd ignored"),
+  }, known = list(tikz = "evenodd ignored"),
   strings = c("winding", "evenodd", "winding rev"),
   desc = "Paths with holes: only the middle shape (evenodd, same direction) and the right one show a hole."),
 
@@ -212,7 +212,7 @@ visual_cases <- list(
     ys <- unlist(lapply(r, function(p) c(p$y, NA)))
     polypath(xs[-length(xs)], ys[-length(ys)], col = "steelblue",
              border = "navy", rule = "evenodd")
-  }, known = list(cairo = "evenodd ignored", tikz = "evenodd ignored"),
+  }, known = list(tikz = "evenodd ignored"),
   desc = "Four concentric rings with evenodd: alternating filled bands."),
 
   # ---- Points ----------------------------------------------------------
@@ -432,8 +432,7 @@ visual_cases <- list(
     # everything below must still appear
     rect(0.55, 0.05, 0.95, 0.45, col = "coral", border = NA)
     symbols(0.25, 0.25, circles = 0.15, inches = FALSE, add = TRUE, bg = "gold")
-  }, known = list(cairo = "degenerate raster leaves Cairo in error state",
-                  json = "rect has no fill field"),
+  }, known = list(json = "rect has no fill field"),
   desc = "Zero-size rasters followed by more drawing. R drops exactly zero-size rasters before they reach the device, so this guards the path but cannot trigger a zero-scale matrix."),
 
   vcase("raster_image", "raster", function() {
@@ -549,7 +548,7 @@ visual_cases <- list(
   vcase("test_pattern", "realistic", function() {
     unigd::ugd_test_pattern()
   }, known = list(json = "text not escaped; rect has no fill field; colors drop alpha",
-                  cairo = "evenodd ignored; rotation pivot is top-left",
+                  cairo = "rotation pivot is top-left",
                   `svg*` = "rotation pivot is top-left",
                   tikz = "rasters not supported; evenodd ignored; stroke alpha written as fill opacity"),
   width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),

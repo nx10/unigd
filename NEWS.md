@@ -10,6 +10,7 @@
 - macOS: `configure` no longer downloads libraries at install time (autobrew). It uses the static libraries R was built with (on CRAN, `/opt/R/<arch>`) or Homebrew via pkg-config, and never links X11, so cairo-enabled builds no longer depend on XQuartz.
 - Fixed cairo being reported as found when it could not be linked, and linking with static libtiff (`-ltiffxx` now precedes `-ltiff`).
 - Windows: `Makevars.win` uses pkg-config (Rtools 4.3 and newer) instead of a hand-maintained library list, and supports the same `UNIGD_NO_*` switches.
+- Cairo renderers (PNG, PDF, PS, EPS, TIFF): paths drawn with `rule = "evenodd"` are now filled with the even-odd rule; a degenerate raster (zero or non-finite scale) is skipped instead of leaving everything drawn after it blank; rendering errors and invalid sizes (non-finite, or more than 32767 pixels per side for PNG and TIFF) now fail with an error ("Rendering failed.") from `ugd_render()` and a null result from the C API instead of returning empty output.
 
 # unigd 0.2.0
 

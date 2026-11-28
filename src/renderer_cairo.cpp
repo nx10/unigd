@@ -4,6 +4,7 @@
 
 #include <cairo-pdf.h>
 #include <cairo-ps.h>
+#include <cmath>
 #include <sstream>
 
 #include "base_64.h"  // for RendererCairoPngBase64
@@ -303,8 +304,11 @@ void RendererCairo::visit(const Path* t_path)
 
   if (!color::transparent(t_path->fill))
   {
+    cairo_set_fill_rule(
+        cr, t_path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
     set_color(cr, t_path->fill);
     cairo_fill_preserve(cr);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
   }
   if (!color::transparent(t_path->line.col) && t_path->line.lty != LineInfo::LTY::BLANK)
   {
@@ -316,11 +320,28 @@ void RendererCairo::visit(const Path* t_path)
 
 void RendererCairo::visit(const Raster* t_raster)
 {
+  const int img_w = t_raster->wh.x;
+  const int img_h = t_raster->wh.y;
+  if (img_w <= 0 || img_h <= 0 ||
+      t_raster->raster.size() != static_cast<std::size_t>(img_w) * img_h)
+  {
+    return;
+  }
+  // A zero or non-finite scale puts cr into a sticky error state that blanks
+  // everything drawn afterwards.
+  const double sx = t_raster->rect.width / img_w;
+  const double sy = t_raster->rect.height / img_h;
+  if (!std::isfinite(sx) || !std::isfinite(sy) || sx == 0 || sy == 0 ||
+      !std::isfinite(t_raster->rect.x) || !std::isfinite(t_raster->rect.y) ||
+      !std::isfinite(t_raster->rot))
+  {
+    return;
+  }
+
   cairo_save(cr);
   cairo_translate(cr, t_raster->rect.x, t_raster->rect.y);
   cairo_rotate(cr, -t_raster->rot * MATH_PI / 180);
-  cairo_scale(cr, t_raster->rect.width / t_raster->wh.x,
-              t_raster->rect.height / t_raster->wh.y);
+  cairo_scale(cr, sx, sy);
 
   std::vector<unsigned char> imageData(t_raster->raster.size() * 4);
 
@@ -377,9 +398,8 @@ static cairo_status_t cairowrite_fmt(void* closure, const unsigned char* data,
                                      unsigned int length)
 {
   auto* os = static_cast<fmt::memory_buffer*>(closure);
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  std::string s(reinterpret_cast<const char*>(data), length);
-  fmt::format_to(std::back_inserter(*os), "{}", s);
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+  os->append(data, data + length);
   return CAIRO_STATUS_SUCCESS;
 }
 
@@ -392,49 +412,100 @@ static cairo_status_t cairowrite_ucvec(void* closure, const unsigned char* data,
   return CAIRO_STATUS_SUCCESS;
 }
 
+// Cairo image surfaces are limited to 32767 px per side.
+constexpr double max_image_px = 32767;
+
+// Pixel size of an image target, false if it is not a valid image size.
+static bool image_size(const Page& t_page, double t_scale, int* t_width, int* t_height)
+{
+  const double w = t_page.size.x * t_scale;
+  const double h = t_page.size.y * t_scale;
+  if (!std::isfinite(w) || !std::isfinite(h) || w < 1 || h < 1 || w > max_image_px ||
+      h > max_image_px)
+  {
+    return false;
+  }
+  *t_width = static_cast<int>(w);
+  *t_height = static_cast<int>(h);
+  return true;
+}
+
+static bool vector_size(const Page& t_page, double t_scale)
+{
+  const double w = t_page.size.x * t_scale;
+  const double h = t_page.size.y * t_scale;
+  return std::isfinite(w) && std::isfinite(h) && w > 0 && h > 0;
+}
+
+bool RendererCairo::draw(const Page& t_page, double t_scale)
+{
+  cr = cairo_create(surface);
+  cairo_scale(cr, t_scale, t_scale);
+  render_page(&t_page);
+  const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+  cairo_destroy(cr);
+  cr = nullptr;
+  return ok;
+}
+
+// Finishes and destroys the surface; false if cairo reported an error.
+bool RendererCairo::finish()
+{
+  cairo_surface_finish(surface);
+  const bool ok = cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS;
+  cairo_surface_destroy(surface);
+  surface = nullptr;
+  return ok;
+}
+
 void RendererCairoPng::render(const Page& t_page, double t_scale)
 {
-  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                       static_cast<int>(t_page.size.x * t_scale),
-                                       static_cast<int>(t_page.size.y * t_scale));
-
-  cr = cairo_create(surface);
-
-  cairo_scale(cr, t_scale, t_scale);
-
-  render_page(&t_page);
-
-  cairo_surface_write_to_png_stream(surface, cairowrite_ucvec, &m_render_data);
-
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
+  m_render_data.clear();
+  int width = 0;
+  int height = 0;
+  m_ok = image_size(t_page, t_scale, &width, &height);
+  if (!m_ok)
+  {
+    return;
+  }
+  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  m_ok = draw(t_page, t_scale) &&
+         cairo_surface_write_to_png_stream(surface, cairowrite_ucvec, &m_render_data) ==
+             CAIRO_STATUS_SUCCESS;
+  m_ok = finish() && m_ok;
+  if (!m_ok)
+  {
+    m_render_data.clear();
+  }
 }
 
 void RendererCairoPng::get_data(const uint8_t** t_buf, size_t* t_size) const
 {
-  *t_buf = &m_render_data[0];
+  *t_buf = m_render_data.data();
   *t_size = m_render_data.size();
 }
 
 void RendererCairoPngBase64::render(const Page& t_page, double t_scale)
 {
-  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                       static_cast<int>(t_page.size.x * t_scale),
-                                       static_cast<int>(t_page.size.y * t_scale));
-
-  cr = cairo_create(surface);
-
-  cairo_scale(cr, t_scale, t_scale);
-
-  render_page(&t_page);
-
+  m_buf.clear();
+  int width = 0;
+  int height = 0;
+  m_ok = image_size(t_page, t_scale, &width, &height);
+  if (!m_ok)
+  {
+    return;
+  }
+  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   std::vector<unsigned char> png_buf;
-  cairo_surface_write_to_png_stream(surface, cairowrite_ucvec, &png_buf);
-  m_buf = base64_encode(png_buf.data(), png_buf.size());
-  m_buf.insert(0, "data:image/png;base64,");  // potentially very expensive
-
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
+  m_ok = draw(t_page, t_scale) &&
+         cairo_surface_write_to_png_stream(surface, cairowrite_ucvec, &png_buf) ==
+             CAIRO_STATUS_SUCCESS;
+  m_ok = finish() && m_ok;
+  if (m_ok)
+  {
+    m_buf = base64_encode(png_buf.data(), png_buf.size());
+    m_buf.insert(0, "data:image/png;base64,");  // potentially very expensive
+  }
 }
 
 void RendererCairoPngBase64::get_data(const uint8_t** t_buf, size_t* t_size) const
@@ -445,65 +516,74 @@ void RendererCairoPngBase64::get_data(const uint8_t** t_buf, size_t* t_size) con
 
 void RendererCairoPdf::render(const Page& t_page, double t_scale)
 {
+  m_render_data.clear();
+  m_ok = vector_size(t_page, t_scale);
+  if (!m_ok)
+  {
+    return;
+  }
   surface = cairo_pdf_surface_create_for_stream(
       cairowrite_ucvec, &m_render_data, t_page.size.x * t_scale, t_page.size.y * t_scale);
-
-  cr = cairo_create(surface);
-
-  cairo_scale(cr, t_scale, t_scale);
-
-  render_page(&t_page);
-
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
+  m_ok = draw(t_page, t_scale);
+  m_ok = finish() && m_ok;
+  if (!m_ok)
+  {
+    m_render_data.clear();
+  }
 }
 
 void RendererCairoPdf::get_data(const uint8_t** t_buf, size_t* t_size) const
 {
-  *t_buf = &m_render_data[0];
+  *t_buf = m_render_data.data();
   *t_size = m_render_data.size();
 }
 
 void RendererCairoPs::render(const Page& t_page, double t_scale)
 {
+  m_os.clear();
+  m_ok = vector_size(t_page, t_scale);
+  if (!m_ok)
+  {
+    return;
+  }
   surface = cairo_ps_surface_create_for_stream(
       cairowrite_fmt, &m_os, t_page.size.x * t_scale, t_page.size.y * t_scale);
-
-  cr = cairo_create(surface);
-
-  cairo_scale(cr, t_scale, t_scale);
-
-  render_page(&t_page);
-
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
+  m_ok = draw(t_page, t_scale);
+  m_ok = finish() && m_ok;
+  if (!m_ok)
+  {
+    m_os.clear();
+  }
 }
 
 void RendererCairoPs::get_data(const uint8_t** t_buf, size_t* t_size) const
 {
-  *t_buf = reinterpret_cast<const uint8_t*>(m_os.begin());
+  *t_buf = reinterpret_cast<const uint8_t*>(m_os.data());
   *t_size = m_os.size();
 }
 
 void RendererCairoEps::render(const Page& t_page, double t_scale)
 {
+  m_os.clear();
+  m_ok = vector_size(t_page, t_scale);
+  if (!m_ok)
+  {
+    return;
+  }
   surface = cairo_ps_surface_create_for_stream(
       cairowrite_fmt, &m_os, t_page.size.x * t_scale, t_page.size.y * t_scale);
   cairo_ps_surface_set_eps(surface, true);
-
-  cr = cairo_create(surface);
-
-  cairo_scale(cr, t_scale, t_scale);
-
-  render_page(&t_page);
-
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
+  m_ok = draw(t_page, t_scale);
+  m_ok = finish() && m_ok;
+  if (!m_ok)
+  {
+    m_os.clear();
+  }
 }
 
 void RendererCairoEps::get_data(const uint8_t** t_buf, size_t* t_size) const
 {
-  *t_buf = reinterpret_cast<const uint8_t*>(m_os.begin());
+  *t_buf = reinterpret_cast<const uint8_t*>(m_os.data());
   *t_size = m_os.size();
 }
 
@@ -512,21 +592,43 @@ void RendererCairoEps::get_data(const uint8_t** t_buf, size_t* t_size) const
 // see: https://research.cs.wisc.edu/graphics/Courses/638-f1999/libtiff_tutorial.htm
 void RendererCairoTiff::render(const Page& t_page, double t_scale)
 {
+  m_render_data.clear();
   const int argb_size = 4;
-  const int width = static_cast<int>(t_page.size.x * t_scale);
-  const int height = static_cast<int>(t_page.size.y * t_scale);
+  int width = 0;
+  int height = 0;
+  m_ok = image_size(t_page, t_scale, &width, &height);
+  if (!m_ok)
+  {
+    return;
+  }
   const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, width);
+  if (stride <= 0)
+  {
+    m_ok = false;
+    return;
+  }
 
-  std::vector<unsigned char> raw_buffer(stride * height);
+  std::vector<unsigned char> raw_buffer(static_cast<std::size_t>(stride) * height);
   surface = cairo_image_surface_create_for_data(raw_buffer.data(), CAIRO_FORMAT_ARGB32,
                                                 width, height, stride);
-
-  cr = cairo_create(surface);
-  cairo_scale(cr, t_scale, t_scale);
-  render_page(&t_page);
+  m_ok = draw(t_page, t_scale);
+  if (m_ok)
+  {
+    cairo_surface_flush(surface);
+  }
+  m_ok = finish() && m_ok;
+  if (!m_ok)
+  {
+    return;
+  }
 
   std::ostringstream tiff_ostream;
   TIFF* tiff = TIFFStreamOpen("memory", &tiff_ostream);  // filename is ignored
+  if (tiff == nullptr)
+  {
+    m_ok = false;
+    return;
+  }
 
   TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, width);
   TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, height);
@@ -544,35 +646,34 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
   TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, EXTRASAMPLE_ASSOCALPHA, extras);
   TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(tiff, width * argb_size));
 
-  std::vector<unsigned char> line(width * argb_size);
-  for (int row = 0; row < height; ++row)
+  const std::size_t line_size = static_cast<std::size_t>(width) * argb_size;
+  std::vector<unsigned char> line(line_size);
+  for (int row = 0; row < height && m_ok; ++row)
   {
-    for (int x = 0; x < width * argb_size; x += argb_size)
+    const std::size_t row_offset = static_cast<std::size_t>(stride) * row;
+    for (std::size_t x = 0; x < line_size; x += argb_size)
     {
-      const int raw_offset = stride * row + x;
+      const std::size_t raw_offset = row_offset + x;
       line[x] = raw_buffer[raw_offset + 2];
       line[x + 1] = raw_buffer[raw_offset + 1];
       line[x + 2] = raw_buffer[raw_offset];
       line[x + 3] = raw_buffer[raw_offset + 3];
     }
-    if (TIFFWriteScanline(tiff, line.data(), row) < 0)
-    {
-      break;
-    }
+    m_ok = TIFFWriteScanline(tiff, line.data(), row) >= 0;
   }
 
   TIFFClose(tiff);
 
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
-
-  const auto out = tiff_ostream.str();
-  m_render_data.assign(out.begin(), out.end());
+  if (m_ok)
+  {
+    const auto out = tiff_ostream.str();
+    m_render_data.assign(out.begin(), out.end());
+  }
 }
 
 void RendererCairoTiff::get_data(const uint8_t** t_buf, size_t* t_size) const
 {
-  *t_buf = &m_render_data[0];
+  *t_buf = m_render_data.data();
   *t_size = m_render_data.size();
 }
 
