@@ -9,6 +9,23 @@ test_that("rendering by plot ID prints nothing", {
   expect_silent(ugd_save(tf, page = pid))
 })
 
+test_that("ugd_save() writes the rendered bytes", {
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot(1:3, main = "ä")
+  tf <- tempfile()
+  on.exit(unlink(tf), add = TRUE)
+  for (as in c("svg", "json", "png")) {
+    ugd_save(tf, as = as)
+    expected <- ugd_render(as = as)
+    if (is.character(expected)) {
+      expected <- c(charToRaw(enc2utf8(expected)), as.raw(10))
+    }
+    expect_identical(readBin(tf, "raw", file.size(tf)), expected)
+  }
+  expect_error(ugd_save(file.path(tf, "missing", "x.svg")), "Cannot open file")
+})
+
 test_that("device numbers can be plain integers", {
   ugd()
   d <- as.integer(dev.cur())

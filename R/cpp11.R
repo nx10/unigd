@@ -24,6 +24,10 @@ unigd_render_ <- function(devnum, page, width, height, zoom, renderer_id) {
   .Call(`_unigd_unigd_render_`, devnum, page, width, height, zoom, renderer_id)
 }
 
+unigd_save_ <- function(devnum, page, width, height, zoom, renderer_id, file) {
+  invisible(.Call(`_unigd_unigd_save_`, devnum, page, width, height, zoom, renderer_id, file))
+}
+
 unigd_remove_ <- function(devnum, page) {
   .Call(`_unigd_unigd_remove_`, devnum, page)
 }
