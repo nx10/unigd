@@ -255,7 +255,9 @@ void RendererSVG::visit(const Text* t_text)
   // If we specify the clip path inside <image>, the "transform" also
   // affects the clip path, so we need to specify clip path at an outer level
   // (according to svglite)
-  fmt::format_to(std::back_inserter(os), "<g><text ");
+  // Keep leading/trailing/repeated spaces, textLength assumes them. xml:space for
+  // viewers that ignore the stylesheet's white-space rule
+  fmt::format_to(std::back_inserter(os), R""(<g><text xml:space="preserve" )"");
 
   if (t_text->rot == 0.0)
   {
