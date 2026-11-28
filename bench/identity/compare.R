@@ -17,11 +17,29 @@ dir_b <- args[[2]]
 
 read_raw <- function(f) readBin(f, "raw", file.size(f))
 
-# Byte string as a character string (NUL bytes would end it early).
+# Byte string as a character string for matching (NUL bytes would end it
+# early). Only match positions are taken from it: they are byte offsets.
 as_chr <- function(x) rawToChar(replace(x, x == as.raw(0), as.raw(1)))
 
+# Replaces the matches of `pattern` in the bytes `x`. Bytes outside the
+# matches are kept exactly.
 sub_raw <- function(x, pattern, replacement) {
-  charToRaw(gsub(pattern, replacement, as_chr(x), perl = TRUE, useBytes = TRUE))
+  m <- gregexpr(pattern, as_chr(x), perl = TRUE, useBytes = TRUE)[[1]]
+  if (m[1] < 0) return(x)
+  len <- attr(m, "match.length")
+  parts <- list()
+  pos <- 1
+  for (k in seq_along(m)) {
+    a <- m[k]
+    e <- a + len[k] - 1
+    if (a > pos) parts[[length(parts) + 1]] <- x[pos:(a - 1)]
+    hit <- as_chr(x[a:e])
+    parts[[length(parts) + 1]] <-
+      charToRaw(sub(pattern, replacement, hit, perl = TRUE, useBytes = TRUE))
+    pos <- e + 1
+  }
+  if (pos <= length(x)) parts[[length(parts) + 1]] <- x[pos:length(x)]
+  do.call(c, parts)
 }
 
 # Inflates the Flate streams of a PDF in place.
