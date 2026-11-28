@@ -228,6 +228,9 @@ class unigd_device : public generic_dev<unigd_device>
                   double height, double rot, Rboolean interpolate, pGEcontext gc,
                   pDevDesc dd) override;
   void dev_onExit(pDevDesc dd) override;
+  SEXP dev_setPattern(SEXP pattern, pDevDesc dd) override;
+  void dev_releasePattern(SEXP ref, pDevDesc dd) override;
+  SEXP dev_capabilities(SEXP cap) override;
 
  private:
   PlotHistory m_history;
@@ -410,6 +413,20 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Draw calls of the running graphics operation (dropped if it fails).
   renderers::DrawStream m_dc_buffer{};
+
+  // Patterns R has set and not released, by the index R refers to them with.
+  std::vector<renderers::pattern_ptr> m_patterns;
+  // The content of the tiling pattern being recorded: drawing and clipping go
+  // there instead of to the page.
+  renderers::Page* m_tile{nullptr};
+
+  // Draw calls are dropped: no page to draw on and no tile being recorded.
+  bool discarding() const { return m_tile == nullptr && m_target.is_void(); }
+
+  // The pattern gc fills with, or null.
+  const renderers::pattern_ptr& pattern_fill(pGEcontext gc) const;
+  // Runs the drawing function of a tiling pattern and returns what it drew.
+  std::unique_ptr<renderers::Page> record_tile(SEXP t_fun, pDevDesc dd);
 };
 
 }  // namespace unigd

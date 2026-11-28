@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "geom.h"
@@ -242,6 +243,7 @@ struct TextFont
 // renderer visits them (see DrawCursor), valid while the page lives.
 
 class Page;
+class Pattern;
 class DrawCall;
 class Rect;
 class Text;
@@ -292,6 +294,7 @@ class Circle : public DrawCall
 
   LineInfo line;
   color_t fill;
+  const Pattern* pattern;  // overrides fill if set
   gvertex<double> pos;
   double radius;
 };
@@ -312,6 +315,7 @@ class Rect : public DrawCall
 
   LineInfo line;
   color_t fill;
+  const Pattern* pattern;  // overrides fill if set
   grect<double> rect;
 };
 
@@ -331,6 +335,7 @@ class Polygon : public DrawCall
 
   LineInfo line;
   color_t fill;
+  const Pattern* pattern;  // overrides fill if set
   span<gvertex<double>> points;
 };
 
@@ -341,6 +346,7 @@ class Path : public DrawCall
 
   LineInfo line;
   color_t fill;
+  const Pattern* pattern;  // overrides fill if set
   span<gvertex<double>> points;
   span<int> nper;
   bool winding;
@@ -379,9 +385,13 @@ struct DrawState
   LineInfo line{color::rgba(0, 0, 0, 255), 1.0, LineInfo::SOLID, LineInfo::GC_ROUND_CAP,
                 LineInfo::GC_ROUND_JOIN,   10.0};
   color_t fill{0};
+  // Index of the fill pattern in the stream's patterns, -1 if none.
+  int32_t pattern{-1};
   TextFont font{400, false, {}, {}, {}};
   double fontsize{12.0};
 };
+
+using pattern_ptr = std::shared_ptr<const Pattern>;
 
 // Storage unit of a draw stream. Records never span chunks.
 struct DrawChunk
@@ -400,6 +410,8 @@ struct DrawChunk
 // graphics context field where it changes, then one per draw call with its
 // geometry. Consecutive circles, rects or lines without a change between
 // them share a record. Full chunks are immutable and shared by copies.
+// Fills can reference a pattern: the stream holds the patterns its records
+// use, by index.
 class DrawStream
 {
  public:
@@ -413,15 +425,18 @@ class DrawStream
   // Copy that shares the full chunks.
   DrawStream clone() const;
 
-  void rect(const LineInfo& t_line, color_t t_fill, grect<double> t_rect);
-  void circle(const LineInfo& t_line, color_t t_fill, gvertex<double> t_pos,
-              double t_radius);
+  // t_pattern (may be null) overrides t_fill.
+  void rect(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
+            grect<double> t_rect);
+  void circle(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
+              gvertex<double> t_pos, double t_radius);
   void line(const LineInfo& t_line, gvertex<double> t_orig, gvertex<double> t_dest);
   void polyline(const LineInfo& t_line, int t_n, const double* t_x, const double* t_y);
-  void polygon(const LineInfo& t_line, color_t t_fill, int t_n, const double* t_x,
-               const double* t_y);
-  void path(const LineInfo& t_line, color_t t_fill, int t_npoly, const int* t_nper,
-            const double* t_x, const double* t_y, bool t_winding);
+  void polygon(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
+               int t_n, const double* t_x, const double* t_y);
+  void path(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
+            int t_npoly, const int* t_nper, const double* t_x, const double* t_y,
+            bool t_winding);
   void text(color_t t_col, const TextFont& t_font, double t_fontsize,
             gvertex<double> t_pos, std::string_view t_str, double t_rot, double t_hadj,
             double t_width, span<FontRun> t_fallback);
@@ -438,6 +453,9 @@ class DrawStream
 
   bool empty() const { return m_count == 0; }
 
+  // The patterns the fills of this stream use.
+  const std::vector<pattern_ptr>& patterns() const { return m_patterns; }
+
  private:
   friend class DrawCursor;
 
@@ -453,6 +471,8 @@ class DrawStream
   // of its count.
   uint8_t m_run_op{0};
   std::size_t m_run_at{0};
+  std::vector<pattern_ptr> m_patterns{};
+  std::unordered_map<const Pattern*, int32_t> m_pattern_index{};
 
   uint8_t* reserve(std::size_t t_size);
   void commit(const uint8_t* t_end);
@@ -462,7 +482,7 @@ class DrawStream
   void sync_clip(clip_id_t t_clip);
   void sync_col(color_t t_col);
   void sync_line(const LineInfo& t_line);
-  void sync_fill(color_t t_fill);
+  void sync_fill(color_t t_fill, const pattern_ptr& t_pattern);
   void sync_font(const TextFont& t_font, double t_fontsize);
   void items(uint8_t t_op, const uint8_t* t_items, std::size_t t_n);
   uint8_t* record(std::size_t t_size, bool t_aligned);
@@ -545,6 +565,46 @@ class Page
 
   DrawStream dcs;
   std::vector<Clip> cps;
+};
+
+struct GradientStop
+{
+  double offset;
+  color_t col;
+};
+
+// A fill pattern as R defines it (R >= 4.1), in device coordinates. It does
+// not change once recorded, so streams and their copies share it.
+class Pattern
+{
+ public:
+  // Values as in R_ext/GraphicsEngine.h.
+  enum Type
+  {
+    LINEAR_GRADIENT = 1,
+    RADIAL_GRADIENT = 2,
+    TILING = 3
+  };
+
+  enum Extend
+  {
+    PAD = 1,
+    REPEAT = 2,
+    REFLECT = 3,
+    NONE = 4
+  };
+
+  Type type{LINEAR_GRADIENT};
+  Extend extend{PAD};
+  // Gradients: from p1 to p2; radial ones from the circle of radius r1 at p1
+  // to the circle of radius r2 at p2.
+  gvertex<double> p1{0, 0}, p2{0, 0};
+  double r1{0}, r2{0};
+  std::vector<GradientStop> stops{};
+  // Tiling patterns: the tile, and what R drew for it as a page of the
+  // device's size without background.
+  grect<double> tile{0, 0, 0, 0};
+  std::unique_ptr<Page> content{};
 };
 
 }  // namespace renderers

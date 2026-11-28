@@ -95,3 +95,7 @@ unigd_test_task_batches_ <- function(n) {
 unigd_test_api_revision_ <- function() {
   .Call(`_unigd_unigd_test_api_revision_`)
 }
+
+unigd_test_release_pattern_ <- function(devnum, ref) {
+  invisible(.Call(`_unigd_unigd_test_release_pattern_`, devnum, ref))
+}

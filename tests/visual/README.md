@@ -8,8 +8,8 @@ package build (`.Rbuildignore`), so CRAN never runs it.
 
 1. **Cases** (`cases.R`): small deterministic plots, one feature each (line
    types, fill rules, text rotation, rasters, clipping, ...). Cases that use
-   graphics engine features unigd does not implement yet (gradients, patterns,
-   clip paths, masks, groups, glyphs) are marked `expect = "unsupported"`; their
+   graphics engine features unigd does not implement yet (clip paths, masks,
+   groups, glyphs) are marked `expect = "unsupported"`; their
    status is reported, never counted as a failure. `known` tags a case with
    known bugs per renderer so the report can tell expected from new failures.
 2. **Reference**: each case is drawn with `ragg::agg_png()` at the same size
@@ -56,7 +56,7 @@ Rscript tests/visual/run.R --cases='^text_' --renderers=svg,png
 ```
 
 Required R packages: ragg, png, jsonlite. Optional: rsvg, chromote (needs
-Chrome), tiff, pdftools, textshaping. Optional tools: Ghostscript (`gs`, or
+Chrome), tiff, pdftools, textshaping, ggplot2. Optional tools: Ghostscript (`gs`, or
 `gswin64c` on Windows) and lualatex or pdflatex with the pgf and standalone
 packages. Point to them with `UNIGD_VISUAL_GS` and `UNIGD_VISUAL_LATEX` if they
 are not on `PATH`. Missing tools mark the affected columns as skipped.

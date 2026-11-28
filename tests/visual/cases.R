@@ -53,6 +53,29 @@ quad_raster <- function() {
 
 has_textshaping <- function() requireNamespace("textshaping", quietly = TRUE)
 
+extends <- c("pad", "repeat", "reflect", "none")
+
+# Four bands, one per extend mode, each filled by fill(extend).
+extend_bands <- function(fill) {
+  grid::grid.newpage()
+  for (i in seq_along(extends)) {
+    grid::grid.rect(y = 1 - (i - 0.5) / 4, height = 0.22, gp = grid::gpar(
+      fill = fill(extends[i]), col = "grey40"))
+    grid::grid.text(extends[i], x = 0.01, y = 1 - (i - 0.5) / 4, just = "left",
+                    gp = grid::gpar(fontsize = 9))
+  }
+}
+
+# An asymmetric tile of `size` bigpts, so reflections show: a filled corner,
+# a dot and a bar. Tile sizes are whole pixels at scale 2, as ragg rounds them.
+tile_grob <- function(size) {
+  grid::gTree(children = grid::gList(
+    grid::rectGrob(0, 1, 0.4, 0.4, just = c(0, 1), gp = grid::gpar(fill = "steelblue", col = NA)),
+    grid::circleGrob(0.65, 0.35, r = 0.2, gp = grid::gpar(fill = "gold", col = "black")),
+    grid::segmentsGrob(0.1, 0.1, 0.9, 0.1, gp = grid::gpar(lwd = 2, col = "darkred"))),
+    vp = grid::viewport(width = grid::unit(size, "bigpts"), height = grid::unit(size, "bigpts")))
+}
+
 visual_cases <- list(
 
   # ---- Lines -----------------------------------------------------------
@@ -543,27 +566,120 @@ visual_cases <- list(
   }, strings = list("page 1", "page 2", "page 3"),
   desc = "Three pages; every page must be rendered separately."),
 
-  # ---- Engine features (not implemented in unigd yet) -------------------
+  # ---- Gradients and patterns -------------------------------------------
 
-  vcase("eng_linear_gradient", "engine", function() {
+  vcase("eng_linear_gradient", "patterns", function() {
     grid::grid.newpage()
     grid::grid.rect(width = 0.8, height = 0.6, gp = grid::gpar(
       fill = grid::linearGradient(c("navy", "white", "darkred"))))
-  }, expect = "unsupported", desc = "linearGradient fill."),
+  }, known = list(tikz = "patterns: mean stop colour"), desc = "linearGradient fill."),
 
-  vcase("eng_radial_gradient", "engine", function() {
+  vcase("eng_linear_extend", "patterns", function() {
+    extend_bands(function(e) grid::linearGradient(
+      c("navy", "gold", "darkred"), x1 = 0.4, x2 = 0.6, y1 = 0.5, y2 = 0.5, extend = e))
+  }, strings = extends, known = list(tikz = "patterns: mean stop colour"),
+  desc = "Short linear gradient with each extend mode (pad, repeat, reflect, none)."),
+
+  vcase("eng_radial_gradient", "patterns", function() {
     grid::grid.newpage()
     grid::grid.circle(r = 0.4, gp = grid::gpar(
       fill = grid::radialGradient(c("white", "steelblue", "navy"))))
-  }, expect = "unsupported", desc = "radialGradient fill."),
+  }, known = list(tikz = "patterns: mean stop colour"), desc = "radialGradient fill."),
 
-  vcase("eng_pattern", "engine", function() {
+  vcase("eng_radial_extend", "patterns", function() {
+    extend_bands(function(e) grid::radialGradient(
+      c("white", "steelblue", "navy"), cx1 = 0.48, cy1 = 0.5, cx2 = 0.5, cy2 = 0.5,
+      r2 = grid::unit(12, "mm"), extend = e))
+  }, strings = extends, known = list(tikz = "patterns: mean stop colour"),
+  desc = "Radial gradient with an offset focus and each extend mode."),
+
+  vcase("eng_gradient_alpha", "patterns", function() {
+    canvas()
+    stripes()
+    grid::grid.rect(width = 0.9, height = 0.35, y = 0.7, gp = grid::gpar(
+      col = NA, fill = grid::linearGradient(c("#FF000000", "#FF0000FF", "#0000FF80"),
+                                            stops = c(0, 0.3, 1), y1 = 0.5, y2 = 0.5)))
+    grid::grid.circle(y = 0.25, r = 0.2, gp = grid::gpar(
+      col = NA, fill = grid::radialGradient(c("#00800000", "#008000CC"))))
+  }, known = list(tikz = "patterns: mean stop colour"),
+  desc = "Colour stops with alpha over a striped backdrop."),
+
+  vcase("eng_gradient_shapes", "patterns", function() {
     grid::grid.newpage()
-    tile <- grid::circleGrob(r = grid::unit(3, "mm"), gp = grid::gpar(fill = "gold"))
+    g <- grid::linearGradient(c("darkgreen", "gold", "firebrick"))
+    grid::grid.rect(0.15, 0.7, 0.25, 0.45, gp = grid::gpar(fill = g))
+    grid::grid.circle(0.45, 0.7, 0.13, gp = grid::gpar(fill = g))
+    grid::grid.polygon(c(0.65, 0.95, 0.8), c(0.5, 0.5, 0.92), gp = grid::gpar(fill = g))
+    grid::grid.path(c(0.1, 0.9, 0.9, 0.1, 0.3, 0.7, 0.7, 0.3),
+                    c(0.05, 0.05, 0.4, 0.4, 0.12, 0.12, 0.33, 0.33),
+                    id = rep(1:2, each = 4), rule = "evenodd",
+                    gp = grid::gpar(fill = grid::radialGradient(c("white", "purple"))))
+  }, known = list(tikz = "patterns: mean stop colour"),
+  desc = "Gradients on a rect, circle, polygon and a path with a hole."),
+
+  vcase("eng_gradient_per_shape", "patterns", function() {
+    grid::grid.newpage()
+    grid::grid.circle(c(0.2, 0.5, 0.8), 0.5, r = 0.12, gp = grid::gpar(
+      fill = grid::linearGradient(c("navy", "orange"), group = FALSE)))
+    grid::pushViewport(grid::viewport(y = 0.15, height = 0.2, angle = 10))
+    grid::grid.rect(gp = grid::gpar(fill = grid::linearGradient(
+      c("black", "white"), x2 = 1, y2 = 0)))
+    grid::popViewport()
+  }, known = list(tikz = "patterns: mean stop colour"),
+  desc = "A gradient per shape (group = FALSE) and one in a rotated viewport."),
+
+  vcase("eng_pattern", "patterns", function() {
+    grid::grid.newpage()
+    tile <- grid::circleGrob(r = grid::unit(9, "bigpts"), gp = grid::gpar(fill = "gold"))
     grid::grid.rect(width = 0.8, height = 0.6, gp = grid::gpar(
-      fill = grid::pattern(tile, width = grid::unit(8, "mm"),
-                           height = grid::unit(8, "mm"), extend = "repeat")))
-  }, expect = "unsupported", desc = "Tiled pattern fill."),
+      fill = grid::pattern(tile, width = grid::unit(24, "bigpts"),
+                           height = grid::unit(24, "bigpts"), extend = "repeat")))
+  }, known = list(tikz = "patterns: not filled"), desc = "Tiled pattern fill."),
+
+  vcase("eng_pattern_extend", "patterns", function() {
+    extend_bands(function(e) grid::pattern(
+      tile_grob(30), width = grid::unit(30, "bigpts"), height = grid::unit(30, "bigpts"),
+      extend = e))
+  }, strings = extends,
+  known = list(tikz = "patterns: not filled", `svg*` = "pad tiling drawn once"),
+  desc = "Tiling pattern with each extend mode; pad smears the tile's edge pixels."),
+
+  vcase("eng_pattern_nested", "patterns", function() {
+    grid::grid.newpage()
+    inner <- grid::pattern(grid::circleGrob(r = grid::unit(2, "bigpts"),
+                                            gp = grid::gpar(fill = "white", col = NA)),
+                           width = grid::unit(6, "bigpts"), height = grid::unit(6, "bigpts"),
+                           extend = "repeat")
+    # A tile drawn with a gradient, another pattern and a clipped viewport.
+    tile <- grid::gTree(children = grid::gList(
+      grid::rectGrob(gp = grid::gpar(fill = grid::linearGradient(c("navy", "skyblue")),
+                                     col = NA)),
+      grid::circleGrob(r = 0.35, gp = grid::gpar(fill = inner, col = "black")),
+      grid::rectGrob(0.8, 0.8, 0.5, 0.5, gp = grid::gpar(fill = "firebrick", col = NA),
+                     vp = grid::viewport(width = 0.5, height = 0.5, clip = "on"))),
+      vp = grid::viewport(width = grid::unit(42, "bigpts"), height = grid::unit(42, "bigpts")))
+    grid::grid.rect(width = 0.9, height = 0.8, gp = grid::gpar(
+      fill = grid::pattern(tile, width = grid::unit(42, "bigpts"),
+                           height = grid::unit(42, "bigpts"), extend = "repeat")))
+  }, known = list(tikz = "patterns: not filled"),
+  desc = "A tile filled with a gradient and a nested pattern, with clipping inside."),
+
+  vcase("eng_ggplot_gradient", "patterns", function() {
+    if (!requireNamespace("ggplot2", quietly = TRUE)) {
+      grid::grid.newpage()
+      grid::grid.text("ggplot2 not installed")
+      return(invisible())
+    }
+    df <- data.frame(x = c("a", "b", "c"), y = c(3, 5, 2))
+    print(ggplot2::ggplot(df, ggplot2::aes(x, y)) +
+            ggplot2::geom_col(fill = grid::linearGradient(c("gold", "firebrick"), group = FALSE)) +
+            ggplot2::theme(panel.background = ggplot2::element_rect(
+              fill = grid::radialGradient(c("white", "grey80")))))
+  }, strings = c("a", "b", "c", "0", "1", "2", "3", "4", "5", "x", "y"),
+  known = list(tikz = "patterns: mean stop colour"),
+  desc = "ggplot2 gradient fills of bars and the panel background."),
+
+  # ---- Engine features (not implemented in unigd yet) -------------------
 
   vcase("eng_clip_path", "engine", function() {
     grid::grid.newpage()

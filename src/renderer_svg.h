@@ -3,6 +3,7 @@
 
 #include <compat/optional.hpp>
 #include <string>
+#include <unordered_map>
 
 #include <fmt/format.h>
 
@@ -35,6 +36,11 @@ class RendererSVG : public render_target, public draw_call_visitor
   extra_css_ptr m_extra_css;
   double m_scale;
   bool m_grouped{false};  // inside a style group: write geometry only
+  // Number in the ID of each pattern the page uses.
+  std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
+
+  void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
+  void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;
 };
 
 /**
@@ -66,6 +72,11 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   double m_scale;
   std::string m_unique_id;
   bool m_grouped{false};  // inside a style group: write geometry only
+  // Number in the ID of each pattern the page uses.
+  std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
+
+  void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
+  void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;
 };
 
 class RendererSVGZ : public RendererSVG
