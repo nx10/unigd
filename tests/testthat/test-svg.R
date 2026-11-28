@@ -128,6 +128,34 @@ test_that("default SVG output has no web fonts", {
   expect_match(svg_style(default), "^\\s*[.]httpgd line,", perl = TRUE)
 })
 
+test_that("ugd_web_fonts_css() is the CSS of the SVG, and can be passed back", {
+  local_mocked_bindings(fonts_as_import = function(family, type) {
+    paste0("https://fonts.example.com/", family, ".css")
+  })
+  fonts <- list("@font-face { font-family: A; src: url(a.woff2); }", "B")
+  css <- ugd_web_fonts_css(fonts)
+  expect_equal(
+    trimws(strsplit(css, "
+")[[1]]),
+    c(
+      "@import url(\"https://fonts.example.com/B.css\");",
+      "@font-face { font-family: A; src: url(a.woff2); }"
+    )
+  )
+  svg <- ugd_render_inline(plot.new(), web_fonts = fonts)
+  expect_true(grepl(css, svg_style(svg), fixed = TRUE))
+  # passed back, it gives the same SVG and is not looked up again
+  local_mocked_bindings(fonts_as_import = function(family, type) stop("lookup"))
+  expect_no_warning(again <- ugd_render_inline(plot.new(), web_fonts = css))
+  expect_identical(again, svg)
+  # none: an empty string, which is no web fonts
+  expect_identical(ugd_web_fonts_css(list()), "")
+  expect_identical(
+    ugd_render_inline(plot.new(), web_fonts = ""),
+    ugd_render_inline(plot.new())
+  )
+})
+
 test_that("portable SVGs have no web fonts", {
   for (fmt in c("svgp", "svgzp")) {
     out <- ugd_render_inline(plot.new(),

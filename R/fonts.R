@@ -109,6 +109,27 @@ glyph_ids <- function(chars, path, index) {
   )
 }
 
+#' CSS for web fonts
+#'
+#' The CSS rules that [ugd()] writes into the style block of SVG output for
+#' `web_fonts`. Use it to add the fonts once to an HTML page that inlines
+#' portable SVGs (`svgp`), which have no style block, as the viewer of
+#' 'httpgd' does. Family names are looked up as in [ugd()]; passing the result
+#' as `web_fonts` to [ugd()] gives the same SVG output without looking them up
+#' again.
+#'
+#' @param web_fonts Web fonts, as in [ugd()].
+#'
+#' @return A string with the CSS rules, `""` if there are none.
+#'
+#' @export
+#'
+#' @examples
+#' ugd_web_fonts_css("https://fonts.googleapis.com/css2?family=Roboto")
+ugd_web_fonts_css <- function(web_fonts = list()) {
+  validate_web_fonts(web_fonts)
+}
+
 # CSS rules for `web_fonts`, as 'svglite' writes them.
 #' @importFrom systemfonts fonts_as_import
 validate_web_fonts <- function(web_fonts) {
@@ -120,6 +141,9 @@ validate_web_fonts <- function(web_fonts) {
       )
     }
     font <- trimws(font)
+    if (!nzchar(font)) {
+      return(NULL)
+    }
     if (grepl("^@(import|font-face)", font, ignore.case = TRUE)) {
       return(font)
     }
