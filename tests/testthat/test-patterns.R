@@ -133,6 +133,7 @@ test_that("a tiling pattern error at top level drops the failed drawing", {
   # script so the error reaches top level.
   skip_on_cran()
   skip_if_not_installed("jsonlite")
+  skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
   script <- tempfile(fileext = ".R")
   on.exit(unlink(script))
   writeLines(c(
