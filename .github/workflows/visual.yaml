@@ -1,0 +1,59 @@
+# Visual regression suite (tests/visual). Report only for now: the job fails
+# when the harness crashes, not when images differ.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+
+name: visual-tests
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fix script permissions
+        run: chmod +x configure cleanup
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ghostscript fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      # suite packages come from Config/Needs/visual in DESCRIPTION
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: local::.
+          needs: visual
+
+      - uses: r-lib/actions/setup-tinytex@v2
+
+      - name: Install LaTeX packages
+        run: tlmgr install pgf standalone luatex85 xcolor luatex luaotfload fontspec lm
+
+      # per case: 300 s; Ghostscript, LaTeX and Chrome calls: 60 s each
+      - name: Run visual suite
+        run: Rscript tests/visual/run.R --out=visual-report --timeout=300
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-report
+          path: visual-report

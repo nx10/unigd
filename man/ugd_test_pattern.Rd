@@ -2,7 +2,7 @@
 % Please edit documentation in R/testgraphic.R
 \name{ugd_test_pattern}
 \alias{ugd_test_pattern}
-\title{Plot a 16-panel test pattern for evaluating graphics devices.}
+\title{Plot a test pattern for evaluating graphics devices.}
 \usage{
 ugd_test_pattern()
 }
@@ -10,10 +10,15 @@ ugd_test_pattern()
 Invisible \code{NULL}; called for the side effect of drawing.
 }
 \description{
-Renders a 4x4 grid of panels, each isolating a specific drawing primitive or
-device feature. Covers all 8 DrawCall types (Rect, Circle, Line, Polygon,
-Polyline, Path, Text, Raster) plus clipping, alpha blending, line styles,
-text metrics, anti-aliasing hints, and point characters.
+Renders a 4x4 grid of panels, each isolating one group of features: all
+drawing primitives (rectangles, circles, lines, polylines, polygons, paths,
+text, rasters), fill rules, line types, caps and joins, fonts, rotation and
+alignment, text metrics, characters that need escaping, plotmath and
+Unicode, clipping, transparency and point characters.
+}
+\details{
+Red marks are guides: they show where an anchor point, an endpoint or a
+clip boundary must be, so deviations are easy to spot by eye.
 }
 \examples{
 \dontrun{

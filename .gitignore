@@ -15,6 +15,7 @@ tools
 CLAUDE.md
 .clangd
 .claude
+tests/visual/_report
 configure.log
 conftest.dir
 src/Makevars

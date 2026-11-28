@@ -55,4 +55,6 @@ Suggests:
     rmarkdown
 Config/testthat/edition: 3
 Config/Needs/website: tidyverse/tidytemplate
+Config/Needs/visual: ragg, png, jsonlite, callr, rsvg, tiff, chromote,
+    pdftools, textshaping
 VignetteBuilder: knitr
