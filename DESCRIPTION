@@ -58,5 +58,5 @@ Suggests:
 Config/testthat/edition: 3
 Config/Needs/website: tidyverse/tidytemplate
 Config/Needs/visual: ragg, png, jsonlite, callr, rsvg, tiff, chromote,
-    pdftools, textshaping
+    pdftools, textshaping, ggplot2
 VignetteBuilder: knitr

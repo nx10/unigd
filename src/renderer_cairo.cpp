@@ -97,8 +97,134 @@ inline void set_linetype(cairo_t* cr, const LineInfo& line)
   }
 }
 
+static cairo_extend_t cairo_extend(Pattern::Extend t_extend)
+{
+  switch (t_extend)
+  {
+    case Pattern::REPEAT:
+      return CAIRO_EXTEND_REPEAT;
+    case Pattern::REFLECT:
+      return CAIRO_EXTEND_REFLECT;
+    case Pattern::NONE:
+      return CAIRO_EXTEND_NONE;
+    default:
+      return CAIRO_EXTEND_PAD;
+  }
+}
+
+// As R's Cairo device (cairoFns.c).
+cairo_pattern_t* RendererCairo::create_pattern(const Pattern& t_pattern)
+{
+  cairo_pattern_t* pattern = nullptr;
+  switch (t_pattern.type)
+  {
+    case Pattern::LINEAR_GRADIENT:
+      pattern = cairo_pattern_create_linear(t_pattern.p1.x, t_pattern.p1.y,
+                                            t_pattern.p2.x, t_pattern.p2.y);
+      break;
+    case Pattern::RADIAL_GRADIENT:
+      pattern = cairo_pattern_create_radial(t_pattern.p1.x, t_pattern.p1.y, t_pattern.r1,
+                                            t_pattern.p2.x, t_pattern.p2.y, t_pattern.r2);
+      break;
+    case Pattern::TILING:
+    {
+      const auto& tile = t_pattern.tile;
+      if (!t_pattern.content || !(tile.width > 0) || !(tile.height > 0) ||
+          !std::isfinite(tile.x) || !std::isfinite(tile.y) ||
+          !std::isfinite(tile.width) || !std::isfinite(tile.height))
+      {
+        return nullptr;
+      }
+      // The tile is drawn on a surface of its own at the output's resolution,
+      // scaled to fill it exactly (as R's Cairo device fills a group the size
+      // of the window), and the pattern maps the surface back to the tile.
+      const auto side = [&](double t_len)
+      {
+        return static_cast<int>(
+            std::min(std::max(std::ceil(t_len * m_scale), 1.0), double{max_image_side}));
+      };
+      const int w = side(tile.width);
+      const int h = side(tile.height);
+      cairo_matrix_t tm;
+      cairo_matrix_init_scale(&tm, w / tile.width, h / tile.height);
+      cairo_matrix_translate(&tm, -tile.x, -tile.y);
+      cairo_surface_t* target = cairo_surface_create_similar(
+          cairo_get_target(cr), CAIRO_CONTENT_COLOR_ALPHA, w, h);
+      cairo_t* outer = cr;
+      cr = cairo_create(target);
+      cairo_set_matrix(cr, &tm);
+      render_page(t_pattern.content.get());
+      cairo_destroy(cr);
+      cr = outer;
+      pattern = cairo_pattern_create_for_surface(target);
+      cairo_surface_destroy(target);
+      cairo_pattern_set_matrix(pattern, &tm);
+      break;
+    }
+  }
+  if (pattern == nullptr)
+  {
+    return nullptr;
+  }
+  for (const auto& stop : t_pattern.stops)
+  {
+    if (color::opaque(stop.col))
+    {
+      cairo_pattern_add_color_stop_rgb(pattern, stop.offset, color::red_frac(stop.col),
+                                       color::green_frac(stop.col),
+                                       color::blue_frac(stop.col));
+    }
+    else
+    {
+      cairo_pattern_add_color_stop_rgba(
+          pattern, stop.offset, color::red_frac(stop.col), color::green_frac(stop.col),
+          color::blue_frac(stop.col), color::alpha_frac(stop.col));
+    }
+  }
+  cairo_pattern_set_extend(pattern, cairo_extend(t_pattern.extend));
+  if (cairo_pattern_status(pattern) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_pattern_destroy(pattern);
+    return nullptr;
+  }
+  return pattern;
+}
+
+void RendererCairo::create_patterns(const DrawStream& t_dcs)
+{
+  for (const auto& pattern : t_dcs.patterns())
+  {
+    if (m_patterns.count(pattern.get()) == 0)
+    {
+      m_patterns[pattern.get()] = create_pattern(*pattern);
+    }
+  }
+}
+
+bool RendererCairo::set_fill(color_t t_fill, const Pattern* t_pattern)
+{
+  if (t_pattern != nullptr)
+  {
+    const auto it = m_patterns.find(t_pattern);
+    if (it == m_patterns.end() || it->second == nullptr)
+    {
+      return false;
+    }
+    cairo_set_source(cr, it->second);
+    return true;
+  }
+  if (color::transparent(t_fill))
+  {
+    return false;
+  }
+  set_color(cr, t_fill);
+  return true;
+}
+
 void RendererCairo::render_page(const Page* t_page)
 {
+  create_patterns(t_page->dcs);
+
   if (!color::transparent(t_page->fill))
   {
     cairo_new_path(cr);
@@ -143,13 +269,9 @@ void RendererCairo::visit(const Rect* t_rect)
   cairo_rectangle(cr, t_rect->rect.x, t_rect->rect.y, t_rect->rect.width,
                   t_rect->rect.height);
 
-  if (!color::transparent(t_rect->fill))
+  if (set_fill(t_rect->fill, t_rect->pattern))
   {
-    // const auto aa = cairo_get_antialias(cr);
-    // cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
-    set_color(cr, t_rect->fill);
     cairo_fill_preserve(cr);
-    // cairo_set_antialias(cr, aa);
   }
   if (!color::transparent(t_rect->line.col) && t_rect->line.lty != LineInfo::LTY::BLANK)
   {
@@ -237,9 +359,8 @@ void RendererCairo::visit(const Circle* t_circle)
   cairo_arc(cr, t_circle->pos.x, t_circle->pos.y,
             (t_circle->radius > 0.5 ? t_circle->radius : 0.5), 0.0, 2 * MATH_PI);
 
-  if (!color::transparent(t_circle->fill))
+  if (set_fill(t_circle->fill, t_circle->pattern))
   {
-    set_color(cr, t_circle->fill);
     cairo_fill_preserve(cr);
   }
   if (!color::transparent(t_circle->line.col) &&
@@ -307,9 +428,8 @@ void RendererCairo::visit(const Polygon* t_polygon)
   }
   cairo_close_path(cr);
 
-  if (!color::transparent(t_polygon->fill))
+  if (set_fill(t_polygon->fill, t_polygon->pattern))
   {
-    set_color(cr, t_polygon->fill);
     cairo_fill_preserve(cr);
   }
   if (!color::transparent(t_polygon->line.col) &&
@@ -346,11 +466,10 @@ void RendererCairo::visit(const Path* t_path)
     }
   }
 
-  if (!color::transparent(t_path->fill))
+  if (set_fill(t_path->fill, t_path->pattern))
   {
     cairo_set_fill_rule(
         cr, t_path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
-    set_color(cr, t_path->fill);
     cairo_fill_preserve(cr);
     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
   }
@@ -493,12 +612,21 @@ static bool vector_size(const Page& t_page, double t_scale)
 
 bool RendererCairo::draw(const Page& t_page, double t_scale)
 {
+  m_scale = t_scale;
   cr = cairo_create(surface);
   cairo_scale(cr, t_scale, t_scale);
   render_page(&t_page);
   const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
   cairo_destroy(cr);
   cr = nullptr;
+  for (const auto& entry : m_patterns)
+  {
+    if (entry.second != nullptr)
+    {
+      cairo_pattern_destroy(entry.second);
+    }
+  }
+  m_patterns.clear();
   return ok;
 }
 

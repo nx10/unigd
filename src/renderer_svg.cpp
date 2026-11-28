@@ -248,6 +248,7 @@ struct shape_style
   LineInfo line{};
   bool has_fill{false};
   color_t fill{0};
+  const Pattern* pattern{nullptr};
   int rule{-1};  // fill-rule: -1 not written, 0 evenodd, 1 nonzero
 };
 
@@ -256,7 +257,8 @@ static inline bool same_style(const shape_style& a, const shape_style& b)
   return a.shape && b.shape && a.line.col == b.line.col && a.line.lwd == b.line.lwd &&
          a.line.lty == b.line.lty && a.line.lend == b.line.lend &&
          a.line.ljoin == b.line.ljoin && a.line.lmitre == b.line.lmitre &&
-         a.has_fill == b.has_fill && a.fill == b.fill && a.rule == b.rule;
+         a.has_fill == b.has_fill && a.fill == b.fill && a.pattern == b.pattern &&
+         a.rule == b.rule;
 }
 
 class style_reader : public draw_call_visitor
@@ -273,42 +275,48 @@ class style_reader : public draw_call_visitor
     return m_style;
   }
 
-  void visit(const Rect* t_rect) override { set(t_rect->line, true, t_rect->fill, -1); }
+  void visit(const Rect* t_rect) override
+  {
+    set(t_rect->line, true, t_rect->fill, t_rect->pattern, -1);
+  }
 
   void visit(const Text*) override {}
 
   void visit(const Circle* t_circle) override
   {
-    set(t_circle->line, true, t_circle->fill, -1);
+    set(t_circle->line, true, t_circle->fill, t_circle->pattern, -1);
   }
 
-  void visit(const Line* t_line) override { set(t_line->line, false, 0, -1); }
+  void visit(const Line* t_line) override { set(t_line->line, false, 0, nullptr, -1); }
 
   void visit(const Polyline* t_polyline) override
   {
-    set(t_polyline->line, m_portable, 0, -1);
+    set(t_polyline->line, m_portable, 0, nullptr, -1);
   }
 
   void visit(const Polygon* t_polygon) override
   {
-    set(t_polygon->line, true, t_polygon->fill, -1);
+    set(t_polygon->line, true, t_polygon->fill, t_polygon->pattern, -1);
   }
 
   void visit(const Path* t_path) override
   {
-    set(t_path->line, true, t_path->fill, t_path->winding ? 1 : 0);
+    set(t_path->line, true, t_path->fill, t_path->pattern, t_path->winding ? 1 : 0);
   }
 
   void visit(const Raster*) override {}
 
  private:
-  void set(const LineInfo& t_line, bool t_has_fill, color_t t_fill, int t_rule)
+  void set(const LineInfo& t_line, bool t_has_fill, color_t t_fill,
+           const Pattern* t_pattern, int t_rule)
   {
     m_style.shape = true;
     m_style.line = t_line;
     // CSS styles omit a transparent fill
-    m_style.has_fill = t_has_fill && (m_portable || color::alpha(t_fill) != 0);
+    m_style.has_fill =
+        t_has_fill && (m_portable || t_pattern != nullptr || color::alpha(t_fill) != 0);
     m_style.fill = m_style.has_fill ? t_fill : 0;
+    m_style.pattern = t_has_fill ? t_pattern : nullptr;
     m_style.rule = t_rule;
   }
 
@@ -400,7 +408,203 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
     dc = next;
     cur = 1 - cur;
   }
-  fmt::format_to(std::back_inserter(os), "</g>\n</svg>");
+  fmt::format_to(std::back_inserter(os), "</g>\n");
+}
+
+static void write_clip_defs(fmt::memory_buffer& os, const std::vector<Clip>& t_cps,
+                            const std::string& t_prefix, const std::string& t_suffix)
+{
+  for (const auto& cp : t_cps)
+  {
+    fmt::format_to(
+        std::back_inserter(os),
+        R""(<clipPath id="{}c{:d}{}"><rect x="{:.2f}" y="{:.2f}" width="{:.2f}" height="{:.2f}"/></clipPath>)""
+        "\n",
+        t_prefix, cp.id, t_suffix, cp.rect.x, cp.rect.y, cp.rect.width, cp.rect.height);
+  }
+}
+
+static void write_stop(fmt::memory_buffer& os, double t_offset, color_t t_col)
+{
+  fmt::format_to(std::back_inserter(os),
+                 R""(<stop offset="{:.4f}" stop-color="#{:02X}{:02X}{:02X}")"", t_offset,
+                 color::red(t_col), color::green(t_col), color::blue(t_col));
+  if (!color::opaque(t_col))
+  {
+    fmt::format_to(std::back_inserter(os), R""( stop-opacity="{:.2f}")"",
+                   color::alpha_frac(t_col));
+  }
+  fmt::format_to(std::back_inserter(os), "/>\n");
+}
+
+static color_t mix(color_t t_a, color_t t_b, double t_w)
+{
+  const auto c = [&](color_t a, color_t b)
+  {
+    return static_cast<color_t>(std::lround(a + (static_cast<double>(b) - a) * t_w));
+  };
+  return color::rgba(
+      c(color::red(t_a), color::red(t_b)), c(color::green(t_a), color::green(t_b)),
+      c(color::blue(t_a), color::blue(t_b)), c(color::alpha(t_a), color::alpha(t_b)));
+}
+
+// Gradient stops with Cairo's extend semantics: "none" is transparent
+// outside the stops, and "repeat" wraps from the last stop to the first.
+static void write_stops(fmt::memory_buffer& os, const Pattern& t_pattern)
+{
+  const auto& stops = t_pattern.stops;
+  if (stops.empty())
+  {
+    return;
+  }
+  const double first = stops.front().offset;
+  const double last = stops.back().offset;
+  const color_t clear = color::rgba(255, 255, 255, 0);
+  color_t wrap = 0;
+  const bool repeat = t_pattern.extend == Pattern::REPEAT && first + 1 - last > 0 &&
+                      (first > 0 || last < 1);
+  if (repeat)
+  {
+    wrap = mix(stops.back().col, stops.front().col, (1 - last) / (first + 1 - last));
+    write_stop(os, 0, wrap);
+  }
+  if (t_pattern.extend == Pattern::NONE)
+  {
+    write_stop(os, first, clear);
+  }
+  for (const auto& stop : stops)
+  {
+    write_stop(os, stop.offset, stop.col);
+  }
+  if (t_pattern.extend == Pattern::NONE)
+  {
+    write_stop(os, last, clear);
+  }
+  if (repeat)
+  {
+    write_stop(os, 1, wrap);
+  }
+}
+
+// Definitions of the patterns of t_dcs, and of the patterns their tiles
+// use, numbered in t_ids. t_draw(page, clip_prefix) writes the draw calls of
+// a tile. Extends SVG lacks: "reflect" tiles are mirrored in a tile of twice
+// the size, and "none" and "pad" tiles (SVG can not extend edge pixels) are
+// drawn once.
+template <typename Draw>
+static void write_pattern_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
+                               std::unordered_map<const Pattern*, std::size_t>* t_ids,
+                               const std::string& t_suffix, Draw t_draw)
+{
+  for (const auto& ptr : t_dcs.patterns())
+  {
+    const Pattern& p = *ptr;
+    if (t_ids->count(&p) != 0)
+    {
+      continue;
+    }
+    if (p.type == Pattern::TILING && p.content)
+    {
+      write_pattern_defs(os, p.content->dcs, t_ids, t_suffix, t_draw);
+    }
+    const std::size_t n = t_ids->size();
+    t_ids->emplace(&p, n);
+    if (p.type == Pattern::TILING)
+    {
+      const auto& t = p.tile;
+      const std::string prefix = fmt::format("p{}", n);
+      if (!p.content)
+      {
+        continue;
+      }
+      write_clip_defs(os, p.content->cps, prefix, t_suffix);
+      const double pw = p.content->size.x;
+      const double ph = p.content->size.y;
+      switch (p.extend)
+      {
+        case Pattern::REPEAT:
+          fmt::format_to(
+              std::back_inserter(os),
+              R""(<pattern id="{}{}" patternUnits="userSpaceOnUse" x="{:.4f}" y="{:.4f}" width="{:.4f}" height="{:.4f}">)""
+              "\n"
+              R""(<g transform="translate({:.4f},{:.4f})">)""
+              "\n",
+              prefix, t_suffix, t.x, t.y, t.width, t.height, -t.x, -t.y);
+          t_draw(*p.content, prefix);
+          fmt::format_to(std::back_inserter(os), "</g>\n");
+          break;
+        case Pattern::REFLECT:
+        {
+          // The tile and its mirror images, each clipped to the tile. Written
+          // out rather than <use>d, as the stylesheet does not reach into
+          // <use> copies.
+          fmt::format_to(
+              std::back_inserter(os),
+              R""(<clipPath id="{}k{}"><rect width="{:.4f}" height="{:.4f}"/></clipPath>)""
+              "\n"
+              R""(<pattern id="{}{}" patternUnits="userSpaceOnUse" x="{:.4f}" y="{:.4f}" width="{:.4f}" height="{:.4f}">)""
+              "\n",
+              prefix, t_suffix, t.width, t.height, prefix, t_suffix, t.x, t.y,
+              2 * t.width, 2 * t.height);
+          const int mirrors[4][2] = {{1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+          for (const auto& m : mirrors)
+          {
+            fmt::format_to(
+                std::back_inserter(os),
+                R""(<g transform="matrix({},0,0,{},{:.4f},{:.4f})" clip-path="url(#{}k{})">)""
+                R""(<g transform="translate({:.4f},{:.4f})">)""
+                "\n",
+                m[0], m[1], m[0] < 0 ? 2 * t.width : 0.0, m[1] < 0 ? 2 * t.height : 0.0,
+                prefix, t_suffix, -t.x, -t.y);
+            t_draw(*p.content, prefix);
+            fmt::format_to(std::back_inserter(os), "</g></g>\n");
+          }
+          break;
+        }
+        default:
+          fmt::format_to(
+              std::back_inserter(os),
+              R""(<clipPath id="{}k{}"><rect x="{:.4f}" y="{:.4f}" width="{:.4f}" height="{:.4f}"/></clipPath>)""
+              "\n",
+              prefix, t_suffix, t.x, t.y, t.width, t.height);
+          fmt::format_to(
+              std::back_inserter(os),
+              R""(<pattern id="{}{}" patternUnits="userSpaceOnUse" x="0" y="0" width="{:.4f}" height="{:.4f}">)""
+              "\n"
+              R""(<g clip-path="url(#{}k{})">)""
+              "\n",
+              prefix, t_suffix, pw, ph, prefix, t_suffix);
+          t_draw(*p.content, prefix);
+          fmt::format_to(std::back_inserter(os), "</g>\n");
+          break;
+      }
+      fmt::format_to(std::back_inserter(os), "</pattern>\n");
+      continue;
+    }
+    const char* spread = p.extend == Pattern::REPEAT    ? R""( spreadMethod="repeat")""
+                         : p.extend == Pattern::REFLECT ? R""( spreadMethod="reflect")""
+                                                        : "";
+    if (p.type == Pattern::LINEAR_GRADIENT)
+    {
+      fmt::format_to(
+          std::back_inserter(os),
+          R""(<linearGradient id="p{}{}" gradientUnits="userSpaceOnUse" x1="{:.2f}" y1="{:.2f}" x2="{:.2f}" y2="{:.2f}"{}>)""
+          "\n",
+          n, t_suffix, p.p1.x, p.p1.y, p.p2.x, p.p2.y, spread);
+    }
+    else
+    {
+      fmt::format_to(
+          std::back_inserter(os),
+          R""(<radialGradient id="p{}{}" gradientUnits="userSpaceOnUse" fx="{:.2f}" fy="{:.2f}" fr="{:.2f}" cx="{:.2f}" cy="{:.2f}" r="{:.2f}"{}>)""
+          "\n",
+          n, t_suffix, p.p1.x, p.p1.y, p.r1, p.p2.x, p.p2.y, p.r2, spread);
+    }
+    write_stops(os, p);
+    fmt::format_to(
+        std::back_inserter(os), "{}\n",
+        p.type == Pattern::LINEAR_GRADIENT ? "</linearGradient>" : "</radialGradient>");
+  }
 }
 
 RendererSVG::RendererSVG(extra_css_ptr t_extra_css)
@@ -411,7 +615,60 @@ RendererSVG::RendererSVG(extra_css_ptr t_extra_css)
 void RendererSVG::render(const Page& t_page, double t_scale)
 {
   m_scale = t_scale;
+  m_pattern_ids.clear();
   this->page(t_page);
+}
+
+void RendererSVG::fill(fmt::memory_buffer& t_os, color_t t_fill,
+                       const Pattern* t_pattern) const
+{
+  const auto it =
+      t_pattern != nullptr ? m_pattern_ids.find(t_pattern) : m_pattern_ids.end();
+  if (it != m_pattern_ids.end())
+  {
+    fmt::format_to(std::back_inserter(t_os), "fill: url(#p{});", it->second);
+    return;
+  }
+  css_fill_or_omit(t_os, t_fill);
+}
+
+void RendererSVG::draw_calls(const Page& t_page, const std::string& t_clip_prefix)
+{
+  write_draw_calls(
+      os, t_page, this, &m_grouped, false,
+      [&](clip_id_t t_id, bool t_first)
+      {
+        fmt::format_to(std::back_inserter(os),
+                       R""({}<g clip-path="url(#{}c{:d})">)""
+                       "\n",
+                       t_first ? "" : "</g>", t_clip_prefix, t_id);
+      },
+      [&](const shape_style& t_style)
+      {
+        fmt::memory_buffer style;
+        css_lineinfo(style, t_style.line);
+        if (t_style.has_fill)
+        {
+          fill(style, t_style.fill, t_style.pattern);
+        }
+        if (t_style.rule >= 0)
+        {
+          fmt::format_to(std::back_inserter(style), "fill-rule: {};",
+                         t_style.rule == 1 ? "nonzero" : "evenodd");
+        }
+        const std::string css(style.data(), style.size());
+        fmt::format_to(std::back_inserter(os), "<g class=\"");
+        bool first = true;
+        for (const auto& prop : group_props)
+        {
+          if (css_sets(css, prop.name))
+          {
+            fmt::format_to(std::back_inserter(os), "{}{}", first ? "" : " ", prop.cls);
+            first = false;
+          }
+        }
+        fmt::format_to(std::back_inserter(os), "\" style=\"{}\">\n", css);
+      });
 }
 
 void RendererSVG::get_data(const uint8_t** t_buf, size_t* t_size) const
@@ -468,14 +725,10 @@ void RendererSVG::page(const Page& t_page)
   }
   fmt::format_to(std::back_inserter(os), "  ]]></style>\n");
 
-  for (const auto& cp : t_page.cps)
-  {
-    fmt::format_to(
-        std::back_inserter(os),
-        R""(<clipPath id="c{:d}"><rect x="{:.2f}" y="{:.2f}" width="{:.2f}" height="{:.2f}"/></clipPath>)""
-        "\n",
-        cp.id, cp.rect.x, cp.rect.y, cp.rect.width, cp.rect.height);
-  }
+  write_clip_defs(os, t_page.cps, "", "");
+  write_pattern_defs(os, t_page.dcs, &m_pattern_ids, "",
+                     [&](const Page& t_tile, const std::string& t_prefix)
+                     { draw_calls(t_tile, t_prefix); });
   fmt::format_to(std::back_inserter(os),
                  "</defs>\n"
                  R""(<rect width="{:.2f}" height="{:.2f}" style="stroke: none;)"",
@@ -486,41 +739,8 @@ void RendererSVG::page(const Page& t_page)
   fmt::format_to(std::back_inserter(os), R""("/>)""
                                          "\n");
 
-  write_draw_calls(
-      os, t_page, this, &m_grouped, false,
-      [&](clip_id_t t_id, bool t_first)
-      {
-        fmt::format_to(std::back_inserter(os),
-                       R""({}<g clip-path="url(#c{:d})">)""
-                       "\n",
-                       t_first ? "" : "</g>", t_id);
-      },
-      [&](const shape_style& t_style)
-      {
-        fmt::memory_buffer style;
-        css_lineinfo(style, t_style.line);
-        if (t_style.has_fill)
-        {
-          css_fill_or_omit(style, t_style.fill);
-        }
-        if (t_style.rule >= 0)
-        {
-          fmt::format_to(std::back_inserter(style), "fill-rule: {};",
-                         t_style.rule == 1 ? "nonzero" : "evenodd");
-        }
-        const std::string css(style.data(), style.size());
-        fmt::format_to(std::back_inserter(os), "<g class=\"");
-        bool first = true;
-        for (const auto& prop : group_props)
-        {
-          if (css_sets(css, prop.name))
-          {
-            fmt::format_to(std::back_inserter(os), "{}{}", first ? "" : " ", prop.cls);
-            first = false;
-          }
-        }
-        fmt::format_to(std::back_inserter(os), "\" style=\"{}\">\n", css);
-      });
+  draw_calls(t_page, "");
+  fmt::format_to(std::back_inserter(os), "</svg>");
 }
 
 void RendererSVG::visit(const Text* t_text)
@@ -608,7 +828,7 @@ void RendererSVG::visit(const Circle* t_circle)
 
   fmt::format_to(std::back_inserter(os), " style=\"");
   css_lineinfo(os, t_circle->line);
-  css_fill_or_omit(os, t_circle->fill);
+  fill(os, t_circle->fill, t_circle->pattern);
   fmt::format_to(std::back_inserter(os), "\"/>");
 }
 
@@ -641,7 +861,7 @@ void RendererSVG::visit(const Rect* t_rect)
 
   fmt::format_to(std::back_inserter(os), " style=\"");
   css_lineinfo(os, t_rect->line);
-  css_fill_or_omit(os, t_rect->fill);
+  fill(os, t_rect->fill, t_rect->pattern);
   fmt::format_to(std::back_inserter(os), "\"/>");
 }
 
@@ -686,7 +906,7 @@ void RendererSVG::visit(const Polygon* t_polygon)
 
   fmt::format_to(std::back_inserter(os), "style=\"");
   css_lineinfo(os, t_polygon->line);
-  css_fill_or_omit(os, t_polygon->fill);
+  fill(os, t_polygon->fill, t_polygon->pattern);
   fmt::format_to(std::back_inserter(os), "\" ");
 
   fmt::format_to(std::back_inserter(os), "/>");
@@ -726,7 +946,7 @@ void RendererSVG::visit(const Path* t_path)
   }
   fmt::format_to(std::back_inserter(os), "\" style=\"");
   css_lineinfo(os, t_path->line);
-  css_fill_or_omit(os, t_path->fill);
+  fill(os, t_path->fill, t_path->pattern);
   fmt::format_to(std::back_inserter(os), "fill-rule: ");
   fmt::format_to(std::back_inserter(os), "{}", t_path->winding ? "nonzero" : "evenodd");
   fmt::format_to(std::back_inserter(os), ";\"/>");
@@ -865,7 +1085,50 @@ void RendererSVGPortable::render(const Page& t_page, double t_scale)
 {
   m_unique_id = unigd::uuid::uuid();
   m_scale = t_scale;
+  m_pattern_ids.clear();
   this->page(t_page);
+}
+
+void RendererSVGPortable::fill(fmt::memory_buffer& t_os, color_t t_fill,
+                               const Pattern* t_pattern) const
+{
+  const auto it =
+      t_pattern != nullptr ? m_pattern_ids.find(t_pattern) : m_pattern_ids.end();
+  if (it != m_pattern_ids.end())
+  {
+    fmt::format_to(std::back_inserter(t_os), R""( fill="url(#p{}-{})")"", it->second,
+                   m_unique_id);
+    return;
+  }
+  att_fill_or_none(t_os, t_fill);
+}
+
+void RendererSVGPortable::draw_calls(const Page& t_page, const std::string& t_clip_prefix)
+{
+  write_draw_calls(
+      os, t_page, this, &m_grouped, true,
+      [&](clip_id_t t_id, bool t_first)
+      {
+        fmt::format_to(std::back_inserter(os),
+                       R""({}<g clip-path="url(#{}c{:d}-{})">)""
+                       "\n",
+                       t_first ? "" : "</g>", t_clip_prefix, t_id, m_unique_id);
+      },
+      [&](const shape_style& t_style)
+      {
+        fmt::format_to(std::back_inserter(os), "<g ");
+        att_lineinfo(os, t_style.line);
+        if (t_style.has_fill)
+        {
+          fill(os, t_style.fill, t_style.pattern);
+        }
+        if (t_style.rule >= 0)
+        {
+          fmt::format_to(std::back_inserter(os), R""( fill-rule="{}")"",
+                         t_style.rule == 1 ? "nonzero" : "evenodd");
+        }
+        fmt::format_to(std::back_inserter(os), ">\n");
+      });
 }
 
 void RendererSVGPortable::get_data(const uint8_t** t_buf, size_t* t_size) const
@@ -886,14 +1149,11 @@ void RendererSVGPortable::page(const Page& t_page)
                  t_page.size.x * m_scale, t_page.size.y * m_scale, t_page.size.x,
                  t_page.size.y);
 
-  for (const auto& cp : t_page.cps)
-  {
-    fmt::format_to(
-        std::back_inserter(os),
-        R""(<clipPath id="c{:d}-{}"><rect x="{:.2f}" y="{:.2f}" width="{:.2f}" height="{:.2f}"/></clipPath>)""
-        "\n",
-        cp.id, m_unique_id, cp.rect.x, cp.rect.y, cp.rect.width, cp.rect.height);
-  }
+  const std::string suffix = "-" + m_unique_id;
+  write_clip_defs(os, t_page.cps, "", suffix);
+  write_pattern_defs(os, t_page.dcs, &m_pattern_ids, suffix,
+                     [&](const Page& t_tile, const std::string& t_prefix)
+                     { draw_calls(t_tile, t_prefix); });
   fmt::format_to(std::back_inserter(os), "</defs>\n");
   fmt::format_to(std::back_inserter(os),
                  R""(<rect width="{:.2f}" height="{:.2f}" stroke="none")"", t_page.size.x,
@@ -901,30 +1161,8 @@ void RendererSVGPortable::page(const Page& t_page)
   att_fill_or_none(os, t_page.fill);
   fmt::format_to(std::back_inserter(os), "/>\n");
 
-  write_draw_calls(
-      os, t_page, this, &m_grouped, true,
-      [&](clip_id_t t_id, bool t_first)
-      {
-        fmt::format_to(std::back_inserter(os),
-                       R""({}<g clip-path="url(#c{:d}-{})">)""
-                       "\n",
-                       t_first ? "" : "</g>", t_id, m_unique_id);
-      },
-      [&](const shape_style& t_style)
-      {
-        fmt::format_to(std::back_inserter(os), "<g ");
-        att_lineinfo(os, t_style.line);
-        if (t_style.has_fill)
-        {
-          att_fill_or_none(os, t_style.fill);
-        }
-        if (t_style.rule >= 0)
-        {
-          fmt::format_to(std::back_inserter(os), R""( fill-rule="{}")"",
-                         t_style.rule == 1 ? "nonzero" : "evenodd");
-        }
-        fmt::format_to(std::back_inserter(os), ">\n");
-      });
+  draw_calls(t_page, "");
+  fmt::format_to(std::back_inserter(os), "</svg>");
 }
 
 void RendererSVGPortable::visit(const Rect* t_rect)
@@ -940,7 +1178,7 @@ void RendererSVGPortable::visit(const Rect* t_rect)
 
   os.push_back(' ');
   att_lineinfo(os, t_rect->line);
-  att_fill_or_none(os, t_rect->fill);
+  fill(os, t_rect->fill, t_rect->pattern);
   fmt::format_to(std::back_inserter(os), "/>");
 }
 
@@ -1028,7 +1266,7 @@ void RendererSVGPortable::visit(const Circle* t_circle)
 
   os.push_back(' ');
   att_lineinfo(os, t_circle->line);
-  att_fill_or_none(os, t_circle->fill);
+  fill(os, t_circle->fill, t_circle->pattern);
   fmt::format_to(std::back_inserter(os), "/>");
 }
 
@@ -1087,7 +1325,7 @@ void RendererSVGPortable::visit(const Polygon* t_polygon)
   }
   fmt::format_to(std::back_inserter(os), "\" ");
   att_lineinfo(os, t_polygon->line);
-  att_fill_or_none(os, t_polygon->fill);
+  fill(os, t_polygon->fill, t_polygon->pattern);
   fmt::format_to(std::back_inserter(os), "/>");
 }
 
@@ -1125,7 +1363,7 @@ void RendererSVGPortable::visit(const Path* t_path)
   }
   fmt::format_to(std::back_inserter(os), "\" ");
   att_lineinfo(os, t_path->line);
-  att_fill_or_none(os, t_path->fill);
+  fill(os, t_path->fill, t_path->pattern);
   fmt::format_to(std::back_inserter(os), " fill-rule=\"");
   fmt::format_to(std::back_inserter(os), "{}", t_path->winding ? "nonzero" : "evenodd");
   fmt::format_to(std::back_inserter(os), "\"/>");

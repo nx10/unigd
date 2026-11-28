@@ -286,7 +286,7 @@ bool unigd_device::replay_in_progress()
 
 bool unigd_device::drawing_in_progress()
 {
-  if (m_in_mode)
+  if (m_in_mode || m_tile != nullptr)
   {
     return true;
   }
@@ -909,7 +909,8 @@ void unigd_device::dev_deactivate(pDevDesc dd)
 void unigd_device::dev_mode(int mode, pDevDesc dd)
 {
   m_in_mode = (mode == 1);
-  if (m_target.is_void() || mode == 1)
+  // Drawing of a tile stays in its buffer until the tile is complete.
+  if (m_target.is_void() || mode == 1 || m_tile != nullptr)
   {
     return;
   }
@@ -953,6 +954,7 @@ void unigd_device::dev_close(pDevDesc dd)
 
   // cleanup r session data
   m_history.clear();
+  m_patterns.clear();
 }
 
 void unigd_device::dev_onExit(pDevDesc dd)
@@ -962,6 +964,7 @@ void unigd_device::dev_onExit(pDevDesc dd)
   // The failed graphics call is not recorded on the display list, so its
   // partial primitives are dropped to keep the page consistent with replays.
   m_dc_buffer.clear();
+  ++m_exits;
 }
 
 void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* descent,
@@ -1034,6 +1037,15 @@ double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
 {
+  if (m_tile != nullptr)
+  {
+    if (!m_dc_buffer.empty())
+    {
+      m_tile->put(std::move(m_dc_buffer));
+    }
+    m_tile->clip(normalize_rect(x0, y0, x1, y1));
+    return;
+  }
   if (m_target.is_void())
   {
     return;
@@ -1142,7 +1154,7 @@ inline color_t gc_fill(pGEcontext gc)
 void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
                             pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
@@ -1160,7 +1172,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   {
     width = str_width(s, font, gc->ps * gc->cex, runs);
   }
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
@@ -1181,34 +1193,35 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
                             pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
-  m_dc_buffer.rect(gc_lineinfo(gc), gc_fill(gc), normalize_rect(x0, y0, x1, y1));
+  m_dc_buffer.rect(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc),
+                   normalize_rect(x0, y0, x1, y1));
 }
 
 void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
-  m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), {x, y}, r);
+  m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), {x, y}, r);
 }
 
 void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
-  m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), n, x, y);
+  m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), n, x, y);
 }
 
 void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
@@ -1218,18 +1231,19 @@ void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDev
 void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
                             pGEcontext gc, pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
-  m_dc_buffer.path(gc_lineinfo(gc), gc_fill(gc), npoly, nper, x, y, winding);
+  m_dc_buffer.path(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), npoly, nper, x, y,
+                   winding);
 }
 
 void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, double y,
                               double width, double height, double rot,
                               Rboolean interpolate, pGEcontext gc, pDevDesc dd)
 {
-  if (m_target.is_void())
+  if (discarding())
   {
     return;
   }
@@ -1238,6 +1252,167 @@ void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, doub
 
   m_dc_buffer.raster(raster, {w, h}, {x, y - abs_height, abs_width, abs_height}, rot,
                      interpolate);
+}
+
+// PATTERNS
+
+// As R's Cairo device (cairoFns.c): patterns live until R releases them, R
+// refers to them by an index, and a tiling pattern is what its function draws.
+
+const renderers::pattern_ptr& unigd_device::pattern_fill(pGEcontext gc) const
+{
+  static const renderers::pattern_ptr none;
+  const SEXP ref = gc->patternFill;
+  if (ref == R_NilValue || TYPEOF(ref) != INTSXP || Rf_xlength(ref) < 1)
+  {
+    return none;
+  }
+  const int index = INTEGER(ref)[0];
+  return (index >= 0 && static_cast<std::size_t>(index) < m_patterns.size())
+             ? m_patterns[index]
+             : none;
+}
+
+static renderers::Pattern::Extend pattern_extend(int t_extend)
+{
+  switch (t_extend)
+  {
+    case R_GE_patternExtendRepeat:
+      return renderers::Pattern::REPEAT;
+    case R_GE_patternExtendReflect:
+      return renderers::Pattern::REFLECT;
+    case R_GE_patternExtendNone:
+      return renderers::Pattern::NONE;
+    default:
+      return renderers::Pattern::PAD;
+  }
+}
+
+std::unique_ptr<renderers::Page> unigd_device::record_tile(SEXP t_fun, pDevDesc dd)
+{
+  std::unique_ptr<renderers::Page> tile(new renderers::Page(
+      0, {std::fabs(dd->right - dd->left), std::fabs(dd->bottom - dd->top)}));
+  tile->fill = renderers::color::rgba(255, 255, 255, 0);
+
+  // Restores the drawing of the page (or outer tile), also if the function
+  // fails, unless dev_onExit() dropped it since.
+  struct scope
+  {
+    unigd_device* dev;
+    renderers::DrawStream outer;
+    renderers::Page* outer_tile;
+    bool in_mode;
+    unsigned exits;
+
+    ~scope()
+    {
+      dev->m_tile = outer_tile;
+      if (dev->m_exits == exits)
+      {
+        dev->m_dc_buffer = std::move(outer);
+        dev->m_in_mode = in_mode;
+      }
+    }
+  } restore{this, std::move(m_dc_buffer), m_tile, m_in_mode, m_exits};
+
+  m_tile = tile.get();
+
+  cpp11::sexp call(cpp11::safe[Rf_lang1](t_fun));
+  cpp11::safe[Rf_eval](call, R_GlobalEnv);
+  if (!m_dc_buffer.empty())
+  {
+    tile->put(std::move(m_dc_buffer));
+  }
+  return tile;
+}
+
+SEXP unigd_device::dev_setPattern(SEXP pattern, pDevDesc dd)
+{
+  auto p = std::make_shared<renderers::Pattern>();
+  switch (R_GE_patternType(pattern))
+  {
+    case R_GE_linearGradientPattern:
+      p->type = renderers::Pattern::LINEAR_GRADIENT;
+      p->extend = pattern_extend(R_GE_linearGradientExtend(pattern));
+      p->p1 = {R_GE_linearGradientX1(pattern), R_GE_linearGradientY1(pattern)};
+      p->p2 = {R_GE_linearGradientX2(pattern), R_GE_linearGradientY2(pattern)};
+      for (int i = 0; i < R_GE_linearGradientNumStops(pattern); ++i)
+      {
+        p->stops.push_back({R_GE_linearGradientStop(pattern, i),
+                            static_cast<color_t>(R_GE_linearGradientColour(pattern, i))});
+      }
+      break;
+    case R_GE_radialGradientPattern:
+      p->type = renderers::Pattern::RADIAL_GRADIENT;
+      p->extend = pattern_extend(R_GE_radialGradientExtend(pattern));
+      p->p1 = {R_GE_radialGradientCX1(pattern), R_GE_radialGradientCY1(pattern)};
+      p->r1 = R_GE_radialGradientR1(pattern);
+      p->p2 = {R_GE_radialGradientCX2(pattern), R_GE_radialGradientCY2(pattern)};
+      p->r2 = R_GE_radialGradientR2(pattern);
+      for (int i = 0; i < R_GE_radialGradientNumStops(pattern); ++i)
+      {
+        p->stops.push_back({R_GE_radialGradientStop(pattern, i),
+                            static_cast<color_t>(R_GE_radialGradientColour(pattern, i))});
+      }
+      break;
+    case R_GE_tilingPattern:
+    {
+      p->type = renderers::Pattern::TILING;
+      p->extend = pattern_extend(R_GE_tilingPatternExtend(pattern));
+      // R gives the bottom left corner: on this device the height is negative.
+      const double x = R_GE_tilingPatternX(pattern);
+      const double y = R_GE_tilingPatternY(pattern);
+      p->tile = normalize_rect(x, y, x + R_GE_tilingPatternWidth(pattern),
+                               y + R_GE_tilingPatternHeight(pattern));
+      p->content = record_tile(R_GE_tilingPatternFunction(pattern), dd);
+      break;
+    }
+    default:
+      return cpp11::safe[Rf_ScalarInteger](-1);
+  }
+  // The lowest free index, as R's Cairo device.
+  std::size_t index = 0;
+  while (index < m_patterns.size() && m_patterns[index])
+  {
+    ++index;
+  }
+  if (index == m_patterns.size())
+  {
+    m_patterns.emplace_back();
+  }
+  m_patterns[index] = std::move(p);
+  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+}
+
+void unigd_device::dev_releasePattern(SEXP ref, pDevDesc dd)
+{
+  // NULL releases all patterns.
+  if (ref == R_NilValue)
+  {
+    m_patterns.clear();
+    return;
+  }
+  const int index = INTEGER(ref)[0];
+  if (index < 0)
+  {
+    return;  // never set
+  }
+  if (static_cast<std::size_t>(index) < m_patterns.size() && m_patterns[index])
+  {
+    m_patterns[index].reset();
+  }
+  else
+  {
+    cpp11::warning("Attempt to release non-existent pattern");
+  }
+}
+
+SEXP unigd_device::dev_capabilities(SEXP cap)
+{
+  cpp11::writable::list c(generic_dev::dev_capabilities(cap));
+  c[R_GE_capability_patterns] = cpp11::writable::integers(
+      {R_GE_linearGradientPattern, R_GE_radialGradientPattern, R_GE_tilingPattern});
+  return c;
 }
 
 // OTHER

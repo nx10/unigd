@@ -200,7 +200,36 @@ to capture its ID.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`.
+  are written as `null`. Fill patterns are described below.
+
+### Gradients and patterns
+
+Shapes can be filled with linear and radial gradients and with tiling
+patterns (`grid::linearGradient()`, `grid::radialGradient()` and
+`grid::pattern()`, R >= 4.1), as in R's Cairo-based devices. The SVG and Cairo
+renderers (PNG, TIFF, PDF, PS, EPS) draw them with every extend mode (`"pad"`,
+`"repeat"`, `"reflect"` and `"none"`). In SVG, which can not extend the edge
+pixels of a tile, a tiling pattern with `extend = "pad"` is drawn once, like
+`"none"`. A radial gradient whose start circle has a radius (`r1 > 0`) is
+written with the SVG 2 attribute `fr`, so it needs an SVG 2 viewer (current
+browsers and librsvg); older viewers start it at a point. How a radial
+gradient whose start circle lies outside its end circle looks depends on the
+viewer. TikZ has no equivalent: it fills a shape with a gradient in the mean
+color of the gradient's stops and leaves a shape with a tiling pattern
+unfilled.
+
+In `"json"` output, a fill that uses a pattern has a `"pattern"` field next to
+its `"fill"`: the index of the pattern in the page's `"patterns"` array, which
+is only written when the page uses patterns. Each pattern has its `"id"` (that
+index), a `"type"` and an `"extend"`:
+
+- `"linear_gradient"`: from (`x1`, `y1`) to (`x2`, `y2`), with `"stops"`, each
+  an `offset` and a `col`.
+- `"radial_gradient"`: from the circle of radius `r1` at (`cx1`, `cy1`) to the
+  circle of radius `r2` at (`cx2`, `cy2`), with `"stops"`.
+- `"tiling"`: the tile at `x`, `y` (top left corner) with size `w`, `h`, and
+  what R drew for it, like a page: `"clips"`, `"draw_calls"` and, if those use
+  patterns, its own `"patterns"`, all in page coordinates.
 
 ### Web fonts
 

@@ -495,3 +495,15 @@ struct chain_task
   unigd_api_v1_destroy(api);
   return rev;
 }
+
+// Calls the releasePattern callback of device `devnum` (R has no R level
+// function for it; grid only releases all patterns).
+[[cpp11::register]] void unigd_test_release_pattern_(int devnum, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  gdd->dev->releasePattern(ref, gdd->dev);
+}

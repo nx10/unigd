@@ -153,43 +153,143 @@ void RendererJSON::page(const Page& t_page)
       "\n",
       t_page.id, num(t_page.size.x), num(t_page.size.y), num(m_scale),
       hexcol(t_page.fill));
-  fmt::format_to(std::back_inserter(os), " \"clips\": [\n  ");
+  draw_calls(t_page, " ");
+  fmt::format_to(std::back_inserter(os), "\n}}");
+}
+
+static const char* json_extend(Pattern::Extend t_extend)
+{
+  switch (t_extend)
+  {
+    case Pattern::REPEAT:
+      return "repeat";
+    case Pattern::REFLECT:
+      return "reflect";
+    case Pattern::NONE:
+      return "none";
+    default:
+      return "pad";
+  }
+}
+
+// Clips, patterns (if any) and draw calls of a page or tile.
+void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
+{
+  fmt::format_to(std::back_inserter(os), "{}\"clips\": [\n {}", t_indent, t_indent);
   for (auto it = t_page.cps.begin(); it != t_page.cps.end(); ++it)
   {
     if (it != t_page.cps.begin())
     {
-      fmt::format_to(std::back_inserter(os), ",\n  ");
+      fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
     }
     fmt::format_to(
         std::back_inserter(os),
         R""({{ "id": {}, "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f} }})"", it->id,
         num(it->rect.x), num(it->rect.y), num(it->rect.width), num(it->rect.height));
   }
+  fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
+  if (!t_page.dcs.patterns().empty())
+  {
+    patterns(t_page.dcs, t_indent);
+  }
 
-  fmt::format_to(std::back_inserter(os), "\n ],\n \"draw_calls\": [\n  ");
+  fmt::format_to(std::back_inserter(os), "{}\"draw_calls\": [\n {}", t_indent, t_indent);
+  auto outer = std::move(m_pattern_index);
+  m_pattern_index.clear();
+  for (std::size_t i = 0; i < t_page.dcs.patterns().size(); ++i)
+  {
+    m_pattern_index.emplace(t_page.dcs.patterns()[i].get(), i);
+  }
   bool first = true;
   for_each_draw_call(t_page.dcs,
                      [&](const DrawCall& dc)
                      {
                        if (!first)
                        {
-                         fmt::format_to(std::back_inserter(os), ",\n  ");
+                         fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
                        }
                        first = false;
                        fmt::format_to(std::back_inserter(os), "{{ ");
                        dc.visit(this);
                        fmt::format_to(std::back_inserter(os), " }}");
                      });
-  fmt::format_to(std::back_inserter(os), "\n ]\n}}");
+  m_pattern_index = std::move(outer);
+  fmt::format_to(std::back_inserter(os), "\n{}]", t_indent);
+}
+
+void RendererJSON::patterns(const DrawStream& t_dcs, const char* t_indent)
+{
+  const std::string inner = std::string(t_indent) + "   ";
+  fmt::format_to(std::back_inserter(os), "{}\"patterns\": [\n {}", t_indent, t_indent);
+  const auto& ps = t_dcs.patterns();
+  for (std::size_t i = 0; i < ps.size(); ++i)
+  {
+    const Pattern& p = *ps[i];
+    if (i > 0)
+    {
+      fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
+    }
+    switch (p.type)
+    {
+      case Pattern::LINEAR_GRADIENT:
+        fmt::format_to(
+            std::back_inserter(os),
+            R""({{ "id": {}, "type": "linear_gradient", "x1": {:.2f}, "y1": {:.2f}, "x2": {:.2f}, "y2": {:.2f}, )"",
+            i, num(p.p1.x), num(p.p1.y), num(p.p2.x), num(p.p2.y));
+        break;
+      case Pattern::RADIAL_GRADIENT:
+        fmt::format_to(
+            std::back_inserter(os),
+            R""({{ "id": {}, "type": "radial_gradient", "cx1": {:.2f}, "cy1": {:.2f}, "r1": {:.2f}, "cx2": {:.2f}, "cy2": {:.2f}, "r2": {:.2f}, )"",
+            i, num(p.p1.x), num(p.p1.y), num(p.r1), num(p.p2.x), num(p.p2.y), num(p.r2));
+        break;
+      case Pattern::TILING:
+        fmt::format_to(
+            std::back_inserter(os),
+            R""({{ "id": {}, "type": "tiling", "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f}, "extend": "{}")"",
+            i, num(p.tile.x), num(p.tile.y), num(p.tile.width), num(p.tile.height),
+            json_extend(p.extend));
+        if (p.content)
+        {
+          fmt::format_to(std::back_inserter(os), ",\n");
+          draw_calls(*p.content, inner.c_str());
+        }
+        fmt::format_to(std::back_inserter(os), " }}");
+        continue;
+    }
+    fmt::format_to(std::back_inserter(os), R""("extend": "{}", "stops": [)"",
+                   json_extend(p.extend));
+    for (std::size_t k = 0; k < p.stops.size(); ++k)
+    {
+      fmt::format_to(std::back_inserter(os), R""({}{{ "offset": {:.4f}, "col": "{}" }})"",
+                     k > 0 ? ", " : " ", num(p.stops[k].offset), hexcol(p.stops[k].col));
+    }
+    fmt::format_to(std::back_inserter(os), " ] }}");
+  }
+  fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
+}
+
+// The fill, and the index of the pattern that overrides it.
+void RendererJSON::fill(color_t t_fill, const Pattern* t_pattern)
+{
+  fmt::format_to(std::back_inserter(os), R""("fill": "{}", )"", hexcol(t_fill));
+  const auto it =
+      t_pattern != nullptr ? m_pattern_index.find(t_pattern) : m_pattern_index.end();
+  if (it != m_pattern_index.end())
+  {
+    fmt::format_to(std::back_inserter(os), R""("pattern": {}, )"", it->second);
+  }
 }
 
 void RendererJSON::visit(const Rect* t_rect)
 {
   fmt::format_to(
       std::back_inserter(os),
-      R""("type": "rect", "clip_id": {}, "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f}, "fill": "{}", "line": {})"",
+      R""("type": "rect", "clip_id": {}, "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f}, )"",
       t_rect->clip_id, num(t_rect->rect.x), num(t_rect->rect.y), num(t_rect->rect.width),
-      num(t_rect->rect.height), hexcol(t_rect->fill), json_lineinfo(t_rect->line));
+      num(t_rect->rect.height));
+  fill(t_rect->fill, t_rect->pattern);
+  fmt::format_to(std::back_inserter(os), R""("line": {})"", json_lineinfo(t_rect->line));
 }
 
 void RendererJSON::visit(const Text* t_text)
@@ -215,9 +315,12 @@ void RendererJSON::visit(const Circle* t_circle)
 {
   fmt::format_to(
       std::back_inserter(os),
-      R""("type": "circle", "clip_id": {}, "x": {:.2f}, "y": {:.2f}, "r": {:.2f}, "fill": "{}", "line": {})"",
+      R""("type": "circle", "clip_id": {}, "x": {:.2f}, "y": {:.2f}, "r": {:.2f}, )"",
       t_circle->clip_id, num(t_circle->pos.x), num(t_circle->pos.y),
-      num(t_circle->radius), hexcol(t_circle->fill), json_lineinfo(t_circle->line));
+      num(t_circle->radius));
+  fill(t_circle->fill, t_circle->pattern);
+  fmt::format_to(std::back_inserter(os), R""("line": {})"",
+                 json_lineinfo(t_circle->line));
 }
 
 void RendererJSON::visit(const Line* t_line)
@@ -239,20 +342,21 @@ void RendererJSON::visit(const Polyline* t_polyline)
 
 void RendererJSON::visit(const Polygon* t_polygon)
 {
-  fmt::format_to(
-      std::back_inserter(os),
-      R""("type": "polygon", "clip_id": {}, "fill": "{}", "line": {}, "points": )"",
-      t_polygon->clip_id, hexcol(t_polygon->fill), json_lineinfo(t_polygon->line));
+  fmt::format_to(std::back_inserter(os), R""("type": "polygon", "clip_id": {}, )"",
+                 t_polygon->clip_id);
+  fill(t_polygon->fill, t_polygon->pattern);
+  fmt::format_to(std::back_inserter(os), R""("line": {}, "points": )"",
+                 json_lineinfo(t_polygon->line));
   json_verts(os, t_polygon->points);
 }
 
 void RendererJSON::visit(const Path* t_path)
 {
-  fmt::format_to(
-      std::back_inserter(os),
-      R""("type": "path", "clip_id": {}, "fill": "{}", "rule": "{}", "line": {}, "nper": )"",
-      t_path->clip_id, hexcol(t_path->fill), t_path->winding ? "winding" : "evenodd",
-      json_lineinfo(t_path->line));
+  fmt::format_to(std::back_inserter(os), R""("type": "path", "clip_id": {}, )"",
+                 t_path->clip_id);
+  fill(t_path->fill, t_path->pattern);
+  fmt::format_to(std::back_inserter(os), R""("rule": "{}", "line": {}, "nper": )"",
+                 t_path->winding ? "winding" : "evenodd", json_lineinfo(t_path->line));
 
   fmt::format_to(std::back_inserter(os), "[");
   for (auto it = t_path->nper.begin(); it != t_path->nper.end(); ++it)

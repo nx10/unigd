@@ -70,6 +70,32 @@ static inline void tex_fill_or_omit(fmt::memory_buffer& os, color_t col)
   }
 }
 
+// TikZ has no fill patterns: gradients fill with the mean of their stop
+// colours, tiling patterns do not fill.
+static inline color_t fallback_fill(color_t t_fill, const Pattern* t_pattern)
+{
+  if (t_pattern == nullptr)
+  {
+    return t_fill;
+  }
+  if (t_pattern->stops.empty())
+  {
+    return color::rgba(255, 255, 255, 0);
+  }
+  double r = 0, g = 0, b = 0, a = 0;
+  for (const auto& stop : t_pattern->stops)
+  {
+    r += color::red(stop.col);
+    g += color::green(stop.col);
+    b += color::blue(stop.col);
+    a += color::alpha(stop.col);
+  }
+  const double n = static_cast<double>(t_pattern->stops.size());
+  return color::rgba(
+      static_cast<color_t>(std::lround(r / n)), static_cast<color_t>(std::lround(g / n)),
+      static_cast<color_t>(std::lround(b / n)), static_cast<color_t>(std::lround(a / n)));
+}
+
 static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
 {
   // 1 lwd = 1/96", but units in rest of document are 1/72"
@@ -230,7 +256,7 @@ void RendererTikZ::page(const Page& t_page)
 void RendererTikZ::visit(const Rect* t_rect)
 {
   fmt::format_to(std::back_inserter(os), R""(\draw[)"");
-  tex_fill_or_omit(os, t_rect->fill);
+  tex_fill_or_omit(os, fallback_fill(t_rect->fill, t_rect->pattern));
   tex_lineinfo(os, t_rect->line);
   fmt::format_to(std::back_inserter(os),
                  R""(] ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)"", t_rect->rect.x,
@@ -279,7 +305,7 @@ void RendererTikZ::visit(const Text* t_text)
 void RendererTikZ::visit(const Circle* t_circle)
 {
   fmt::format_to(std::back_inserter(os), R""(\draw[)"");
-  tex_fill_or_omit(os, t_circle->fill);
+  tex_fill_or_omit(os, fallback_fill(t_circle->fill, t_circle->pattern));
   tex_lineinfo(os, t_circle->line);
   fmt::format_to(std::back_inserter(os), R""(] ({:.2f},{:.2f}) circle ({:.2f});)"",
                  t_circle->pos.x, t_circle->pos.y, t_circle->radius);
@@ -312,7 +338,7 @@ void RendererTikZ::visit(const Polyline* t_polyline)
 void RendererTikZ::visit(const Polygon* t_polygon)
 {
   fmt::format_to(std::back_inserter(os), R""(\draw[)"");
-  tex_fill_or_omit(os, t_polygon->fill);
+  tex_fill_or_omit(os, fallback_fill(t_polygon->fill, t_polygon->pattern));
   tex_lineinfo(os, t_polygon->line);
   fmt::format_to(std::back_inserter(os), R""(] )"");
   for (auto it = t_polygon->points.begin(); it != t_polygon->points.end(); ++it)
@@ -329,7 +355,7 @@ void RendererTikZ::visit(const Path* t_path)
   {
     fmt::format_to(std::back_inserter(os), "even odd rule,");
   }
-  tex_fill_or_omit(os, t_path->fill);
+  tex_fill_or_omit(os, fallback_fill(t_path->fill, t_path->pattern));
   tex_lineinfo(os, t_path->line);
   fmt::format_to(std::back_inserter(os), R""(] )"");
   auto it_poly = t_path->nper.begin();

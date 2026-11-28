@@ -2,6 +2,7 @@
 #define __UNIGD_RENDERER_JSON_H__
 
 #include <cmath>
+#include <unordered_map>
 
 #include <fmt/format.h>
 
@@ -43,6 +44,12 @@ class RendererJSON : public render_target, public draw_call_visitor
  private:
   fmt::memory_buffer os;
   double m_scale;
+  // Index of each pattern of the stream being written.
+  std::unordered_map<const Pattern*, std::size_t> m_pattern_index;
+
+  void draw_calls(const Page& t_page, const char* t_indent);
+  void patterns(const DrawStream& t_dcs, const char* t_indent);
+  void fill(color_t t_fill, const Pattern* t_pattern);
 };
 
 }  // namespace renderers

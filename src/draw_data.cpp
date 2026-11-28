@@ -30,6 +30,7 @@ enum : uint8_t
   OP_LMITRE,    // f64
   OP_FONT,      // i32 weight, u8 italic, u32 x 3 lengths, family features generic
   OP_FONTSIZE,  // f64
+  OP_PATTERN,   // i32 index into the stream's patterns, -1 if none
   // Runs: u16 count, then count items of f64 fields.
   OP_RECTS = 32,  // x y width height
   OP_CIRCLES,     // x y radius
@@ -150,6 +151,9 @@ static const uint8_t* read_state(const uint8_t* t_p, DrawState* t_state)
     case OP_FONTSIZE:
       t_state->fontsize = read<double>(p);
       return p + 8;
+    case OP_PATTERN:
+      t_state->pattern = read<int32_t>(p);
+      return p + 4;
     default:
       return nullptr;
   }
@@ -233,6 +237,8 @@ DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
     }
     m_run_op = t_other.m_run_op;
     m_run_at = t_other.m_run_at;
+    m_patterns = std::move(t_other.m_patterns);
+    m_pattern_index = std::move(t_other.m_pattern_index);
     t_other.clear();
   }
   return *this;
@@ -255,6 +261,8 @@ DrawStream DrawStream::clone() const
   }
   s.m_run_op = m_run_op;
   s.m_run_at = m_run_at;
+  s.m_patterns = m_patterns;
+  s.m_pattern_index = m_pattern_index;
   return s;
 }
 
@@ -270,6 +278,8 @@ void DrawStream::clear()
     name.clear();
   }
   m_run_op = 0;
+  m_patterns.clear();
+  m_pattern_index.clear();
 }
 
 void DrawStream::seal()
@@ -376,12 +386,36 @@ void DrawStream::sync_line(const LineInfo& t_line)
   }
 }
 
-void DrawStream::sync_fill(color_t t_fill)
+void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
 {
   if (m_state.fill != t_fill)
   {
     m_state.fill = t_fill;
     set<int32_t>(OP_FILL, t_fill);
+  }
+  int32_t index = -1;
+  if (t_pattern && m_state.pattern >= 0 && m_patterns[m_state.pattern] == t_pattern)
+  {
+    return;
+  }
+  if (t_pattern)
+  {
+    const auto it = m_pattern_index.find(t_pattern.get());
+    if (it != m_pattern_index.end())
+    {
+      index = it->second;
+    }
+    else
+    {
+      index = static_cast<int32_t>(m_patterns.size());
+      m_patterns.push_back(t_pattern);
+      m_pattern_index.emplace(t_pattern.get(), index);
+    }
+  }
+  if (m_state.pattern != index)
+  {
+    m_state.pattern = index;
+    set<int32_t>(OP_PATTERN, index);
   }
 }
 
@@ -471,20 +505,22 @@ void DrawStream::copy_record(const uint8_t* t_record, std::size_t t_size, bool t
   commit(p + t_size);
 }
 
-void DrawStream::rect(const LineInfo& t_line, color_t t_fill, grect<double> t_rect)
+void DrawStream::rect(const LineInfo& t_line, color_t t_fill,
+                      const pattern_ptr& t_pattern, grect<double> t_rect)
 {
   sync_line(t_line);
-  sync_fill(t_fill);
+  sync_fill(t_fill, t_pattern);
   const double g[4] = {t_rect.x, t_rect.y, t_rect.width, t_rect.height};
   items(OP_RECTS, reinterpret_cast<const uint8_t*>(g), 1);
   ++m_count;
 }
 
-void DrawStream::circle(const LineInfo& t_line, color_t t_fill, gvertex<double> t_pos,
+void DrawStream::circle(const LineInfo& t_line, color_t t_fill,
+                        const pattern_ptr& t_pattern, gvertex<double> t_pos,
                         double t_radius)
 {
   sync_line(t_line);
-  sync_fill(t_fill);
+  sync_fill(t_fill, t_pattern);
   const double g[3] = {t_pos.x, t_pos.y, t_radius};
   items(OP_CIRCLES, reinterpret_cast<const uint8_t*>(g), 1);
   ++m_count;
@@ -522,11 +558,12 @@ void DrawStream::polyline(const LineInfo& t_line, int t_n, const double* t_x,
   ++m_count;
 }
 
-void DrawStream::polygon(const LineInfo& t_line, color_t t_fill, int t_n,
-                         const double* t_x, const double* t_y)
+void DrawStream::polygon(const LineInfo& t_line, color_t t_fill,
+                         const pattern_ptr& t_pattern, int t_n, const double* t_x,
+                         const double* t_y)
 {
   sync_line(t_line);
-  sync_fill(t_fill);
+  sync_fill(t_fill, t_pattern);
   const auto n = static_cast<std::size_t>(std::max(t_n, 0));
   uint8_t* p = record(8 + n * sizeof(gvertex<double>), true);
   p[0] = OP_POLYGON;
@@ -536,12 +573,12 @@ void DrawStream::polygon(const LineInfo& t_line, color_t t_fill, int t_n,
   ++m_count;
 }
 
-void DrawStream::path(const LineInfo& t_line, color_t t_fill, int t_npoly,
-                      const int* t_nper, const double* t_x, const double* t_y,
-                      bool t_winding)
+void DrawStream::path(const LineInfo& t_line, color_t t_fill,
+                      const pattern_ptr& t_pattern, int t_npoly, const int* t_nper,
+                      const double* t_x, const double* t_y, bool t_winding)
 {
   sync_line(t_line);
-  sync_fill(t_fill);
+  sync_fill(t_fill, t_pattern);
   const auto npoly = static_cast<std::size_t>(std::max(t_npoly, 0));
   int npoints = 0;
   for (std::size_t i = 0; i < npoly; ++i)
@@ -619,6 +656,11 @@ void DrawStream::raster(const unsigned int* t_raster, gvertex<int> t_wh,
 void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
 {
   DrawState s;
+  const auto pattern = [&]() -> const pattern_ptr&
+  {
+    static const pattern_ptr none;
+    return s.pattern >= 0 ? t_src.m_patterns[s.pattern] : none;
+  };
   // Keeps the chunk alive that s.font views.
   std::shared_ptr<const DrawChunk> font_chunk;
   const std::size_t nsealed = t_src.m_sealed.size();
@@ -659,7 +701,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
         case OP_RECTS:
         case OP_CIRCLES:
           sync_line(s.line);
-          sync_fill(s.fill);
+          sync_fill(s.fill, pattern());
           items(op, p + 3, read<uint16_t>(p + 1));
           break;
         case OP_LINES:
@@ -678,7 +720,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
         case OP_POLYGON:
         case OP_PATH:
           sync_line(s.line);
-          sync_fill(s.fill);
+          sync_fill(s.fill, pattern());
           copy_record(p, size, true);
           break;
         case OP_RASTER:
@@ -721,6 +763,10 @@ bool DrawCursor::next_chunk()
 const DrawCall* DrawCursor::next(DrawViews& t_views)
 {
   const DrawState& s = m_state;
+  const auto pattern = [&]() -> const Pattern*
+  {
+    return s.pattern >= 0 ? m_stream->m_patterns[s.pattern].get() : nullptr;
+  };
   for (;;)
   {
     if (m_left > 0)
@@ -737,6 +783,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
           v.clip_id = s.clip;
           v.line = s.line;
           v.fill = s.fill;
+          v.pattern = pattern();
           v.rect = {g[0], g[1], g[2], g[3]};
           return &v;
         }
@@ -746,6 +793,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
           v.clip_id = s.clip;
           v.line = s.line;
           v.fill = s.fill;
+          v.pattern = pattern();
           v.pos = {g[0], g[1]};
           v.radius = g[2];
           return &v;
@@ -821,6 +869,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         v.clip_id = s.clip;
         v.line = s.line;
         v.fill = s.fill;
+        v.pattern = pattern();
         v.points = {reinterpret_cast<const gvertex<double>*>(p + 8),
                     read<uint32_t>(p + 4)};
         return &v;
@@ -833,6 +882,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         v.clip_id = s.clip;
         v.line = s.line;
         v.fill = s.fill;
+        v.pattern = pattern();
         v.points = {reinterpret_cast<const gvertex<double>*>(p + 16), n};
         v.nper = {reinterpret_cast<const int*>(p + 16 + n * sizeof(gvertex<double>)),
                   npoly};
