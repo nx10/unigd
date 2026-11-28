@@ -201,6 +201,9 @@ void RendererSVG::page(const Page& t_page)
                  "      stroke-linecap: round;\n"
                  "      stroke-linejoin: round;\n"
                  "      stroke-miterlimit: 10.00;\n"
+                 "    }}\n"
+                 "    .httpgd text {{\n"
+                 "      white-space: pre;\n"
                  "    }}\n");
   if (m_extra_css)
   {
@@ -632,7 +635,8 @@ void RendererSVGPortable::visit(const Text* t_text)
   // If we specify the clip path inside <image>, the "transform" also
   // affects the clip path, so we need to specify clip path at an outer level
   // (according to svglite)
-  fmt::format_to(std::back_inserter(os), "<g><text ");
+  // Keep leading/trailing/repeated spaces, textLength assumes them (no stylesheet here)
+  fmt::format_to(std::back_inserter(os), R""(<g><text xml:space="preserve" )"");
 
   if (t_text->rot == 0.0)
   {

@@ -35,3 +35,21 @@ test_that("background rect uses absolute page size (#51)", {
     }
   }
 })
+
+test_that("text preserves leading, trailing and repeated spaces (#45)", {
+  plot_spaces <- function() {
+    plot.new()
+    text(0.5, 0.5, " a  b ")
+  }
+  # textLength includes the spaces, so renderers must not collapse them
+  x <- xml2::read_xml(ugd_render_inline(plot_spaces(), as = "svg"))
+  style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
+  expect_match(style, "[.]httpgd text [{][[:space:]]*white-space: pre;")
+  text <- xml2::xml_find_first(x, ".//d1:text")
+  expect_equal(xml2::xml_text(text), " a  b ")
+
+  x <- xml2::read_xml(ugd_render_inline(plot_spaces(), as = "svgp"))
+  text <- xml2::xml_find_first(x, ".//d1:text")
+  expect_equal(xml2::xml_attr(text, "space"), "preserve")
+  expect_equal(xml2::xml_text(text), " a  b ")
+})
