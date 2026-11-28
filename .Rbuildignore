@@ -23,3 +23,6 @@
 ^\.claude$
 ^CLAUDE\.md$
 ^tests/visual$
+^configure\.log$
+^conftest\.dir$
+^src/Makevars$

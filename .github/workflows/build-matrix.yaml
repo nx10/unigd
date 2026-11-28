@@ -1,0 +1,238 @@
+# Builds unigd from source against different sets of system libraries and
+# checks that configure / Makevars.win detect the expected feature set.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - configure
+      - configure.win
+      - cleanup
+      - 'src/Makevars*'
+      - 'src/sysdep_tests/**'
+      - DESCRIPTION
+      - .github/workflows/build-matrix.yaml
+  pull_request:
+    branches: [main, master]
+    paths:
+      - configure
+      - configure.win
+      - cleanup
+      - 'src/Makevars*'
+      - 'src/sysdep_tests/**'
+      - DESCRIPTION
+      - .github/workflows/build-matrix.yaml
+  # Catch runner image and library recipe drift.
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+name: build-matrix
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-configure:
+    runs-on: ubuntu-latest
+    name: configure is portable sh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install checkbashisms
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends devscripts
+
+      - name: checkbashisms
+        run: checkbashisms -p -x configure cleanup
+
+      # SC2034: library fields are read via eval.
+      - name: shellcheck
+        run: shellcheck -s sh -S warning -e SC2034 configure cleanup
+
+  build:
+    runs-on: ${{ matrix.config.os }}
+    name: ${{ matrix.config.name }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {name: 'Ubuntu, all libraries', os: ubuntu-latest, cairo: true, tiff: true,
+             apt-install: 'pkg-config libpng-dev zlib1g-dev libcairo2-dev libtiff-dev'}
+          - {name: 'Ubuntu, cairo missing', os: ubuntu-latest, cairo: false, tiff: false,
+             apt-install: 'libtiff-dev', apt-remove: 'libcairo2-dev'}
+          - {name: 'Ubuntu, UNIGD_NO_CAIRO=1', os: ubuntu-latest, cairo: false, tiff: false,
+             apt-install: 'libcairo2-dev libtiff-dev', no-cairo: '1'}
+          - {name: 'Ubuntu, UNIGD_NO_TIFF=1', os: ubuntu-latest, cairo: true, tiff: false,
+             apt-install: 'libcairo2-dev libtiff-dev', no-tiff: '1'}
+          - {name: 'Ubuntu, no pkg-config', os: ubuntu-latest, cairo: true, tiff: true,
+             apt-install: 'libcairo2-dev libtiff-dev', hide-pkg-config: true}
+          - {name: 'Ubuntu, only UNIGD_TIFF_LIBS set', os: ubuntu-latest, cairo: true, tiff: true,
+             apt-install: 'libcairo2-dev libtiff-dev', tiff-libs: '-ltiff',
+             log-grep: 'UNIGD_TIFF_LIBS, cflags from pkg-config'}
+          - {name: 'Ubuntu, libpng missing (must fail)', os: ubuntu-latest, expect-fail: true,
+             apt-remove: 'libpng-dev', fail-grep: 'ERROR: unigd requires libpng'}
+          - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, tiff: true,
+             macos-libs: cran}
+          - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
+             cairo: true, tiff: true, macos-libs: cran}
+          - {name: 'macOS, CRAN static libraries, no pkg-config', os: macos-latest, cairo: true,
+             tiff: true, macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
+          - {name: 'macOS, Homebrew', os: macos-latest, cairo: true, tiff: true,
+             macos-libs: homebrew}
+          - {name: 'Windows', os: windows-latest, cairo: true, tiff: true}
+          - {name: 'Windows, UNIGD_NO_TIFF=1', os: windows-latest, cairo: true, tiff: false,
+             no-tiff: '1'}
+          - {name: 'Windows, no pkg-config (must fail)', os: windows-latest, expect-fail: true,
+             pkg-config: nonexistent-pkg-config, fail-grep: 'unigd: pkg-config (nonexistent-pkg-config) cannot find'}
+          - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      EXPECT_CAIRO: ${{ matrix.config.cairo }}
+      EXPECT_TIFF: ${{ matrix.config.tiff }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.config.r || 'release' }}
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"hard"'
+          extra-packages: any::testthat, any::xml2, any::fontquiver
+
+      - name: Install system libraries (Linux)
+        if: matrix.config.apt-install
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.config.apt-install }}
+
+      - name: Remove system libraries (Linux)
+        if: matrix.config.apt-remove
+        run: sudo apt-get remove -y ${{ matrix.config.apt-remove }}
+
+      - name: Install CRAN static libraries (macOS)
+        if: matrix.config.macos-libs == 'cran'
+        run: |
+          # Same recipe tree CRAN uses for this R build, e.g. darwin20/arm64.
+          sudo "$(command -v Rscript)" -e '
+            source("https://mac.R-project.org/bin/install.R")
+            os <- regmatches(R.version$platform, regexpr("darwin[0-9]+", R.version$platform))
+            arch <- if (R.version$arch == "aarch64") "arm64" else R.version$arch
+            install.libs(c("pkgconfig", "cairo", "tiff", "libpng"), os.arch = paste0(os, "/", arch))'
+          echo "/opt/R/$(uname -m)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Homebrew libraries (macOS)
+        if: matrix.config.macos-libs == 'homebrew'
+        run: |
+          brew install pkgconf cairo libtiff libpng
+          ls -d /opt/R/*/lib/pkgconfig 2>/dev/null || echo "no /opt/R pkgconfig dirs"
+
+      - name: Hide pkg-config
+        if: matrix.config.hide-pkg-config
+        run: |
+          for f in $(type -ap pkg-config pkgconf x86_64-linux-gnu-pkg-config); do
+            # /bin and /usr/bin can be the same directory.
+            if [ -e "$f" ]; then sudo mv "$f" "$f.hidden"; fi
+          done
+          if command -v pkg-config; then exit 1; fi
+
+      # Only set the variables a matrix entry defines.
+      - name: Set build variables
+        env:
+          M_NO_CAIRO: ${{ matrix.config.no-cairo }}
+          M_NO_TIFF: ${{ matrix.config.no-tiff }}
+          M_TIFF_LIBS: ${{ matrix.config.tiff-libs }}
+          M_PKG_CONFIG: ${{ matrix.config.pkg-config }}
+        run: |
+          if [ -n "$M_NO_CAIRO" ]; then echo "UNIGD_NO_CAIRO=$M_NO_CAIRO" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_NO_TIFF" ]; then echo "UNIGD_NO_TIFF=$M_NO_TIFF" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_TIFF_LIBS" ]; then echo "UNIGD_TIFF_LIBS=$M_TIFF_LIBS" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_PKG_CONFIG" ]; then echo "PKG_CONFIG=$M_PKG_CONFIG" >> "$GITHUB_ENV"; fi
+
+      - name: Show toolchain
+        run: |
+          R CMD config CC
+          R CMD config CPPFLAGS
+          R CMD config LDFLAGS
+          command -v pkg-config || echo "pkg-config: not found"
+
+      - name: Install unigd from source
+        if: ${{ !matrix.config.expect-fail }}
+        run: R CMD INSTALL . 2>&1 | tee install.log
+
+      - name: Install unigd from source (expected to fail)
+        if: matrix.config.expect-fail
+        env:
+          FAIL_GREP: ${{ matrix.config.fail-grep }}
+        run: |
+          if R CMD INSTALL . > install.log 2>&1; then
+            cat install.log
+            echo "::error::install succeeded but was expected to fail"
+            exit 1
+          fi
+          cat install.log
+          grep -qF "$FAIL_GREP" install.log
+
+      - name: Check install log
+        if: ${{ !matrix.config.expect-fail }}
+        env:
+          LOG_GREP: ${{ matrix.config.log-grep }}
+        run: |
+          if grep -q "has a configure script" install.log; then
+            echo "::error::R warned about a configure script"
+            exit 1
+          fi
+          if [ -n "$LOG_GREP" ] && ! grep -qF "$LOG_GREP" install.log; then
+            echo "::error::install log lacks '$LOG_GREP'"
+            exit 1
+          fi
+
+      - name: configure.log
+        if: always() && runner.os != 'Windows'
+        run: cat configure.log || true
+
+      - name: Check renderers
+        if: ${{ !matrix.config.expect-fail }}
+        shell: Rscript {0}
+        run: |
+          ids <- unigd::ugd_renderers()$id
+          cat("renderers:", sort(ids), "\n")
+          want_cairo <- Sys.getenv("EXPECT_CAIRO") == "true"
+          want_tiff <- Sys.getenv("EXPECT_TIFF") == "true"
+          stopifnot(all(c("svg", "svgz", "json", "meta", "tikz") %in% ids))
+          cairo_ids <- c("png", "png-base64", "pdf", "ps", "eps")
+          if (want_cairo) stopifnot(all(cairo_ids %in% ids)) else stopifnot(!any(cairo_ids %in% ids))
+          stopifnot(identical("tiff" %in% ids, want_tiff))
+
+      - name: Check linked libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          so=$(Rscript -e 'cat(system.file("libs", "unigd.so", package = "unigd"))')
+          otool -L "$so"
+          if [ "${{ matrix.config.macos-libs }}" = cran ]; then
+            if otool -L "$so" | tail -n +2 | grep -E '/opt/X11|/opt/homebrew|/usr/local|/opt/R'; then
+              echo "::error::unigd.so links dylibs outside the system and R framework"
+              exit 1
+            fi
+            if nm -u "$so" | grep -E '^_X[A-Z]'; then
+              echo "::error::unigd.so has unresolved X11 symbols"
+              exit 1
+            fi
+          fi
+
+      - name: Run tests
+        if: ${{ !matrix.config.expect-fail }}
+        shell: Rscript {0}
+        run: |
+          testthat::test_dir("tests/testthat", package = "unigd",
+                             load_package = "installed", stop_on_failure = TRUE)
