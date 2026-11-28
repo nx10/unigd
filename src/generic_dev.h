@@ -71,6 +71,32 @@ auto device_call(F&& t_fun) -> decltype(t_fun())
   Rf_error("%s", msg);
 }
 
+// For callbacks R expects to return normally (close, onExit, size: they run
+// while R creates or kills the device): never longjmp, report and go on.
+// Returns false if t_fun did not complete.
+template <typename F>
+bool device_call_noexcept(const char* t_what, F&& t_fun) noexcept
+{
+  try
+  {
+    t_fun();
+    return true;
+  }
+  catch (cpp11::unwind_exception&)
+  {
+    REprintf("unigd: R error in %s callback ignored\n", t_what);
+  }
+  catch (std::exception& e)
+  {
+    REprintf("unigd: error in %s callback ignored: %s\n", t_what, e.what());
+  }
+  catch (...)
+  {
+    REprintf("unigd: error in %s callback ignored\n", t_what);
+  }
+  return false;
+}
+
 template <class T>
 class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 {
@@ -428,14 +454,25 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   // Also serves as the type tag checked by generic_from_device_number().
   static void close_callback(pDevDesc dd)
   {
-    device_call(
-        [&]
-        {
-          auto* container = static_cast<device_container*>(dd->deviceSpecific);
-          container->device->dev_close(dd);
-          container->device->m_dd = nullptr;
-          delete container;
-        });
+    auto* container = static_cast<device_container*>(dd->deviceSpecific);
+    if (container == nullptr)
+    {
+      return;
+    }
+
+    // Releases the device on every path, also if dev_close() fails.
+    struct release
+    {
+      device_container* c;
+
+      ~release()
+      {
+        c->device->m_dd = nullptr;
+        delete c;
+      }
+    } guard{container};
+
+    device_call_noexcept("close", [&] { container->device->dev_close(dd); });
   }
 
   // Allocate and populate a DevDesc, wiring all callbacks to this object's
@@ -481,7 +518,14 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       *right = dd->right;
       *bottom = dd->bottom;
 
-      device_call([&] { from_dd(dd)->dev_size(left, right, bottom, top, dd); });
+      if (!device_call_noexcept(
+              "size", [&] { from_dd(dd)->dev_size(left, right, bottom, top, dd); }))
+      {
+        *left = dd->left;
+        *top = dd->top;
+        *right = dd->right;
+        *bottom = dd->bottom;
+      }
     };
     dd->newPage = [](pGEcontext gc, pDevDesc dd)
     {
@@ -695,7 +739,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     };
     dd->onExit = [](pDevDesc dd)
     {
-      return device_call([&] { return from_dd(dd)->dev_onExit(dd); });
+      device_call_noexcept("onExit", [&] { from_dd(dd)->dev_onExit(dd); });
     };
     dd->eventEnv = R_NilValue;
     dd->eventHelper = [](pDevDesc dd, int code)
