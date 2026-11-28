@@ -370,10 +370,17 @@ bool unigd_device::remove_client()
 
 const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 {
+  if (m_last_font && face == m_last_face && m_last_family == family)
+  {
+    return *m_last_font;
+  }
   auto key = std::make_pair(std::string(family), face);
   auto it = m_font_cache.find(key);
   if (it != m_font_cache.end())
   {
+    m_last_family = family;
+    m_last_face = face;
+    m_last_font = &it->second;
     return it->second;
   }
 
@@ -442,6 +449,9 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
   }
 
   auto result = m_font_cache.emplace(std::move(key), std::move(entry));
+  m_last_family = family;
+  m_last_face = face;
+  m_last_font = &result.first->second;
   return result.first->second;
 }
 
@@ -795,32 +805,64 @@ std::vector<FallbackRun> unigd_device::fallback_runs(const FontCacheEntry& t_fon
 double unigd_device::str_width(const std::string& t_str, const FontCacheEntry& t_font,
                                double t_size, const std::vector<FallbackRun>& t_runs)
 {
-  const auto measure =
-      [&](const std::string& s, const std::string& file, unsigned int index)
+  const auto measure = [&](const char* s, const std::string& file, unsigned int index)
   {
     double w = 0.0;
-    return string_width(s.c_str(), file.c_str(), static_cast<int>(index), t_size, 1e4, 1,
-                        &w) == 0
+    return string_width(s, file.c_str(), static_cast<int>(index), t_size, 1e4, 1, &w) == 0
                ? w
                : 0.0;
   };
+  if (t_runs.empty())
+  {
+    return measure(t_str.c_str(), t_font.file, t_font.index) * 72. / 1e4;
+  }
   double width = 0.0;
   std::size_t pos = 0;
   for (const auto& run : t_runs)
   {
     if (run.begin > pos)
     {
-      width += measure(t_str.substr(pos, run.begin - pos), t_font.file, t_font.index);
+      width +=
+          measure(t_str.substr(pos, run.begin - pos).c_str(), t_font.file, t_font.index);
     }
-    width += measure(t_str.substr(run.begin, run.end - run.begin), run.font.file,
+    width += measure(t_str.substr(run.begin, run.end - run.begin).c_str(), run.font.file,
                      run.font.index);
     pos = run.end;
   }
-  if (pos < t_str.size() || t_runs.empty())
+  if (pos < t_str.size())
   {
-    width += measure(t_str.substr(pos), t_font.file, t_font.index);
+    width += measure(t_str.c_str() + pos, t_font.file, t_font.index);
   }
   return width * 72. / 1e4;
+}
+
+static bool same_runs(const std::vector<FallbackRun>& t_a,
+                      const std::vector<FallbackRun>& t_b)
+{
+  return std::equal(t_a.begin(), t_a.end(), t_b.begin(), t_b.end(),
+                    [](const FallbackRun& a, const FallbackRun& b)
+                    {
+                      return a.begin == b.begin && a.end == b.end &&
+                             a.font.file == b.font.file && a.font.index == b.font.index;
+                    });
+}
+
+double unigd_device::str_width_cached(const std::string& t_str,
+                                      const FontCacheEntry& t_font, double t_size,
+                                      const std::vector<FallbackRun>& t_runs)
+{
+  auto& last = m_last_width;
+  if (last.font == &t_font && last.size == t_size && last.str == t_str &&
+      same_runs(last.runs, t_runs))
+  {
+    return last.width;
+  }
+  last.width = str_width(t_str, t_font, t_size, t_runs);
+  last.font = &t_font;
+  last.size = t_size;
+  last.str = t_str;
+  last.runs = t_runs;
+  return last.width;
 }
 
 // DEVICE CALLBACKS
@@ -920,29 +962,54 @@ void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* 
   }
 
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
-  const GlyphFont gf = glyph_font(font, static_cast<uint32_t>(c));
+  const double size = gc->ps * gc->cex;
+  const GlyphMetricsKey key{&font, size, c};
+  const auto cached = m_metrics_cache.find(key);
+  if (cached != m_metrics_cache.end())
+  {
+    *ascent = cached->second.ascent;
+    *descent = cached->second.descent;
+    *width = cached->second.width;
+    return;
+  }
+
+  const auto cp = static_cast<uint32_t>(c);
+  const GlyphFont gf = glyph_font(font, cp);
   const bool main = gf.family.empty();
 
   int error = glyph_metrics(c, main ? font.file.c_str() : gf.file.c_str(),
-                            static_cast<int>(main ? font.index : gf.index),
-                            gc->ps * gc->cex, 1e4, ascent, descent, width);
+                            static_cast<int>(main ? font.index : gf.index), size, 1e4,
+                            ascent, descent, width);
   if (error != 0)
   {
     *ascent = 0;
     *descent = 0;
     *width = 0;
+    return;
   }
   double mod = 72. / 1e4;
   *ascent *= mod;
   *descent *= mod;
   *width *= mod;
+
+  // Only once the fallback font for c is settled (see glyph_font()).
+  const auto cov = m_glyph_cache.find(font.key);
+  if (cp < 0x80 || cp > 0x10FFFF ||
+      (cov != m_glyph_cache.end() && cov->second.covered.count(cp) != 0))
+  {
+    if (m_metrics_cache.size() >= 65536)
+    {
+      m_metrics_cache.clear();
+    }
+    m_metrics_cache.emplace(key, GlyphMetrics{*ascent, *descent, *width});
+  }
 }
 
 double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   const std::string s = sanitize_utf8(str);
-  return str_width(s, font, gc->ps * gc->cex, fallback_runs(font, s));
+  return str_width_cached(s, font, gc->ps * gc->cex, fallback_runs(font, s));
 }
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
@@ -1056,7 +1123,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   std::string s = sanitize_utf8(str);
   auto runs = fallback_runs(font, s);
-  const double width = str_width(s, font, gc->ps * gc->cex, runs);
+  const double width = str_width_cached(s, font, gc->ps * gc->cex, runs);
   std::vector<renderers::FontRun> font_runs;
   font_runs.reserve(runs.size());
   for (auto& run : runs)
