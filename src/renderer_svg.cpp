@@ -15,7 +15,7 @@ namespace unigd
 namespace renderers
 {
 
-static inline void write_xml_escaped(fmt::memory_buffer& os, const std::string& text)
+static inline void write_xml_escaped(fmt::memory_buffer& os, std::string_view text)
 {
   for (const char& c : text)
   {
@@ -44,7 +44,7 @@ static inline void write_xml_escaped(fmt::memory_buffer& os, const std::string& 
 
 // True if a family name can be written unquoted in CSS: space separated
 // identifiers, none of them a generic family or CSS keyword.
-static inline bool css_plain_family(const std::string& t_family)
+static inline bool css_plain_family(std::string_view t_family)
 {
   static const char* const keywords[] = {
       "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math",
@@ -53,11 +53,11 @@ static inline bool css_plain_family(const std::string& t_family)
   while (start <= t_family.size())
   {
     std::size_t end = t_family.find(' ', start);
-    if (end == std::string::npos)
+    if (end == std::string_view::npos)
     {
       end = t_family.size();
     }
-    const std::string word = t_family.substr(start, end - start);
+    const std::string word(t_family.substr(start, end - start));
     if (word.empty() ||
         !(std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_'))
     {
@@ -355,44 +355,40 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
                              OpenGroup t_open_group)
 {
   style_reader reader(t_portable);
-  const auto& dcs = t_page.dcs;
-  const std::size_t n = dcs.size();
   clip_id_t last_id = t_page.cps.front().id;
   t_open_clip(last_id, true);
-  shape_style next;
-  bool have_next = false;  // next holds the style of dcs[i]
-  for (std::size_t i = 0; i < n;)
+  // The draw call and the one after it, decoded into alternating views.
+  DrawViews views[2];
+  int cur = 0;
+  DrawCursor cursor(t_page.dcs);
+  const DrawCall* dc = cursor.next(views[cur]);
+  while (dc != nullptr)
   {
-    const DrawCall* dc = dcs[i].get();
     if (dc->clip_id != last_id)
     {
       t_open_clip(dc->clip_id, false);
       last_id = dc->clip_id;
     }
-    const shape_style style = have_next ? next : reader.read(dc);
-    have_next = false;
-    std::size_t j = i + 1;
-    if (style.shape)
+    const shape_style style = reader.read(dc);
+    const DrawCall* next = cursor.next(views[1 - cur]);
+    const auto joins = [&](const DrawCall* t_dc)
     {
-      for (; j < n && dcs[j]->clip_id == last_id; ++j)
-      {
-        next = reader.read(dcs[j].get());
-        if (!same_style(next, style))
-        {
-          have_next = true;
-          break;
-        }
-      }
-    }
-    if (j - i >= 2)
+      return t_dc != nullptr && t_dc->clip_id == last_id &&
+             same_style(reader.read(t_dc), style);
+    };
+    if (style.shape && joins(next))
     {
       t_open_group(style);
       *t_grouped = true;
-      for (std::size_t k = i; k < j; ++k)
+      dc->visit(t_renderer);
+      os.push_back('\n');
+      do
       {
-        dcs[k]->visit(t_renderer);
+        cur = 1 - cur;
+        next->visit(t_renderer);
         os.push_back('\n');
-      }
+        next = cursor.next(views[1 - cur]);
+      } while (joins(next));
       *t_grouped = false;
       fmt::format_to(std::back_inserter(os), "</g>\n");
     }
@@ -401,7 +397,8 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
       dc->visit(t_renderer);
       os.push_back('\n');
     }
-    i = j;
+    dc = next;
+    cur = 1 - cur;
   }
   fmt::format_to(std::back_inserter(os), "</g>\n</svg>");
 }

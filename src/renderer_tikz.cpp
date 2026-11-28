@@ -6,7 +6,7 @@ namespace unigd
 {
 namespace renderers
 {
-static inline void write_tex_escaped(fmt::memory_buffer& os, const std::string& text)
+static inline void write_tex_escaped(fmt::memory_buffer& os, std::string_view text)
 {
   for (const char& c : text)
   {
@@ -195,27 +195,31 @@ void RendererTikZ::page(const Page& t_page)
                  first_clip.rect.x + first_clip.rect.width,
                  first_clip.rect.y + first_clip.rect.height);
   auto last_clip_id = first_clip.id;
-  for (auto it = t_page.dcs.begin(); it != t_page.dcs.end(); ++it)
-  {
-    if (it != t_page.dcs.begin())
-    {
-      fmt::format_to(std::back_inserter(os), "\n");
-    }
-    if ((*it)->clip_id != last_clip_id)
-    {
-      const auto& next_clip =
-          *std::find_if(t_page.cps.begin(), t_page.cps.end(),
-                        [&](const Clip& clip) { return clip.id == (*it)->clip_id; });
-      fmt::format_to(
-          std::back_inserter(os),
-          R""(\end{{scope}}\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
-          "\n",
-          next_clip.rect.x, next_clip.rect.y, next_clip.rect.x + next_clip.rect.width,
-          next_clip.rect.y + next_clip.rect.height);
-      last_clip_id = next_clip.id;
-    }
-    (*it)->visit(this);
-  }
+  bool first = true;
+  for_each_draw_call(
+      t_page.dcs,
+      [&](const DrawCall& dc)
+      {
+        if (!first)
+        {
+          fmt::format_to(std::back_inserter(os), "\n");
+        }
+        first = false;
+        if (dc.clip_id != last_clip_id)
+        {
+          const auto& next_clip =
+              *std::find_if(t_page.cps.begin(), t_page.cps.end(),
+                            [&](const Clip& clip) { return clip.id == dc.clip_id; });
+          fmt::format_to(
+              std::back_inserter(os),
+              R""(\end{{scope}}\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
+              "\n",
+              next_clip.rect.x, next_clip.rect.y, next_clip.rect.x + next_clip.rect.width,
+              next_clip.rect.y + next_clip.rect.height);
+          last_clip_id = next_clip.id;
+        }
+        dc.visit(this);
+      });
   fmt::format_to(std::back_inserter(os),
                  "\n"
                  R""(\end{{scope}})""

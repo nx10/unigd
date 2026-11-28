@@ -1142,8 +1142,11 @@ inline color_t gc_fill(pGEcontext gc)
 void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
                             pDevDesc dd)
 {
-  put(std::make_shared<renderers::Line>(gc_lineinfo(gc), gvertex<double>{x1, y1},
-                                        gvertex<double>{x2, y2}));
+  if (m_target.is_void())
+  {
+    return;
+  }
+  m_dc_buffer.line(gc_lineinfo(gc), {x1, y1}, {x2, y2});
 }
 
 void unigd_device::dev_text(double x, double y, const char* str, double rot, double hadj,
@@ -1157,97 +1160,87 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   {
     width = str_width(s, font, gc->ps * gc->cex, runs);
   }
+  if (m_target.is_void())
+  {
+    return;
+  }
   std::vector<renderers::FontRun> font_runs;
   font_runs.reserve(runs.size());
-  for (auto& run : runs)
+  for (const auto& run : runs)
   {
-    font_runs.push_back({run.begin, run.end, std::move(run.font.family)});
+    font_runs.push_back({run.begin, run.end, run.font.family});
   }
 
-  put(std::make_shared<renderers::Text>(
-      gc->col, gvertex<double>{x, y}, std::move(s), rot, hadj,
-      renderers::TextInfo{font.weight, font.features_css, font.name, gc->cex * gc->ps,
-                          is_italic(gc->fontface), width, font.generic,
-                          std::move(font_runs)}));
+  m_dc_buffer.text(
+      gc->col,
+      {font.weight, is_italic(gc->fontface), font.name, font.features_css, font.generic},
+      gc->cex * gc->ps, {x, y}, s, rot, hadj, width,
+      {font_runs.data(), font_runs.size()});
 }
 
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
                             pDevDesc dd)
 {
-  put(std::make_shared<renderers::Rect>(gc_lineinfo(gc), gc_fill(gc),
-                                        normalize_rect(x0, y0, x1, y1)));
+  if (m_target.is_void())
+  {
+    return;
+  }
+  m_dc_buffer.rect(gc_lineinfo(gc), gc_fill(gc), normalize_rect(x0, y0, x1, y1));
 }
 
 void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd)
 {
-  put(std::make_shared<renderers::Circle>(gc_lineinfo(gc), gc_fill(gc),
-                                          gvertex<double>{x, y}, r));
+  if (m_target.is_void())
+  {
+    return;
+  }
+  m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), {x, y}, r);
 }
 
 void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
 {
-  std::vector<gvertex<double>> points(n);
-  for (int i = 0; i < n; ++i)
+  if (m_target.is_void())
   {
-    points[i] = {x[i], y[i]};
+    return;
   }
-  put(std::make_shared<renderers::Polygon>(gc_lineinfo(gc), gc_fill(gc),
-                                           std::move(points)));
+  m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), n, x, y);
 }
 
 void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
 {
-  std::vector<gvertex<double>> points(n);
-  for (int i = 0; i < n; ++i)
+  if (m_target.is_void())
   {
-    points[i] = {x[i], y[i]};
+    return;
   }
-  put(std::make_shared<renderers::Polyline>(gc_lineinfo(gc), std::move(points)));
+  m_dc_buffer.polyline(gc_lineinfo(gc), n, x, y);
 }
 
 void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
                             pGEcontext gc, pDevDesc dd)
 {
-  std::vector<int> vnper(nper, nper + npoly);
-  int npoints = 0;
-  for (const auto& val : vnper)
+  if (m_target.is_void())
   {
-    npoints += val;
+    return;
   }
-  std::vector<gvertex<double>> points(npoints);
-  for (int i = 0; i < npoints; ++i)
-  {
-    points[i] = {x[i], y[i]};
-  }
-
-  put(std::make_shared<renderers::Path>(gc_lineinfo(gc), gc_fill(gc), std::move(points),
-                                        std::move(vnper), winding));
+  m_dc_buffer.path(gc_lineinfo(gc), gc_fill(gc), npoly, nper, x, y, winding);
 }
 
 void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, double y,
                               double width, double height, double rot,
                               Rboolean interpolate, pGEcontext gc, pDevDesc dd)
 {
-  const double abs_height = std::fabs(height);
-  const double abs_width = std::fabs(width);
-
-  std::vector<unsigned int> vraster(raster, raster + (w * h));
-  put(std::make_shared<renderers::Raster>(
-      std::move(vraster), gvertex<int>{w, h},
-      grect<double>{x, y - abs_height, abs_width, abs_height}, rot, interpolate));
-}
-
-// OTHER
-
-void unigd_device::put(std::shared_ptr<renderers::DrawCall>&& t_dc)
-{
   if (m_target.is_void())
   {
     return;
   }
+  const double abs_height = std::fabs(height);
+  const double abs_width = std::fabs(width);
 
-  m_dc_buffer.emplace_back(std::move(t_dc));
+  m_dc_buffer.raster(raster, {w, h}, {x, y - abs_height, abs_width, abs_height}, rot,
+                     interpolate);
 }
+
+// OTHER
 
 void unigd_device::flush_dc_buffer(bool t_silent)
 {
@@ -1262,7 +1255,7 @@ void unigd_device::flush_dc_buffer(bool t_silent)
     return;
   }
   m_data_store->add_dc(m_target.get_index(), std::move(m_dc_buffer), t_silent);
-  m_dc_buffer = std::vector<std::shared_ptr<unigd::renderers::DrawCall>>();
+  m_dc_buffer.clear();
 }
 
 unigd_device::rewrite_guard::rewrite_guard(unigd_device* t_dev) : m_dev(t_dev)

@@ -80,10 +80,7 @@ class page_store
   gvertex<double> size(ex::plot_relative_t t_index);
 
   void fill(ex::plot_relative_t t_index, color_t t_fill);
-  void add_dc(ex::plot_relative_t t_index, std::shared_ptr<renderers::DrawCall>&& t_dc,
-              bool t_silent);
-  void add_dc(ex::plot_relative_t t_index,
-              std::vector<std::shared_ptr<renderers::DrawCall>>&& t_dcs, bool t_silent);
+  void add_dc(ex::plot_relative_t t_index, renderers::DrawStream&& t_dcs, bool t_silent);
   void clip(ex::plot_relative_t t_index, grect<double> t_rect);
 
   ex::device_state state();

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "geom.h"
@@ -143,29 +144,102 @@ struct LineInfo
   double lmitre;
 };
 
+// Fixed-size view of contiguous elements (std::span is C++20).
+template <class T>
+class span
+{
+ public:
+  span() = default;
+
+  span(const T* t_data, std::size_t t_size) : m_data(t_data), m_size(t_size) {}
+
+  const T* begin() const { return m_data; }
+
+  const T* end() const { return m_data + m_size; }
+
+  const T* data() const { return m_data; }
+
+  std::size_t size() const { return m_size; }
+
+  bool empty() const { return m_size == 0; }
+
+  const T& operator[](std::size_t t_i) const { return m_data[t_i]; }
+
+ private:
+  const T* m_data{nullptr};
+  std::size_t m_size{0};
+};
+
 // Byte range of a text string that the main font cannot draw.
 struct FontRun
 {
   std::size_t begin;
   std::size_t end;
-  std::string font_family;
+  std::string_view font_family;
+};
+
+// The fallback runs of a text, decoded from the draw stream on iteration.
+class FontRuns
+{
+ public:
+  class iterator
+  {
+   public:
+    iterator(const uint8_t* t_p, uint32_t t_left) : m_p(t_p), m_left(t_left) {}
+
+    FontRun operator*() const;
+    iterator& operator++();
+
+    bool operator!=(const iterator& t_other) const { return m_left != t_other.m_left; }
+
+   private:
+    const uint8_t* m_p;
+    uint32_t m_left;
+  };
+
+  FontRuns() = default;
+
+  FontRuns(const uint8_t* t_data, uint32_t t_size) : m_data(t_data), m_size(t_size) {}
+
+  iterator begin() const { return {m_data, m_size}; }
+
+  iterator end() const { return {nullptr, 0}; }
+
+  std::size_t size() const { return m_size; }
+
+  bool empty() const { return m_size == 0; }
+
+ private:
+  const uint8_t* m_data{nullptr};
+  uint32_t m_size{0};
 };
 
 struct TextInfo
 {
   int weight;
-  std::string features;
-  std::string font_family;
+  std::string_view features;
+  std::string_view font_family;
   double fontsize;
   bool italic;
   double txtwidth_px;
   // CSS generic family to fall back on, may be empty
-  std::string font_generic;
+  std::string_view font_generic;
   // Ranges to draw with a fallback font (renderers without font fallback)
-  std::vector<FontRun> fallback;
+  FontRuns fallback;
 };
 
-// Draw calls
+// Font of a text as the device resolved it.
+struct TextFont
+{
+  int weight;
+  bool italic;
+  std::string_view family;
+  std::string_view features;
+  std::string_view generic;
+};
+
+// Draw calls. They are views decoded from a page's draw stream while a
+// renderer visits them (see DrawCursor), valid while the page lives.
 
 class Page;
 class DrawCall;
@@ -202,21 +276,18 @@ class DrawCall
 class Text : public DrawCall
 {
  public:
-  Text(color_t t_col, gvertex<double> t_pos, std::string&& t_str, double t_rot,
-       double t_hadj, TextInfo&& t_text);
   void visit(draw_call_visitor* t_visitor) const override;
 
   color_t col;
   gvertex<double> pos;
   double rot, hadj;
-  std::string str;
+  std::string_view str;
   TextInfo text;
 };
 
 class Circle : public DrawCall
 {
  public:
-  Circle(LineInfo&& t_line, color_t t_fill, gvertex<double> t_pos, double t_radius);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
@@ -228,7 +299,6 @@ class Circle : public DrawCall
 class Line : public DrawCall
 {
  public:
-  Line(LineInfo&& t_line, gvertex<double> t_orig, gvertex<double> t_dest);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
@@ -238,7 +308,6 @@ class Line : public DrawCall
 class Rect : public DrawCall
 {
  public:
-  Rect(LineInfo&& t_line, color_t t_fill, grect<double> t_rect);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
@@ -249,46 +318,40 @@ class Rect : public DrawCall
 class Polyline : public DrawCall
 {
  public:
-  Polyline(LineInfo&& t_line, std::vector<gvertex<double>>&& t_points);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
-  std::vector<gvertex<double>> points;
+  span<gvertex<double>> points;
 };
 
 class Polygon : public DrawCall
 {
  public:
-  Polygon(LineInfo&& t_line, color_t t_fill, std::vector<gvertex<double>>&& t_points);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
   color_t fill;
-  std::vector<gvertex<double>> points;
+  span<gvertex<double>> points;
 };
 
 class Path : public DrawCall
 {
  public:
-  Path(LineInfo&& t_line, color_t t_fill, std::vector<gvertex<double>>&& t_points,
-       std::vector<int>&& t_nper, bool t_winding);
   void visit(draw_call_visitor* t_visitor) const override;
 
   LineInfo line;
   color_t fill;
-  std::vector<gvertex<double>> points;
-  std::vector<int> nper;
+  span<gvertex<double>> points;
+  span<int> nper;
   bool winding;
 };
 
 class Raster : public DrawCall
 {
  public:
-  Raster(std::vector<unsigned int>&& t_raster, gvertex<int> t_wh, grect<double> t_rect,
-         double t_rot, bool t_interpolate);
   void visit(draw_call_visitor* t_visitor) const override;
 
-  std::vector<unsigned int> raster;
+  span<unsigned int> raster;
   gvertex<int> wh;
   grect<double> rect;
   double rot;
@@ -307,6 +370,151 @@ class Clip
   grect<double> rect;
 };
 
+// Graphics context fields a draw stream tracks. Each draw call record syncs
+// exactly the fields its view class has, so a view never carries a field
+// that was not written for it.
+struct DrawState
+{
+  clip_id_t clip{0};
+  LineInfo line{color::rgba(0, 0, 0, 255), 1.0, LineInfo::SOLID, LineInfo::GC_ROUND_CAP,
+                LineInfo::GC_ROUND_JOIN,   10.0};
+  color_t fill{0};
+  TextFont font{400, false, {}, {}, {}};
+  double fontsize{12.0};
+};
+
+// Storage unit of a draw stream. Records never span chunks.
+struct DrawChunk
+{
+  explicit DrawChunk(std::size_t t_cap);
+  DrawChunk(const DrawChunk& t_other);
+  DrawChunk& operator=(const DrawChunk&) = delete;
+  ~DrawChunk();
+
+  uint8_t* data;  // 8-byte aligned
+  std::size_t used{0};
+  std::size_t cap;
+};
+
+// The draw calls of a page as a byte stream of records: one that sets a
+// graphics context field where it changes, then one per draw call with its
+// geometry. Consecutive circles, rects or lines without a change between
+// them share a record. Full chunks are immutable and shared by copies.
+class DrawStream
+{
+ public:
+  DrawStream() = default;
+  DrawStream(const DrawStream&) = delete;
+  DrawStream& operator=(const DrawStream&) = delete;
+  DrawStream(DrawStream&&) = default;
+  DrawStream& operator=(DrawStream&&) = default;
+
+  // Copy that shares the full chunks.
+  DrawStream clone() const;
+
+  void rect(const LineInfo& t_line, color_t t_fill, grect<double> t_rect);
+  void circle(const LineInfo& t_line, color_t t_fill, gvertex<double> t_pos,
+              double t_radius);
+  void line(const LineInfo& t_line, gvertex<double> t_orig, gvertex<double> t_dest);
+  void polyline(const LineInfo& t_line, int t_n, const double* t_x, const double* t_y);
+  void polygon(const LineInfo& t_line, color_t t_fill, int t_n, const double* t_x,
+               const double* t_y);
+  void path(const LineInfo& t_line, color_t t_fill, int t_npoly, const int* t_nper,
+            const double* t_x, const double* t_y, bool t_winding);
+  void text(color_t t_col, const TextFont& t_font, double t_fontsize,
+            gvertex<double> t_pos, std::string_view t_str, double t_rot, double t_hadj,
+            double t_width, span<FontRun> t_fallback);
+  void raster(const unsigned int* t_raster, gvertex<int> t_wh, grect<double> t_rect,
+              double t_rot, bool t_interpolate);
+
+  // Moves the draw calls of t_src (which has no clip records) to the end, in
+  // clip t_clip.
+  void append(DrawStream&& t_src, clip_id_t t_clip);
+  void clear();
+
+  // Number of draw calls.
+  std::size_t size() const { return m_count; }
+
+  bool empty() const { return m_count == 0; }
+
+ private:
+  friend class DrawCursor;
+
+  std::vector<std::shared_ptr<const DrawChunk>> m_sealed{};
+  std::unique_ptr<DrawChunk> m_tail{};
+  std::size_t m_bytes{0};
+  std::size_t m_count{0};
+
+  // The fields as the records so far set them. The font views m_font_names.
+  DrawState m_state{};
+  std::string m_font_names[3]{};
+  // Opcode of the run record the tail ends with (0 if none), and the offset
+  // of its count.
+  uint8_t m_run_op{0};
+  std::size_t m_run_at{0};
+
+  uint8_t* reserve(std::size_t t_size);
+  void commit(const uint8_t* t_end);
+  void seal();
+  template <typename T>
+  void set(uint8_t t_op, T t_value);
+  void sync_clip(clip_id_t t_clip);
+  void sync_col(color_t t_col);
+  void sync_line(const LineInfo& t_line);
+  void sync_fill(color_t t_fill);
+  void sync_font(const TextFont& t_font, double t_fontsize);
+  void items(uint8_t t_op, const uint8_t* t_items, std::size_t t_n);
+  uint8_t* record(std::size_t t_size, bool t_aligned);
+  void copy_record(const uint8_t* t_record, std::size_t t_size, bool t_aligned);
+};
+
+// Views of each draw call type, filled by DrawCursor::next().
+struct DrawViews
+{
+  Rect rect;
+  Text text;
+  Circle circle;
+  Line line;
+  Polyline polyline;
+  Polygon polygon;
+  Path path;
+  Raster raster;
+};
+
+// Forward pass over the draw calls of a stream.
+class DrawCursor
+{
+ public:
+  explicit DrawCursor(const DrawStream& t_stream);
+
+  // The next draw call as a view in t_views, nullptr at the end. The view
+  // stays valid until the next call that decodes into the same t_views.
+  const DrawCall* next(DrawViews& t_views);
+
+ private:
+  const DrawStream* m_stream;
+  std::size_t m_chunk{0};
+  const uint8_t* m_p{nullptr};
+  const uint8_t* m_end{nullptr};
+  // Items left in the current run record, and its opcode.
+  uint32_t m_left{0};
+  uint8_t m_run_op{0};
+  DrawState m_state{};
+
+  bool next_chunk();
+};
+
+template <typename F>
+void for_each_draw_call(const DrawStream& t_stream, F&& t_fun)
+{
+  DrawViews views;
+  DrawCursor cursor(t_stream);
+  while (const DrawCall* dc = cursor.next(views))
+  {
+    t_fun(*dc);
+  }
+}
+
 class Page
 {
  public:
@@ -319,11 +527,11 @@ class Page
   Page(Page&&) = default;
   Page& operator=(Page&&) = default;
 
-  // Copy that shares the (immutable) draw calls.
+  // Copy that shares the full chunks of the draw stream.
   Page clone() const;
 
-  void put(std::shared_ptr<DrawCall>&& t_dc);
-  void put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs);
+  // Moves the draw calls of t_dcs to the page, in the current clip.
+  void put(DrawStream&& t_dcs);
   void clear();
   void clip(grect<double> t_rect);
 
@@ -334,8 +542,7 @@ class Page
   // the page resets it (as R, which does not replay again by itself).
   bool incomplete{false};
 
-  // Immutable once stored, so copies of a page can share them.
-  std::vector<std::shared_ptr<const DrawCall>> dcs;
+  DrawStream dcs;
   std::vector<Clip> cps;
 };
 
