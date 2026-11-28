@@ -49,3 +49,64 @@ test_that("SVG dash lengths are in points", {
   expect_equal(xml2::xml_attr(line, "stroke-dasharray"), "6.00, 6.00")
 })
 
+
+special_text <- "q\"uote \\ back <&> a~b^c\\d"
+
+test_that("JSON output is valid and escapes strings", {
+  skip_if_not_installed("jsonlite")
+  s <- render_as("json", {
+    plot.new()
+    text(0.5, 0.5, special_text)
+    text(0.5, 0.2, "ctrl\001char\ttab")
+  })
+  doc <- jsonlite::fromJSON(s, simplifyVector = FALSE)
+  strs <- vapply(Filter(function(dc) dc$type == "text", doc$draw_calls),
+                 `[[`, "", "str")
+  expect_true(special_text %in% strs)
+  expect_true("ctrl\001char\ttab" %in% strs)
+  expect_match(s, "\\u0001", fixed = TRUE)
+})
+
+test_that("JSON colors keep alpha, rects have fill", {
+  skip_if_not_installed("jsonlite")
+  s <- render_as("json", {
+    plot.new()
+    rect(0, 0, 0.5, 0.5, col = "#FF000080", border = "#0000FF")
+  }, bg = "transparent")
+  doc <- jsonlite::fromJSON(s, simplifyVector = FALSE)
+  expect_equal(doc$fill, "#FFFFFF00")
+  r <- Filter(function(dc) dc$type == "rect", doc$draw_calls)[[1]]
+  expect_equal(r$fill, "#FF000080")
+  expect_equal(r$line$col, "#0000FF")
+})
+
+test_that("JSON paths have a fill rule, rasters interpolate, lmitre is a number", {
+  skip_if_not_installed("jsonlite")
+  s <- render_as("json", {
+    plot.new()
+    polypath(c(0.1, 0.9, 0.9, 0.1, NA, 0.3, 0.7, 0.7, 0.3),
+             c(0.1, 0.1, 0.9, 0.9, NA, 0.3, 0.3, 0.7, 0.7),
+             col = "red", rule = "evenodd")
+    lines(c(0.1, 0.5, 0.9), c(0.1, 0.9, 0.1), ljoin = "mitre", lmitre = 1.5)
+    rasterImage(as.raster(matrix(c("red", "blue"), 1)), 0, 0, 0.5, 0.5,
+                interpolate = FALSE)
+  })
+  doc <- jsonlite::fromJSON(s, simplifyVector = FALSE)
+  types <- vapply(doc$draw_calls, `[[`, "", "type")
+  expect_equal(doc$draw_calls[[which(types == "path")]]$rule, "evenodd")
+  expect_false(doc$draw_calls[[which(types == "raster")]]$interpolate)
+  expect_equal(doc$draw_calls[[which(types == "polyline")]]$line$lmitre, 1.5)
+})
+
+
+test_that("meta output is valid JSON", {
+  skip_if_not_installed("jsonlite")
+  s <- render_as("meta", {
+    plot.new()
+    lines(c(0, 1), c(0, 1))
+  })
+  doc <- jsonlite::fromJSON(s)
+  expect_true(all(c("id", "w", "h", "scale", "clips", "draw_calls") %in% names(doc)))
+  expect_equal(doc$draw_calls, 1)
+})
+

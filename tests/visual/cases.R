@@ -119,7 +119,7 @@ visual_cases <- list(
             ljoin = "mitre", lmitre = mitres[i], lend = "butt",
             col = "steelblue")
     }
-  }, width = 200, height = 150, known = list(json = "lmitre written as integer"),
+  }, width = 200, height = 150,
   desc = "Mitre limits 1.9 and 10 on a right angle (ratio 1.41): both corners stay mitred. (ragg clips mitres over the limit where Cairo and SVG bevel, so limits below 1.41 are avoided here.)"),
 
   vcase("polyline", "lines", function() {
@@ -149,8 +149,7 @@ visual_cases <- list(
          ljoin = "round")
     # reversed corners
     rect(0.95, 0.45, 0.7, 0.05, col = "coral", border = NA)
-  }, known = list(json = "rect has no fill field"),
-  desc = "Rects with fill only, border only, both, mitred and round thick borders, reversed corners."),
+  }, desc = "Rects with fill only, border only, both, mitred and round thick borders, reversed corners."),
 
   vcase("circles", "shapes", function() {
     canvas()
@@ -223,7 +222,7 @@ visual_cases <- list(
     x <- (k %% 7 + 0.5) / 7
     y <- 1 - (k %/% 7 + 0.5) / 4
     points(x, y, pch = k, cex = 2.2, col = "navy", bg = "gold", lwd = 1.5)
-  }, known = list(json = "rect has no fill field"), desc = "pch 0 to 25 with col and bg."),
+  }, desc = "pch 0 to 25 with col and bg."),
 
   vcase("pch_chars_sizes", "points", function() {
     canvas()
@@ -245,8 +244,7 @@ visual_cases <- list(
     }
     rect(0.1, 0.05, 0.9, 0.95, border = adjustcolor("blue", 0.4), lwd = 12,
          col = NA)
-  }, known = list(tikz = "stroke alpha written as fill opacity",
-                  json = "colors drop alpha"),
+  }, known = list(tikz = "stroke alpha written as fill opacity"),
   desc = "Semi-transparent strokes over stripes."),
 
   vcase("alpha_fill", "alpha", function() {
@@ -258,16 +256,14 @@ visual_cases <- list(
     # opaque border around a transparent fill
     rect(0.05, 0.05, 0.3, 0.3, col = adjustcolor("orange", 0.5),
          border = "black", lwd = 3)
-  }, known = list(json = "colors drop alpha; rect has no fill field"),
-  desc = "Overlapping semi-transparent fills; fill alpha must not affect the border."),
+  }, desc = "Overlapping semi-transparent fills; fill alpha must not affect the border."),
 
   vcase("alpha_text", "alpha", function() {
     canvas()
     stripes()
     text(0.5, 0.7, "opaque", cex = 2.5)
     text(0.5, 0.3, "half alpha", cex = 2.5, col = adjustcolor("black", 0.5))
-  }, known = list(json = "colors drop alpha"),
-  strings = c("opaque", "half alpha"),
+  }, strings = c("opaque", "half alpha"),
   desc = "Opaque and semi-transparent text."),
 
   vcase("bg_transparent", "alpha", function() {
@@ -275,7 +271,6 @@ visual_cases <- list(
     rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
     rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
   }, bg = "transparent",
-  known = list(json = "colors drop alpha"),
   desc = "Fully transparent device background."),
 
   vcase("bg_semi", "alpha", function() {
@@ -283,7 +278,6 @@ visual_cases <- list(
     rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
     rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
   }, bg = "#FF800060",
-  known = list(json = "colors drop alpha"),
   desc = "Semi-transparent orange device background."),
 
   # ---- Text ------------------------------------------------------------
@@ -353,8 +347,7 @@ visual_cases <- list(
            "hash # under _ braces { }",
            "a~b^c\\d")
     for (i in seq_along(s)) text(0.05, 1 - i / 6, s[i], adj = c(0, 0.5))
-  }, known = list(json = "text not escaped",
-                  tikz = "\\textasciitilde etc. unterminated"),
+  }, known = list(tikz = "\\textasciitilde etc. unterminated"),
   strings = c("quotes: 'single' \"double\" `back`", "slash \\ tilde ~ caret ^",
               "amp & lt < gt > pct % dollar $", "hash # under _ braces { }",
               "a~b^c\\d"),
@@ -430,8 +423,7 @@ visual_cases <- list(
     # everything below must still appear
     rect(0.55, 0.05, 0.95, 0.45, col = "coral", border = NA)
     symbols(0.25, 0.25, circles = 0.15, inches = FALSE, add = TRUE, bg = "gold")
-  }, known = list(json = "rect has no fill field"),
-  desc = "Zero-size rasters followed by more drawing. R drops exactly zero-size rasters before they reach the device, so this guards the path but cannot trigger a zero-scale matrix."),
+  }, desc = "Zero-size rasters followed by more drawing. R drops exactly zero-size rasters before they reach the device, so this guards the path but cannot trigger a zero-scale matrix."),
 
   vcase("raster_image", "raster", function() {
     par(mar = c(0, 0, 0, 0))
@@ -460,7 +452,7 @@ visual_cases <- list(
     segments(0, 0.5, 1, 0.5, col = "red", lwd = 3)
     clip(0, 0.5, 0, 1)
     rect(0.1, 0.1, 0.9, 0.3, col = "gold", border = NA)
-  }, known = list(json = "rect has no fill field"), desc = "clip() changed three times mid-plot."),
+  }, desc = "clip() changed three times mid-plot."),
 
   vcase("clip_grid_nested", "clipping", function() {
     grid::grid.newpage()
@@ -517,36 +509,35 @@ visual_cases <- list(
     legend("topleft", legend = c("data", "fit"), pch = c(21, NA),
            lty = c(NA, 1), col = c("black", "red"),
            pt.bg = adjustcolor("steelblue", 0.6), bty = "n")
-  }, known = list(json = "colors drop alpha"), width = 360, height = 270, desc = "A typical base scatter plot with axes, title and legend."),
+  }, width = 360, height = 270, desc = "A typical base scatter plot with axes, title and legend."),
 
   vcase("plot_barplot", "realistic", function() {
     par(mar = c(3, 3, 2, 1))
     barplot(VADeaths, beside = TRUE, col = hcl.colors(5), main = "Barplot",
             legend.text = TRUE, args.legend = list(x = "topleft", cex = 0.7))
-  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Grouped barplot with legend."),
+  }, width = 360, height = 270, desc = "Grouped barplot with legend."),
 
   vcase("plot_hist_boxplot", "realistic", function() {
     set.seed(2)
     par(mfrow = c(1, 2), mar = c(3, 3, 2, 1))
     hist(rnorm(200), col = "lightblue", main = "Histogram")
     boxplot(count ~ spray, data = InsectSprays, col = hcl.colors(6), main = "Boxplot")
-  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Histogram and boxplot side by side (mfrow)."),
+  }, width = 360, height = 270, desc = "Histogram and boxplot side by side (mfrow)."),
 
   vcase("plot_contour_persp", "realistic", function() {
     par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
     contour(volcano, main = "Contour", axes = FALSE)
     persp(volcano, theta = 30, phi = 25, col = "lightgreen", border = NA,
           shade = 0.5, main = "Persp", box = FALSE)
-  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Contour lines with labels and a shaded perspective plot."),
+  }, width = 360, height = 270, desc = "Contour lines with labels and a shaded perspective plot."),
 
   vcase("plot_filled_contour", "realistic", function() {
     filled.contour(volcano, color.palette = hcl.colors, main = "Filled contour")
-  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
+  }, width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
 
   vcase("test_pattern", "realistic", function() {
     unigd::ugd_test_pattern()
-  }, known = list(json = "text not escaped; rect has no fill field; colors drop alpha",
-                  cairo = "rotation pivot is top-left",
+  }, known = list(cairo = "rotation pivot is top-left",
                   `svg*` = "rotation pivot is top-left",
                   tikz = "rasters not supported; evenodd ignored; stroke alpha written as fill opacity"),
   width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),
@@ -560,7 +551,6 @@ visual_cases <- list(
       text(0.5, 0.5, paste("page", k), cex = 3)
     }
   }, strings = list("page 1", "page 2", "page 3"),
-  known = list(json = "rect has no fill field"),
   desc = "Three pages; every page must be rendered separately."),
 
   # ---- Engine features (not implemented in unigd yet) -------------------
