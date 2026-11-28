@@ -168,7 +168,9 @@ extern "C"
         // wait_ms of 0 queues nothing: it reports UNIGD_CALL_BUSY right away
         // if R would be needed, and schedules no state_change.
 
-        // Render a plot. A re-render at a new size needs R's main thread. When
+        // Render a plot. A re-render at a new size needs R's main thread; a
+        // replay whose plotting code errors renders what was drawn until
+        // then, a plot with nothing to replay its stored size. When
         // busy (wait_ms > 0), the handle holds the stored page at its stored
         // size, or is NULL if there is none. wait_ms bounds the wait for R to
         // start the request; a replay R has started and the render itself

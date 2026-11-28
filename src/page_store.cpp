@@ -34,12 +34,6 @@ std::experimental::optional<ex::plot_relative_t> page_store::normalize_index(
   return m_index_to_pos(t_index);
 }
 
-bool page_store::rewriting()
-{
-  const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
-  return static_cast<bool>(m_staged);
-}
-
 ex::plot_index_t page_store::append(gvertex<double> t_size)
 {
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);

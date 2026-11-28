@@ -1244,10 +1244,43 @@ void unigd_device::flush_dc_buffer(bool t_silent)
 }
 
 // index must be a normalized (absolute) page index.
+unigd_device::rewrite_guard::rewrite_guard(unigd_device* t_dev) : m_dev(t_dev)
+{
+  // Plotting code that a replay runs (or par() in a clear) calling back in
+  // would rewrite pages under the running rewrite.
+  if (m_dev->m_rewriting)
+  {
+    throw std::runtime_error(
+        "A unigd plot is being replayed, removed or cleared. Try again after it.");
+  }
+  m_dev->m_rewriting = true;
+}
+
+unigd_device::rewrite_guard::~rewrite_guard()
+{
+  m_dev->m_rewriting = false;
+}
+
+namespace
+{
+void warn_replay_failed(const std::string& t_error)
+{
+  cpp11::warning("Replaying the plot failed: %s", t_error.c_str());
+}
+}  // namespace
+
 bool unigd_device::plt_prerender(int index, double width, double height)
 {
   pDevDesc dd = own_pDevDesc();
   if (dd == nullptr)
+  {
+    return false;
+  }
+  rewrite_guard guard(this);
+  const bool newest = index == m_target.get_newest_index();
+  // Nothing to replay (no drawing, display list inhibited, no snapshot): the
+  // stored page stays as it is.
+  if (newest ? !PlotHistory::can_replay_current(dd) : !m_history.has(index))
   {
     return false;
   }
@@ -1263,86 +1296,76 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   debug_print("[render_page] index=%i\n", index);
 
   replaying = true;
-  bool replayed = false;
-  // An R error or interrupt in the replayed code, let through after cleanup.
-  std::exception_ptr error;
+  // An R error ends the replay (like R's own devices, the page keeps what was
+  // drawn); an interrupt is let through after cleanup.
+  std::string error;
+  std::exception_ptr interrupt;
   {
     // Draws into a new page at the new size; renders see the old one meanwhile.
     page_store::rewrite_scope rewrite(*m_data_store, index, {width, height});
-    if (index == m_target.get_newest_index())
-    {
-      m_target.set_index(index);
-      debug_print("    -> open page. target_index=%i\n", m_target.get_index());
-      resize_device_to_page(dd);
-      try
-      {
-        replayed = PlotHistory::replay_current(dd);  // replay active page
-      }
-      catch (const cpp11::unwind_exception&)
-      {
-        error = std::current_exception();
-      }
-    }
-    else
-    {
-      debug_print("    -> old page. target_newest_index=%i\n",
-                  m_target.get_newest_index());
-      m_history.put_current(m_target.get_newest_index(), dd);
-
-      m_target.set_index(index);
-      resize_device_to_page(dd);
-      try
-      {
-        replayed = m_history.play(m_target.get_index(), dd);
-      }
-      catch (const cpp11::unwind_exception&)
-      {
-        error = std::current_exception();
-      }
-      m_target.set_void();
-      resize_device_to_page(dd);
-      m_history.play(m_target.get_newest_index(), dd);  // recreate previous state
-      m_target.set_index(
-          m_target.get_newest_index());  // set target to open page for new draw calls
-    }
-    // A failed replay keeps the previous page.
-    if (replayed)
-    {
-      rewrite.commit();
-    }
-  }
-  if (!replayed)
-  {
-    // Back to the extents of the stored page. The failed replay left the
-    // graphics state (e.g. base graphics' coordinate transforms) at the new
-    // size; replaying the open page at its stored size restores it, so later
-    // drawing is recorded in its coordinates. Its output and errors are
-    // dropped: the page is complete already.
-    if (index == m_target.get_newest_index())
-    {
-      m_target.set_void();
-      resize_device_to_page(dd);
-      PlotHistory::replay_current_isolated(dd);
-      m_target.set_index(index);
-    }
+    m_target.set_index(index);
     resize_device_to_page(dd);
+    try
+    {
+      if (newest)
+      {
+        debug_print("    -> open page. target_index=%i\n", m_target.get_index());
+        PlotHistory::replay_current(dd, &error);
+      }
+      else
+      {
+        debug_print("    -> old page. target_newest_index=%i\n",
+                    m_target.get_newest_index());
+        m_history.put_current(m_target.get_newest_index(), dd);
+        m_history.play(index, dd, &error);
+      }
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      interrupt = std::current_exception();
+    }
+    // The device is at the new size and drew what was replayed: keep it.
+    rewrite.commit();
+  }
+  std::string restore_error;
+  if (!newest)
+  {
+    // Recreate the state of the open page; its drawing is dropped.
+    m_target.set_void();
+    resize_device_to_page(dd);
+    try
+    {
+      m_history.play(m_target.get_newest_index(), dd, &restore_error);
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      if (!interrupt)
+      {
+        interrupt = std::current_exception();
+      }
+    }
+    m_target.set_index(m_target.get_newest_index());
   }
   busy.commit();
   select.restore();
-  if (error)
+  if (interrupt)
   {
-    std::rethrow_exception(error);
+    std::rethrow_exception(interrupt);
   }
-  return replayed;
+  if (!error.empty())
+  {
+    warn_replay_failed(error);
+  }
+  if (!restore_error.empty())
+  {
+    warn_replay_failed(restore_error);
+  }
+  return true;
 }
 
 bool unigd_device::plt_clear()
 {
-  if (m_data_store->rewriting())
-  {
-    throw std::runtime_error(
-        "A unigd plot is being replayed, removed or cleared. Try again after it.");
-  }
+  rewrite_guard guard(this);
   bool r = false;
   {
     busy_scope busy(this);
@@ -1386,20 +1409,18 @@ bool unigd_device::plt_remove(int index)
     return false;
   }
   index = *index_norm;
-  if (m_data_store->rewriting())
-  {
-    throw std::runtime_error(
-        "A unigd plot is being replayed, removed or cleared. Try again after it.");
-  }
+  rewrite_guard guard(this);
 
+  std::string error;
+  std::exception_ptr interrupt;
   {
     busy_scope busy(this);
     const int newest = m_target.get_newest_index();
     const bool replay = (index == newest && index > 0);
-    // Set up the rewrite of the page before last first: it can fail (a
-    // rewrite in progress), and nothing has changed yet then.
+    // Set up the rewrite of the page before last first: nothing has changed
+    // yet if that fails.
     std::unique_ptr<page_store::rewrite_scope> rewrite;
-    if (replay)
+    if (replay && m_history.has(newest - 1))
     {
       rewrite.reset(new page_store::rewrite_scope(*m_data_store, newest - 1,
                                                   m_data_store->size(newest - 1)));
@@ -1437,17 +1458,22 @@ bool unigd_device::plt_remove(int index)
     m_target.set_newest_index(newest - 1);
     busy.commit();
 
-    if (replay)
+    if (rewrite)
     {
       debug_print("   -> last removed replay new last\n");
       scoped_select select(this);
       replaying = true;
       resize_device_to_page(dd);
       // recreate state of the element before last
-      if (m_history.play(newest - 1, dd))
+      try
       {
-        rewrite->commit();
+        m_history.play(newest - 1, dd, &error);
       }
+      catch (const cpp11::unwind_exception&)
+      {
+        interrupt = std::current_exception();
+      }
+      rewrite->commit();
       select.restore();
     }
   }
@@ -1457,13 +1483,20 @@ bool unigd_device::plt_remove(int index)
   {
     m_client->state_change(m_client_data);
   }
+  if (interrupt)
+  {
+    std::rethrow_exception(interrupt);
+  }
+  if (!error.empty())
+  {
+    warn_replay_failed(error);
+  }
 
   return true;
 }
 
 bool unigd_device::plt_render(int index, double width, double height,
-                              renderers::render_target* t_renderer, double t_scale,
-                              bool* t_replay_failed)
+                              renderers::render_target* t_renderer, double t_scale)
 {
   const auto index_norm = m_data_store->normalize_index(index);
 
@@ -1479,51 +1512,9 @@ bool unigd_device::plt_render(int index, double width, double height,
   {
     return status == page_store::render_status::rendered;
   }
-  if (m_data_store->rewriting())
-  {
-    // Called from code that a replay of this device runs.
-    throw std::runtime_error(
-        "A unigd plot is being replayed, removed or cleared. Try again after it.");
-  }
-  // Do not replay again what failed at this size since the plot last changed.
-  const auto ids = m_data_store->query(*index_norm, 1).ids;
-  const auto upid = m_data_store->state().upid;
-  if (m_failed_replay && !ids.empty() && m_failed_replay->id == ids[0] &&
-      m_failed_replay->upid == upid && m_failed_replay->width == width &&
-      m_failed_replay->height == height)
-  {
-    if (t_replay_failed)
-    {
-      *t_replay_failed = true;
-    }
-    return false;
-  }
   debug_println("graphics engine rerender");
-  bool replayed = false;
-  try
-  {
-    replayed = plt_prerender(*index_norm, width, height);
-  }
-  catch (...)
-  {
-    if (!ids.empty())
-    {
-      m_failed_replay = failed_replay{ids[0], upid, width, height};
-    }
-    throw;
-  }
-  if (!replayed)
-  {
-    if (!ids.empty())
-    {
-      m_failed_replay = failed_replay{ids[0], upid, width, height};
-    }
-    if (t_replay_failed)
-    {
-      *t_replay_failed = true;
-    }
-    return false;
-  }
+  // Nothing to replay: the stored page at its stored size.
+  plt_prerender(*index_norm, width, height);
   debug_println("render");
   return m_data_store->render(*index_norm, t_renderer, t_scale);
 }

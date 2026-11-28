@@ -468,8 +468,12 @@ A replay at a new size builds a new plot that replaces the stored one when it
 is complete. Renders from the plot store never wait for it: they render the
 last complete plot. In the `_wait` variants, `wait_ms` bounds the wait for R
 to start the request; a replay that R has started and the render itself come
-on top. Replaying, removing or clearing from R code that a replay runs (for
-example `ugd_render()` at a new size inside plotting code) is an error.
+on top. If the replayed plotting code fails with an R error, the plot keeps
+what was drawn until then (as with R's own devices, R gets a warning); a plot
+with nothing to replay (for example with the display list inhibited) is
+rendered at its stored size. Replaying, removing or clearing from R code that
+a replay runs (for example `ugd_render()` at a new size inside plotting code)
+is an error.
 
 Once the device starts closing (before the client's `close` callback runs)
 these calls return `NULL` or `false` immediately, calls that are already

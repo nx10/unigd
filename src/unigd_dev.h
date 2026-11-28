@@ -148,16 +148,15 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Synchronous access
 
-  // False if the replay failed (the stored page is kept). R errors and
-  // interrupts in the replayed code are let through.
+  // Replays page index at a new size. An R error in the replayed code ends
+  // the replay with a warning, keeping what was drawn (as R's own devices
+  // do); interrupts are let through after cleanup. False if there was nothing
+  // to replay: the stored page stays as it is.
   bool plt_prerender(int index, double width, double height);
   bool plt_remove(int index);
   bool plt_clear();
-  // *t_replay_failed is set if a replay at the new size failed now or
-  // before (at this size, since the plot last changed).
   bool plt_render(int index, double width, double height,
-                  renderers::render_target* t_renderer, double t_scale,
-                  bool* t_replay_failed = nullptr);
+                  renderers::render_target* t_renderer, double t_scale);
 
   // Datastore only access
 
@@ -253,15 +252,21 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
-  struct failed_replay
-  {
-    ex::plot_id_t id;
-    int upid;
-    double width;
-    double height;
-  };
+  // A replay, remove or clear of this device is running (R thread). Calls
+  // from code it runs into these fail instead of nesting.
+  bool m_rewriting{false};
 
-  std::experimental::optional<failed_replay> m_failed_replay;
+  class rewrite_guard
+  {
+   public:
+    explicit rewrite_guard(unigd_device* t_dev);
+    ~rewrite_guard();
+    rewrite_guard(const rewrite_guard&) = delete;
+    rewrite_guard& operator=(const rewrite_guard&) = delete;
+
+   private:
+    unigd_device* m_dev;
+  };
 
   // Between mode(1) and mode(0).
   bool m_in_mode{false};

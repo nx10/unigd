@@ -71,9 +71,6 @@ class page_store
     bool m_done{false};
   };
 
-  // A rewrite_scope is open.
-  bool rewriting();
-
   ex::plot_index_t append(gvertex<double> t_size);
   void clear(ex::plot_relative_t t_index, bool t_silent);
   bool remove(ex::plot_relative_t t_index, bool t_silent);

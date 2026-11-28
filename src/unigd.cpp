@@ -155,14 +155,8 @@ std::unique_ptr<unigd::renderers::render_target> render_page(
     cpp11::stop("Not a valid renderer ID.");
   }
   auto renderer = ren->generator();
-  bool replay_failed = false;
-  if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom,
-                       &replay_failed))
+  if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom))
   {
-    if (replay_failed)
-    {
-      cpp11::stop("Replaying the plot at the new size failed.");
-    }
     cpp11::stop(renderer->ok() ? "Plot does not exist." : "Rendering failed.");
   }
   return renderer;
