@@ -34,8 +34,17 @@ class page_store
 
   bool render(ex::plot_relative_t t_index, renderers::render_target* t_renderer,
               double t_scale);
-  bool render_if_size(ex::plot_relative_t t_index, renderers::render_target* t_renderer,
-                      double t_scale, gvertex<double> t_target_size);
+  // Renders only if the page already has the target size.
+  enum class render_status
+  {
+    rendered,
+    size_mismatch,  // needs a replay at the new size first
+    failed,         // the renderer could not produce output
+    missing
+  };
+  render_status render_if_size(ex::plot_relative_t t_index,
+                               renderers::render_target* t_renderer, double t_scale,
+                               gvertex<double> t_target_size);
 
   ex::plot_index_t append(gvertex<double> t_size);
   void clear(ex::plot_relative_t t_index, bool t_silent);

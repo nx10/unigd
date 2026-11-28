@@ -184,14 +184,15 @@ bool page_store::render(ex::plot_relative_t t_index, renderers::render_target* t
   return t_renderer->ok();
 }
 
-bool page_store::render_if_size(ex::plot_relative_t t_index,
-                                renderers::render_target* t_renderer, double t_scale,
-                                gvertex<double> t_target_size)
+page_store::render_status page_store::render_if_size(ex::plot_relative_t t_index,
+                                                     renderers::render_target* t_renderer,
+                                                     double t_scale,
+                                                     gvertex<double> t_target_size)
 {
   const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
   if (!m_valid_index(t_index))
   {
-    return false;
+    return render_status::missing;
   }
   auto index = m_index_to_pos(t_index);
 
@@ -211,11 +212,11 @@ bool page_store::render_if_size(ex::plot_relative_t t_index,
   if (std::fabs(t_target_size.x - old_size.x) > 0.1 ||
       std::fabs(t_target_size.y - old_size.y) > 0.1)
   {
-    return false;
+    return render_status::size_mismatch;
   }
 
   t_renderer->render(m_pages[index], std::fabs(t_scale));
-  return t_renderer->ok();
+  return t_renderer->ok() ? render_status::rendered : render_status::failed;
 }
 
 std::experimental::optional<ex::plot_index_t> page_store::find_index(ex::plot_id_t t_id)

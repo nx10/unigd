@@ -752,15 +752,14 @@ bool unigd_device::plt_render(int index, double width, double height,
   }
 
   debug_println("check cached size");
-  if (m_data_store->render_if_size(*index_norm, t_renderer, t_scale, {width, height}))
+  const auto status =
+      m_data_store->render_if_size(*index_norm, t_renderer, t_scale, {width, height});
+  if (status != page_store::render_status::size_mismatch)
   {
-    return true;
+    return status == page_store::render_status::rendered;
   }
-  else
-  {
-    debug_println("graphics engine rerender");
-    plt_prerender(*index_norm, width, height);
-  }
+  debug_println("graphics engine rerender");
+  plt_prerender(*index_norm, width, height);
   debug_println("render");
   return m_data_store->render(*index_norm, t_renderer, t_scale);
 }
@@ -820,8 +819,14 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
   }
 
   auto renderer = ren.generator();
-  if (!m_data_store->render_if_size(plot_idx, renderer.get(), t_scale,
-                                    {t_width, t_height}))
+  const auto status = m_data_store->render_if_size(plot_idx, renderer.get(), t_scale,
+                                                   {t_width, t_height});
+  if (status == page_store::render_status::failed ||
+      status == page_store::render_status::missing)
+  {
+    return nullptr;
+  }
+  if (status == page_store::render_status::size_mismatch)
   {
     if (!async::r_thread(
              [&]()
