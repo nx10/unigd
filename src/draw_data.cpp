@@ -213,6 +213,31 @@ DrawChunk::~DrawChunk()
   ::operator delete(data);
 }
 
+DrawStream::DrawStream(DrawStream&& t_other) noexcept
+{
+  *this = std::move(t_other);
+}
+
+DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
+{
+  if (this != &t_other)
+  {
+    m_sealed = std::move(t_other.m_sealed);
+    m_tail = std::move(t_other.m_tail);
+    m_bytes = t_other.m_bytes;
+    m_count = t_other.m_count;
+    m_state = t_other.m_state;
+    for (int i = 0; i < 3; ++i)
+    {
+      m_font_names[i] = std::move(t_other.m_font_names[i]);
+    }
+    m_run_op = t_other.m_run_op;
+    m_run_at = t_other.m_run_at;
+    t_other.clear();
+  }
+  return *this;
+}
+
 DrawStream DrawStream::clone() const
 {
   DrawStream s;
@@ -256,6 +281,14 @@ void DrawStream::seal()
   }
   if (m_tail->used > 0)
   {
+    // A record that did not fit closed the chunk: keep at most 1/8 unused.
+    if (m_tail->cap - m_tail->used > m_tail->cap / 8)
+    {
+      std::unique_ptr<DrawChunk> exact(new DrawChunk(m_tail->used));
+      std::memcpy(exact->data, m_tail->data, m_tail->used);
+      exact->used = m_tail->used;
+      m_tail = std::move(exact);
+    }
     m_sealed.emplace_back(std::move(m_tail));
   }
   m_tail.reset();
@@ -616,6 +649,10 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
         continue;
       }
       const std::size_t size = record_size(p);
+      if (size == 0)
+      {
+        break;  // not reached for streams this file wrote
+      }
       sync_clip(t_clip);
       switch (op)
       {

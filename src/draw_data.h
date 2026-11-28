@@ -406,8 +406,9 @@ class DrawStream
   DrawStream() = default;
   DrawStream(const DrawStream&) = delete;
   DrawStream& operator=(const DrawStream&) = delete;
-  DrawStream(DrawStream&&) = default;
-  DrawStream& operator=(DrawStream&&) = default;
+  // The source is left empty.
+  DrawStream(DrawStream&& t_other) noexcept;
+  DrawStream& operator=(DrawStream&& t_other) noexcept;
 
   // Copy that shares the full chunks.
   DrawStream clone() const;
