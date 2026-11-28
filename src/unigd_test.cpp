@@ -29,6 +29,9 @@ struct pending_call
   bool started{false};
   bool finished{false};
   bool rendered{false};
+  int status{-1};  // UNIGD_CALL_* of the *_wait entry points, else -1
+  double seconds{0};
+  std::string output;  // render result
 };
 }  // namespace
 
@@ -143,12 +146,9 @@ bool call_finished(const std::shared_ptr<pending_call>& t_state)
   const std::lock_guard<std::mutex> lock(t_state->mutex);
   return t_state->finished;
 }
-}  // namespace
 
-// Starts `op` ("render" at width x height, "remove" or "clear" of the newest
-// plot) on device `devnum` from another thread.
-[[cpp11::register]] void unigd_test_call_start_(int devnum, std::string op, double width,
-                                                double height)
+void start_call(int devnum, const std::string& op, double width, double height,
+                int wait_ms)
 {
   if (current_call.state)
   {
@@ -171,33 +171,98 @@ bool call_finished(const std::shared_ptr<pending_call>& t_state)
   current_call.handle = handle;
   current_call.state = state;
   current_call.worker = std::thread(
-      [api, handle, state, op, width, height]()
+      [api, handle, state, op, width, height, wait_ms]()
       {
+        const auto t0 = std::chrono::steady_clock::now();
         bool ok = false;
+        int status = -1;
+        std::string output;
         const auto newest = static_cast<UNIGD_PLOT_ID>(-1);
+        const auto wait = static_cast<uint32_t>(wait_ms);
         if (op == "render")
         {
           unigd_render_access access;
-          auto render = api->device_render_create(handle, "svg", newest,
-                                                  {width, height, 1}, &access);
+          auto render = wait_ms < 0
+                            ? api->device_render_create(handle, "svg", newest,
+                                                        {width, height, 1}, &access)
+                            : api->device_render_create_wait(handle, "svg", newest,
+                                                             {width, height, 1}, &access,
+                                                             wait, &status);
           ok = render != nullptr && access.size > 0;
+          if (ok)
+          {
+            output.assign(access.buffer, access.buffer + access.size);
+          }
           api->device_render_destroy(render);
         }
         else if (op == "remove")
         {
-          ok = api->device_plots_remove(handle, newest);
+          if (wait_ms < 0)
+          {
+            ok = api->device_plots_remove(handle, newest);
+          }
+          else
+          {
+            status = api->device_plots_remove_wait(handle, newest, wait);
+            ok = status == UNIGD_CALL_OK;
+          }
         }
         else if (op == "clear")
         {
-          ok = api->device_plots_clear(handle);
+          if (wait_ms < 0)
+          {
+            ok = api->device_plots_clear(handle);
+          }
+          else
+          {
+            status = api->device_plots_clear_wait(handle, wait);
+            ok = status == UNIGD_CALL_OK;
+          }
         }
         {
           const std::lock_guard<std::mutex> lock(state->mutex);
           state->finished = true;
           state->rendered = ok;
+          state->status = status;
+          state->seconds =
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+                  .count();
+          state->output = std::move(output);
         }
         state->cv.notify_all();
       });
+}
+}  // namespace
+
+// Starts `op` ("render" at width x height, "remove" or "clear" of the newest
+// plot) on device `devnum` from another thread.
+[[cpp11::register]] void unigd_test_call_start_(int devnum, std::string op, double width,
+                                                double height)
+{
+  start_call(devnum, op, width, height, -1);
+}
+
+// Like unigd_test_call_start_(), with the *_wait entry points. Then blocks R's
+// main thread without processing events (like a long computation in C) for up
+// to `block_ms` or until the call has finished.
+[[cpp11::register]] cpp11::list unigd_test_call_start_wait_(int devnum, std::string op,
+                                                            double width, double height,
+                                                            int wait_ms, int block_ms)
+{
+  using namespace cpp11::literals;
+  start_call(devnum, op, width, height, wait_ms);
+  const auto t0 = std::chrono::steady_clock::now();
+  bool finished;
+  {
+    const auto state = current_call.state;
+    std::unique_lock<std::mutex> lock(state->mutex);
+    finished = state->cv.wait_for(lock, std::chrono::milliseconds(block_ms),
+                                  [&] { return state->finished; });
+  }
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  return cpp11::writable::list({"finished"_nm = finished, "seconds"_nm = seconds,
+                                "state_changes"_nm = state_changes});
 }
 
 // Runs queued R thread tasks for up to `ms` milliseconds or until the call
@@ -235,10 +300,20 @@ bool call_finished(const std::shared_ptr<pending_call>& t_state)
   }
   const bool finished = unigd_test_call_poll_(5000);
   bool ok = false;
+  std::string status = "none";
+  double seconds = NA_REAL;
+  std::string output;
   if (finished)
   {
     current_call.worker.join();
-    ok = current_call.state->rendered;
+    const auto& state = *current_call.state;
+    ok = state.rendered;
+    status = state.status == UNIGD_CALL_OK       ? "ok"
+             : state.status == UNIGD_CALL_FAILED ? "failed"
+             : state.status == UNIGD_CALL_BUSY   ? "busy"
+                                                 : "none";
+    seconds = state.seconds;
+    output = state.output;
     current_call.api->device_destroy(current_call.handle);
     unigd_api_v1_destroy(current_call.api);
   }
@@ -248,11 +323,26 @@ bool call_finished(const std::shared_ptr<pending_call>& t_state)
     current_call.worker.detach();
   }
   current_call = background_call();
-  return cpp11::writable::list({"finished"_nm = finished, "ok"_nm = ok});
+  return cpp11::writable::list({"finished"_nm = finished, "ok"_nm = ok,
+                                "status"_nm = status, "seconds"_nm = seconds,
+                                "output"_nm = output});
 }
 
 // Number of state_change callbacks received by test clients.
 [[cpp11::register]] int unigd_test_state_changes_()
 {
   return state_changes;
+}
+
+// unigd_api_v1_revision() as a LinkingTo client sees it.
+[[cpp11::register]] int unigd_test_api_revision_()
+{
+  unigd_api_v1* api = nullptr;
+  if (unigd_api_v1_create(&api) != 0 || !api)
+  {
+    cpp11::stop("Could not create API");
+  }
+  const int rev = unigd_api_v1_revision(api);
+  unigd_api_v1_destroy(api);
+  return rev;
 }

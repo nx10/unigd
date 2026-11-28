@@ -258,3 +258,265 @@ test_that("C API calls that arrive during a replay are deferred, not nested", {
   expect_true(res$ok)
   expect_equal(ugd_state()$hsize, 0)
 })
+
+test_that("a render that R does not start in time returns the stored plot", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "busy_probe")
+  upid <- ugd_state()$upid
+
+  # R's main thread is busy in C code that processes no events (like a long
+  # computation) while the request waits.
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 300, 5000)
+  expect_true(blk$finished)
+  expect_gte(blk$seconds, 0.25)
+  expect_lt(blk$seconds, 2)
+
+  # The queued task is skipped once R runs it (on Windows R may already have
+  # done so), and the client is notified.
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "busy")
+  expect_true(res$ok)
+  expect_match(res$output, "busy_probe", fixed = TRUE)
+  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_equal(unigd_test_state_changes_(), blk$state_changes + 1)
+  expect_gt(ugd_state()$upid, upid)
+  expect_match(ugd_render(), 'width="400.00"', fixed = TRUE)
+  expect_match(ugd_render(width = 333, height = 222), 'width="333.00"', fixed = TRUE)
+})
+
+test_that("remove and clear that R does not start in time are not done", {
+  on.exit(unigd_test_call_finish_())
+  for (op in c("remove", "clear")) {
+    ugd()
+    d <- dev.cur()
+    plot.new()
+    plot.new()
+    blk <- unigd_test_call_start_wait_(d, op, 0, 0, 200, 5000)
+    expect_true(blk$finished)
+    expect_lt(blk$seconds, 2)
+    res <- unigd_test_call_finish_()
+    expect_equal(res$status, "busy")
+    expect_false(res$ok)
+    expect_equal(ugd_state()$hsize, 2)
+    dev.off(d)
+  }
+})
+
+test_that("a started call is waited for past the wait", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "slow_replay")
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) Sys.sleep(0.5),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  unigd_test_call_start_wait_(d, "render", 333, 222, 100, 0)
+  expect_true(unigd_test_call_poll_(5000))
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "ok")
+  expect_gte(res$seconds, 0.5)
+  expect_match(res$output, 'width="333.00"', fixed = TRUE)
+})
+
+test_that("a render with a wait of 0 queues nothing", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 0, 5000)
+  expect_true(blk$finished)
+  expect_lt(blk$seconds, 0.5)
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "busy")
+  expect_false(res$ok)
+  expect_equal(unigd_test_state_changes_(), blk$state_changes)
+  dev.off(d)
+
+  # The stored size needs no R thread.
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  plot.new()
+  unigd_test_call_start_wait_(d, "render", 400, 300, 0, 5000)
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "ok")
+})
+
+test_that("calls without a wait keep waiting for R", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  # Longer than the waits of the *_wait calls in clients like httpgd.
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 2000)
+  expect_false(blk$finished)
+  expect_true(unigd_test_call_poll_(5000))
+  res <- unigd_test_call_finish_()
+  expect_true(res$ok)
+  expect_match(res$output, 'width="333.00"', fixed = TRUE)
+})
+
+test_that("renders from the page store see the last complete page during a replay", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "replay_snapshot")
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      # The page is being rebuilt at 300 x 200 now: a stored-size render
+      # gets the previous, complete page without waiting for the replay.
+      unigd_test_call_start_wait_(d, "render", 400, 300, 200, 0)
+      Sys.sleep(0.6)
+      # Finished while the replay is still running.
+      st$done_in_replay <- unigd_test_call_poll_(0)
+    },
+    list(st = st, d = d),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  expect_match(ugd_render(width = 300, height = 200), 'width="300.00"', fixed = TRUE)
+  res <- unigd_test_call_finish_()
+  expect_true(st$done_in_replay)
+  expect_equal(res$status, "ok")
+  expect_match(res$output, "replay_snapshot", fixed = TRUE)
+  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+})
+
+test_that("the API revision is read from info()", {
+  expect_equal(unigd_test_api_revision_(), 1L)
+})
+
+test_that("replaying, removing or clearing from code a replay runs is an error", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      st$render <- tryCatch(ugd_render(width = 200, height = 100),
+                            error = conditionMessage)
+      st$clear <- tryCatch(ugd_clear(), error = conditionMessage)
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  ugd_render(width = 300, height = 200)
+  expect_match(st$render, "being replayed", fixed = TRUE)
+  expect_match(st$clear, "being replayed", fixed = TRUE)
+  expect_equal(ugd_state()$hsize, 1)
+})
+
+test_that("a replay that fails warns and keeps what it drew at the new size", {
+  ugd(width = 300, height = 200)
+  plot.new()
+  expected <- grconvertX(0.5, "user", "device")
+  dev.off()
+
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) stop("replay boom"),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  expect_warning(
+    svg <- ugd_render(width = 300, height = 200),
+    "Replaying the plot failed: replay boom"
+  )
+  expect_match(svg, 'width="300.00"', fixed = TRUE)
+  st$armed <- FALSE
+  # The device is consistent at the new size: later drawing lands there.
+  points(0.5, 0.5)
+  json <- ugd_render(as = "json")
+  circle <- regmatches(json, regexpr('"type": "circle"[^}]*', json))
+  x <- as.numeric(sub('.*"x": ([0-9.]+).*', "\\1", circle))
+  expect_equal(x, expected, tolerance = 0.01)
+})
+
+test_that("a plot with nothing to replay is served at its stored size", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  dev.control(displaylist = "inhibit")
+  plot.new()
+  text(0.5, 0.5, "not_recorded")
+  svg <- ugd_render(width = 300, height = 200)
+  expect_match(svg, 'width="400.00"', fixed = TRUE)
+  expect_match(svg, "not_recorded", fixed = TRUE)
+})
+
+test_that("an interrupted replay is replayed again before it is rendered", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  text(0.5, 0.5, "interrupt_probe")
+  st <- new.env()
+  st$jump <- FALSE
+  grDevices::recordGraphics(
+    {
+      st$runs <- st$runs + 1
+      if (st$jump) invokeRestart("unigd_test_jump")
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$runs <- 0
+  st$jump <- TRUE
+  # A jump that is not an R error (like an interrupt) leaves the replay and
+  # reaches the caller.
+  res <- withRestarts(
+    ugd_render(width = 300, height = 200),
+    unigd_test_jump = function() "jumped"
+  )
+  expect_equal(res, "jumped")
+  expect_equal(st$runs, 1)
+  st$jump <- FALSE
+  # The partial page is kept, but replayed again before it is rendered.
+  svg <- ugd_render(width = 300, height = 200)
+  expect_equal(st$runs, 2)
+  expect_match(svg, 'width="300.00"', fixed = TRUE)
+  expect_match(svg, "interrupt_probe", fixed = TRUE)
+  ugd_render(width = 300, height = 200)
+  expect_equal(st$runs, 2)
+})
+
+test_that("a replay error without a message warns with a fallback text", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) stop(""),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  expect_warning(
+    ugd_render(width = 300, height = 200),
+    "^Replaying the plot failed[.]$"
+  )
+})

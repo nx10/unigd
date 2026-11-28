@@ -319,16 +319,22 @@ class Page
   Page(Page&&) = default;
   Page& operator=(Page&&) = default;
 
-  void put(std::unique_ptr<DrawCall>&& t_dc);
-  void put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs);
+  // Copy that shares the (immutable) draw calls.
+  Page clone() const;
+
+  void put(std::shared_ptr<DrawCall>&& t_dc);
+  void put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs);
   void clear();
   void clip(grect<double> t_rect);
 
   page_id_t id;
   gvertex<double> size;
   color_t fill;
+  // A replay was interrupted: replay again before rendering it.
+  bool incomplete{false};
 
-  std::vector<std::unique_ptr<DrawCall>> dcs;
+  // Immutable once stored, so copies of a page can share them.
+  std::vector<std::shared_ptr<const DrawCall>> dcs;
   std::vector<Clip> cps;
 };
 

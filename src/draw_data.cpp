@@ -105,27 +105,34 @@ void Raster::visit(draw_call_visitor* t_visitor) const
   t_visitor->visit(this);
 }
 
+Page Page::clone() const
+{
+  Page p(id, size);
+  p.fill = fill;
+  p.incomplete = incomplete;
+  p.cps = cps;
+  p.dcs = dcs;
+  return p;
+}
+
 Page::Page(page_id_t t_id, gvertex<double> t_size) : id(t_id), size(t_size), dcs(), cps()
 {
   clip({0, 0, size.x, size.y});
 }
 
-void Page::put(std::unique_ptr<DrawCall>&& t_dc)
+void Page::put(std::shared_ptr<DrawCall>&& t_dc)
 {
+  incomplete = false;
   t_dc->clip_id = cps.back().id;
   dcs.emplace_back(std::move(t_dc));
 }
 
-void Page::put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs)
+void Page::put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs)
 {
+  incomplete = false;
   for (auto& cp : t_dcs)
   {
     cp->clip_id = cps.back().id;
-  }
-  if (dcs.empty())
-  {
-    dcs = std::move(t_dcs);
-    return;
   }
   dcs.insert(dcs.end(), std::make_move_iterator(t_dcs.begin()),
              std::make_move_iterator(t_dcs.end()));
@@ -133,6 +140,7 @@ void Page::put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs)
 
 void Page::clear()
 {
+  incomplete = false;
   dcs.clear();
   cps.clear();
   clip({0, 0, size.x, size.y});

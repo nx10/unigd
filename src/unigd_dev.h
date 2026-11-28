@@ -2,6 +2,7 @@
 #define __UNIGD_UNIGD_DEV_H__
 
 #include <atomic>
+#include <chrono>
 #include <compat/optional.hpp>
 #include <condition_variable>
 #include <cstdint>
@@ -147,7 +148,11 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Synchronous access
 
-  void plt_prerender(int index, double width, double height);
+  // Replays page index at a new size. An R error in the replayed code ends
+  // the replay with a warning, keeping what was drawn (as R's own devices
+  // do); interrupts are let through after cleanup. False if there was nothing
+  // to replay: the stored page stays as it is.
+  bool plt_prerender(int index, double width, double height);
   bool plt_remove(int index);
   bool plt_clear();
   bool plt_render(int index, double width, double height,
@@ -161,11 +166,22 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Asynchronous access (any thread)
 
-  std::unique_ptr<ex::render_data> api_render(ex::renderer_id_t t_renderer_id,
-                                              ex::plot_id_t t_plot_id, double t_width,
-                                              double t_height, double t_scale);
-  bool api_remove(ex::plot_id_t t_id);
-  bool api_clear();
+  // Without t_wait, calls that need the R thread wait for it indefinitely
+  // (requests deferred by drawing give up 10 s after the first deferral). With
+  // t_wait, they wait at most that long overall for R to start them (once started they
+  // run to completion); if R does not, the status is UNIGD_CALL_BUSY, the queued task is
+  // skipped when R gets to it, and the client is notified once R runs tasks again. A busy
+  // render then returns the stored page at its stored size. A t_wait of 0 queues no task:
+  // it only reports UNIGD_CALL_BUSY.
+  std::unique_ptr<ex::render_data> api_render(
+      ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
+      double t_height, double t_scale,
+      std::experimental::optional<std::chrono::milliseconds> t_wait,
+      UNIGD_CALL_STATUS* t_status);
+  UNIGD_CALL_STATUS api_remove(
+      ex::plot_id_t t_id, std::experimental::optional<std::chrono::milliseconds> t_wait);
+  UNIGD_CALL_STATUS api_clear(
+      std::experimental::optional<std::chrono::milliseconds> t_wait);
 
   // R thread tasks must not run now: a replay, remove or clear of any unigd
   // device is in progress.
@@ -236,6 +252,41 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
+  // An R thread task caught an interrupt; run_protected() hands it back to R.
+  bool m_interrupted{false};
+
+  // Runs t_fun. An interrupt in it is recorded instead and t_interrupted
+  // returned: what t_fun did up to the interrupt is the call's result.
+  template <typename F>
+  bool catch_interrupt(F t_fun, bool t_interrupted)
+  {
+    try
+    {
+      return t_fun();
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      m_interrupted = true;
+      return t_interrupted;
+    }
+  }
+
+  // A replay, remove or clear of this device is running (R thread). Calls
+  // from code it runs into these fail instead of nesting.
+  bool m_rewriting{false};
+
+  class rewrite_guard
+  {
+   public:
+    explicit rewrite_guard(unigd_device* t_dev);
+    ~rewrite_guard();
+    rewrite_guard(const rewrite_guard&) = delete;
+    rewrite_guard& operator=(const rewrite_guard&) = delete;
+
+   private:
+    unigd_device* m_dev;
+  };
+
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
   // recordGraphics was FALSE at top level: left over from an error caught
@@ -253,17 +304,32 @@ class unigd_device : public generic_dev<unigd_device>
   class scoped_select;
   class busy_scope;
 
-  void put(std::unique_ptr<renderers::DrawCall>&& t_dc);
+  void put(std::shared_ptr<renderers::DrawCall>&& t_dc);
   void flush_dc_buffer(bool t_silent);
 
   // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
   std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
 
+  // Bounded wait of a *_wait call: until t_deadline; t_queue false (a wait of
+  // 0) queues no task at all.
+  struct r_wait
+  {
+    std::chrono::steady_clock::time_point deadline;
+    bool queue;
+  };
+
   // Run t_fun(device) on the R thread and wait for the result, or return
-  // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
-  // can not run now; the call is then queued again shortly.
+  // t_fail if the device is (or starts) closing. On the R thread t_fun runs
+  // inline, also with a wait of 0. t_fun returns nullopt when it
+  // can not run now; the call is then queued again shortly. With t_wait, if
+  // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   template <typename T, typename F>
-  T run_on_r_thread(F t_fun, T t_fail);
+  T run_on_r_thread(F t_fun, T t_fail, std::experimental::optional<r_wait> t_wait,
+                    bool* t_busy);
+  static std::experimental::optional<r_wait> to_r_wait(
+      std::experimental::optional<std::chrono::milliseconds> t_wait);
+  // R runs tasks: send a pending notification unless R is drawing.
+  void notify_if_idle();
 
   // Run t_fun(this) in a top-level R context (R_ToplevelExec), so R errors end
   // there instead of crossing C++ frames or being dropped mid-unwind.
@@ -311,7 +377,7 @@ class unigd_device : public generic_dev<unigd_device>
 
   LastWidth m_last_width{nullptr, 0, {}, {}, 0};
 
-  std::vector<std::unique_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
+  std::vector<std::shared_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
 };
 
 }  // namespace unigd
