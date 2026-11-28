@@ -40,6 +40,10 @@ unigd_clear_ <- function(devnum) {
   .Call(`_unigd_unigd_clear_`, devnum)
 }
 
+unigd_toplevel_ <- function() {
+  invisible(.Call(`_unigd_unigd_toplevel_`))
+}
+
 unigd_ipc_open_ <- function() {
   invisible(.Call(`_unigd_unigd_ipc_open_`))
 }
@@ -62,4 +66,8 @@ unigd_test_call_poll_ <- function(ms) {
 
 unigd_test_call_finish_ <- function() {
   .Call(`_unigd_unigd_test_call_finish_`)
+}
+
+unigd_test_state_changes_ <- function() {
+  .Call(`_unigd_unigd_test_state_changes_`)
 }

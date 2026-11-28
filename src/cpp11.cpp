@@ -76,6 +76,14 @@ extern "C" SEXP _unigd_unigd_clear_(SEXP devnum) {
   END_CPP11
 }
 // unigd.cpp
+void unigd_toplevel_();
+extern "C" SEXP _unigd_unigd_toplevel_() {
+  BEGIN_CPP11
+    unigd_toplevel_();
+    return R_NilValue;
+  END_CPP11
+}
+// unigd.cpp
 void unigd_ipc_open_();
 extern "C" SEXP _unigd_unigd_ipc_open_() {
   BEGIN_CPP11
@@ -120,6 +128,13 @@ extern "C" SEXP _unigd_unigd_test_call_finish_() {
     return cpp11::as_sexp(unigd_test_call_finish_());
   END_CPP11
 }
+// unigd_test.cpp
+int unigd_test_state_changes_();
+extern "C" SEXP _unigd_unigd_test_state_changes_() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_state_changes_());
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -138,6 +153,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
     {"_unigd_unigd_test_call_start_",          (DL_FUNC) &_unigd_unigd_test_call_start_,          4},
     {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
+    {"_unigd_unigd_test_state_changes_",       (DL_FUNC) &_unigd_unigd_test_state_changes_,       0},
+    {"_unigd_unigd_toplevel_",                 (DL_FUNC) &_unigd_unigd_toplevel_,                 0},
     {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      6},
     {NULL, NULL, 0}
 };

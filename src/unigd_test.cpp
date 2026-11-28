@@ -17,7 +17,9 @@
 
 namespace
 {
-unigd_graphics_client test_client{[](void*) {}, [](void*) {}, [](void*) {},
+int state_changes = 0;
+unigd_graphics_client test_client{[](void*) {}, [](void*) {},
+                                  [](void*) { state_changes++; },
                                   [](void*) -> const char* { return "unigd test"; }};
 
 struct pending_call
@@ -247,4 +249,10 @@ bool call_finished(const std::shared_ptr<pending_call>& t_state)
   }
   current_call = background_call();
   return cpp11::writable::list({"finished"_nm = finished, "ok"_nm = ok});
+}
+
+// Number of state_change callbacks received by test clients.
+[[cpp11::register]] int unigd_test_state_changes_()
+{
+  return state_changes;
 }

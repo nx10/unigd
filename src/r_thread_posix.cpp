@@ -4,6 +4,8 @@
 #include <sys/select.h>
 #include <R_ext/eventloop.h>  // for addInputHandler()
 // clang-format on
+#include <cerrno>
+#include <fcntl.h>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -75,6 +77,15 @@ void ipc_open()
     r_print_error("Could not create pipe");
     return;
   }
+  // A full pipe already has a wake-up pending: never block the writer.
+  const int flags = fcntl(message_fd[1], F_GETFL);
+  if (flags == -1 || fcntl(message_fd[1], F_SETFL, flags | O_NONBLOCK) == -1)
+  {
+    r_print_error("Could not configure pipe");
+    close(message_fd[0]);
+    close(message_fd[1]);
+    return;
+  }
 
   message_input_handle =
       addInputHandler(R_InputHandlers, message_fd[0], input_handler, UNIGD_ACTIVITY_ID);
@@ -129,7 +140,7 @@ void r_thread_impl(function_wrapper&& task)
     throw std::runtime_error("unigd IPC is not available");
   }
   work_queue.push(std::move(task));
-  if (write(message_fd[1], "h", 1) == -1)
+  if (write(message_fd[1], "h", 1) == -1 && errno != EAGAIN && errno != EWOULDBLOCK)
   {
     throw std::runtime_error("unigd IPC: could not write to pipe");
   }

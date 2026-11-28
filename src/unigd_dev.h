@@ -109,9 +109,12 @@ class unigd_device : public generic_dev<unigd_device>
   // device is in progress.
   static bool replay_in_progress();
   // R code of a recorded graphics operation (e.g. grid.draw()) or a drawing
-  // primitive is in progress, here or on the current device. Replaying now
-  // would reset graphics state under the running code.
+  // primitive is in progress on this device. Replaying now would reset
+  // graphics state under the running code.
   bool drawing_in_progress();
+
+  // Called after each top-level R task (task callback registered in .onLoad).
+  void on_toplevel();
 
  protected:
   // Device callbacks
@@ -173,6 +176,13 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
+  // recordGraphics was FALSE at top level: left over from an error caught
+  // inside a recorded operation (GEonExit() only runs on jumps to top level).
+  bool m_record_stale{false};
+  // A client got a stale-size render or a failed request while R was busy;
+  // notify it once R is done.
+  std::atomic<bool> m_notify_pending{false};
+  void notify_if_pending();
 
   // > 0 while any unigd device is temporarily made current (scoped_select).
   static int s_select_depth;
@@ -192,6 +202,11 @@ class unigd_device : public generic_dev<unigd_device>
   // can not run now; the call is then queued again shortly.
   template <typename T, typename F>
   T run_on_r_thread(F t_fun, T t_fail);
+
+  // Run t_fun(this) in a top-level R context (R_ToplevelExec), so R errors end
+  // there instead of crossing C++ frames or being dropped mid-unwind.
+  template <typename T, typename F>
+  std::experimental::optional<T> run_protected(F& t_fun, T t_fail);
 
   const FontCacheEntry& resolve_font(const char* family, int face);
 

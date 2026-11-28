@@ -216,6 +216,19 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
   return dev->plt_clear();
 }
 
+// Called by a top-level task callback (see .onLoad()).
+[[cpp11::register]] void unigd_toplevel_()
+{
+  for (int devnum = 2; devnum <= 64; ++devnum)
+  {
+    const auto dev = unigd::unigd_device::from_device_number(devnum);
+    if (dev)
+    {
+      dev->on_toplevel();
+    }
+  }
+}
+
 [[cpp11::register]] void unigd_ipc_open_()
 {
   unigd::async::ipc_open();

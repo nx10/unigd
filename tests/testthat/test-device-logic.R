@@ -173,7 +173,59 @@ test_that("a re-render requested while grid draws is served without a replay", {
   expect_true(served)
   expect_true(res$finished)
   expect_true(res$ok)
+
+  # The client got a stale size; it is told to ask again once the top-level
+  # task has finished.
+  before <- unigd_test_state_changes_()
+  unigd_toplevel_()
+  expect_equal(unigd_test_state_changes_(), before + 1)
+  unigd_toplevel_()
+  expect_equal(unigd_test_state_changes_(), before + 1)
+
   expect_match(ugd_render(width = 333, height = 222), 'width="333.00"', fixed = TRUE)
+})
+
+test_that("a re-render between top-level grid calls replays consistently", {
+  # Each top-level grid call is recorded on the display list, so a replay
+  # between them restores the same viewport tree. This also holds without the
+  # drawing guard (checked manually); the test keeps it that way.
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  grid::grid.newpage()
+  grid::pushViewport(grid::viewport(name = "a", layout = grid::grid.layout(2, 2)))
+  grid::pushViewport(grid::viewport(layout.pos.row = 1, layout.pos.col = 2, name = "b"))
+  unigd_test_call_start_(d, "render", 333, 222)
+  expect_true(unigd_test_call_poll_(2000))
+  grid::grid.text("between_calls")
+  grid::upViewport()
+  grid::upViewport()
+  expect_null(grid::current.vpPath())
+  res <- unigd_test_call_finish_()
+  expect_true(res$ok)
+  expect_match(ugd_render(width = 333, height = 222), "between_calls", fixed = TRUE)
+})
+
+test_that("an error caught inside grid.draw() does not defer requests forever", {
+  # recordGraphics stays FALSE after an error caught inside a recorded
+  # operation (GEonExit() only runs on jumps to top level).
+  ugd()
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  grid::grid.newpage()
+  plot.new()
+  bad <- grid::grob(cl = "unigd_test_bad_grob")
+  registerS3method("drawDetails", "unigd_test_bad_grob",
+                   function(x, recording) stop("boom"),
+                   envir = asNamespace("grid"))
+  expect_error(grid::grid.draw(bad), "boom")
+  unigd_toplevel_() # what the task callback does after the top-level call
+  unigd_test_call_start_(d, "remove", 0, 0)
+  expect_true(unigd_test_call_poll_(2000))
+  res <- unigd_test_call_finish_()
+  expect_true(res$ok)
 })
 
 test_that("C API calls that arrive during a replay are deferred, not nested", {

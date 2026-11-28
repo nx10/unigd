@@ -143,9 +143,10 @@ void unigd_device::capture_reset_par()
 int unigd_device::s_select_depth = 0;
 int unigd_device::s_busy_depth = 0;
 
-// Makes this device current for the guard's lifetime and restores the
-// previously current device afterwards. par() and display list replay act on
-// the current device. (De)activation callbacks of all unigd devices are
+// Makes this device current and restores the previously current device in
+// restore() (normal path, may continue an R error) or, failing that, in the
+// destructor (exception path, never throws). par() and display list replay act
+// on the current device. (De)activation callbacks of all unigd devices are
 // ignored meanwhile.
 class unigd_device::scoped_select
 {
@@ -155,6 +156,7 @@ class unigd_device::scoped_select
     const int self = GEdeviceNumber(desc2GEDesc(t_dev->own_pDevDesc()));
     m_prev = curDevice();
     s_select_depth++;
+    m_active = true;
     if (self != 0 && m_prev != self)
     {
       try
@@ -163,6 +165,7 @@ class unigd_device::scoped_select
       }
       catch (...)
       {
+        m_active = false;
         s_select_depth--;
         throw;
       }
@@ -170,8 +173,28 @@ class unigd_device::scoped_select
     }
   }
 
+  void restore()
+  {
+    if (!m_active)
+    {
+      return;
+    }
+    m_active = false;
+    s_select_depth--;
+    if (m_switched)
+    {
+      m_switched = false;
+      cpp11::safe[selectDevice](m_prev);
+    }
+  }
+
   ~scoped_select()
   {
+    if (!m_active)
+    {
+      return;
+    }
+    s_select_depth--;
     if (m_switched)
     {
       try
@@ -180,10 +203,9 @@ class unigd_device::scoped_select
       }
       catch (...)
       {
-        // Never throw or longjmp from a destructor.
+        // Already unwinding from another exception.
       }
     }
-    s_select_depth--;
   }
 
   scoped_select(const scoped_select&) = delete;
@@ -191,6 +213,7 @@ class unigd_device::scoped_select
 
  private:
   int m_prev{0};
+  bool m_active{false};
   bool m_switched{false};
 };
 
@@ -241,18 +264,40 @@ bool unigd_device::drawing_in_progress()
     return true;
   }
   pDevDesc dd = own_pDevDesc();
-  if (dd != nullptr && !desc2GEDesc(dd)->recordGraphics)
-  {
-    return true;
-  }
-  // Do not switch the current device under code drawing on it.
-  const int current_num = curDevice();
-  if (current_num == 0)  // null device
+  if (dd == nullptr)
   {
     return false;
   }
-  const pGEDevDesc current = GEgetDevice(current_num);
-  return current != nullptr && !current->recordGraphics;
+  // grid.draw() evaluates the whole grob drawing (pushViewport(), children,
+  // upViewport()) inside recordGraphics(), which keeps this FALSE throughout.
+  // Between top-level graphics calls the display list matches the graphics
+  // state, so replaying there is safe.
+  if (desc2GEDesc(dd)->recordGraphics)
+  {
+    m_record_stale = false;
+    return false;
+  }
+  return !m_record_stale;
+}
+
+void unigd_device::on_toplevel()
+{
+  // No drawing can be in progress between top-level tasks.
+  m_in_mode = false;
+  pDevDesc dd = own_pDevDesc();
+  if (dd != nullptr && !desc2GEDesc(dd)->recordGraphics)
+  {
+    m_record_stale = true;
+  }
+  notify_if_pending();
+}
+
+void unigd_device::notify_if_pending()
+{
+  if (m_notify_pending.exchange(false) && m_client)
+  {
+    m_client->state_change(m_client_data);
+  }
 }
 
 bool unigd_device::attach_client(ex::graphics_client* t_client,
@@ -411,6 +456,16 @@ void unigd_device::dev_mode(int mode, pDevDesc dd)
 
   flush_dc_buffer(replaying);
 
+  // During replays, clients are notified when the operation has finished, so
+  // they can call back in.
+  if (replaying)
+  {
+    return;
+  }
+  if (!drawing_in_progress())
+  {
+    m_notify_pending = false;  // covered by the notification below
+  }
   if (m_client)
   {
     m_client->state_change(m_client_data);
@@ -444,6 +499,7 @@ void unigd_device::dev_onExit(pDevDesc dd)
 {
   // An error interrupted drawing, mode(0) may not follow.
   m_in_mode = false;
+  m_dc_buffer.clear();
 }
 
 void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* descent,
@@ -563,6 +619,10 @@ void unigd_device::dev_newPage(pGEcontext gc, pDevDesc dd)
   if (!m_target.is_void())
   {
     m_data_store->fill(m_target.get_index(), fill);
+  }
+  if (!replaying && !drawing_in_progress())
+  {
+    notify_if_pending();
   }
 }
 
@@ -726,31 +786,37 @@ void unigd_device::plt_prerender(int index, double width, double height)
         m_target.get_newest_index());  // set target to open page for new draw calls
   }
   busy.commit();
+  select.restore();
 }
 
 bool unigd_device::plt_clear()
 {
-  busy_scope busy(this);
-
-  // Pending calls belong to a page that is gone.
-  m_dc_buffer.clear();
-
-  // clear store
-  bool r = m_data_store->remove_all();
-
-  // clear history
-  m_history.clear();
-  m_target.set_void();
-  m_target.set_newest_index(-1);
-  busy.commit();
-
-  if (m_reset_par.size() != 0 && own_pDevDesc() != nullptr)
+  bool r = false;
   {
-    scoped_select select(this);
-    const auto par = cpp11::package("graphics")["par"];
-    par(m_reset_par);
+    busy_scope busy(this);
+
+    // Pending calls belong to a page that is gone.
+    m_dc_buffer.clear();
+
+    // clear store
+    r = m_data_store->remove_all();
+
+    // clear history
+    m_history.clear();
+    m_target.set_void();
+    m_target.set_newest_index(-1);
+    busy.commit();
+
+    if (m_reset_par.size() != 0 && own_pDevDesc() != nullptr)
+    {
+      scoped_select select(this);
+      const auto par = cpp11::package("graphics")["par"];
+      par(m_reset_par);
+      select.restore();
+    }
   }
 
+  // Outside busy_scope, so the client may call back in.
   if (m_client)
   {
     m_client->state_change(m_client_data);
@@ -769,51 +835,55 @@ bool unigd_device::plt_remove(int index)
   }
   index = *index_norm;
 
-  busy_scope busy(this);
-
-  // remove from store
-  if (!m_data_store->remove(index, false))
   {
-    return false;
-  }
+    busy_scope busy(this);
 
-  // remove from history
-  debug_print("[hist_remove] index = %i\n", index);
-  m_history.remove(index);
+    // remove from store
+    if (!m_data_store->remove(index, false))
+    {
+      return false;
+    }
 
-  // Set the final target first, so it holds even if the replay below fails.
-  const int newest = m_target.get_newest_index();
-  const bool replay = (index == newest && index > 0);
-  if (index == newest)
-  {
-    // Pending calls belong to the removed page.
-    m_dc_buffer.clear();
+    // remove from history
+    debug_print("[hist_remove] index = %i\n", index);
+    m_history.remove(index);
+
+    // Set the final target first, so it holds even if the replay below fails.
+    const int newest = m_target.get_newest_index();
+    const bool replay = (index == newest && index > 0);
+    if (index == newest)
+    {
+      // Pending calls belong to the removed page.
+      m_dc_buffer.clear();
+      if (replay)
+      {
+        m_target.set_index(newest - 1);
+      }
+      else
+      {
+        m_target.set_void();
+      }
+    }
+    else if (index < newest && !m_target.is_void() && m_target.get_index() > index)
+    {
+      // later pages moved down by one
+      m_target.set_index(m_target.get_index() - 1);
+    }
+    m_target.set_newest_index(newest - 1);
+    busy.commit();
+
     if (replay)
     {
-      m_target.set_index(newest - 1);
+      debug_print("   -> last removed replay new last\n");
+      scoped_select select(this);
+      replaying = true;
+      resize_device_to_page(dd);
+      m_history.play(newest - 1, dd);  // recreate state of the element before last
+      select.restore();
     }
-    else
-    {
-      m_target.set_void();
-    }
-  }
-  else if (index < newest && !m_target.is_void() && m_target.get_index() > index)
-  {
-    // later pages moved down by one
-    m_target.set_index(m_target.get_index() - 1);
-  }
-  m_target.set_newest_index(newest - 1);
-  busy.commit();
-
-  if (replay)
-  {
-    debug_print("   -> last removed replay new last\n");
-    scoped_select select(this);
-    replaying = true;
-    resize_device_to_page(dd);
-    m_history.play(newest - 1, dd);  // recreate state of the element before last
   }
 
+  // Outside busy_scope, so the client may call back in.
   if (m_client)
   {
     m_client->state_change(m_client_data);
@@ -877,6 +947,39 @@ std::experimental::optional<int> unigd_device::resolve_plot_id(ex::plot_id_t t_i
 
 namespace
 {
+template <typename T, typename F, typename D>
+struct protected_call
+{
+  F* fun;
+  D* dev;
+  std::experimental::optional<T> result;
+  bool failed;
+};
+
+template <typename T, typename F, typename D>
+void protected_call_body(void* t_data)
+{
+  auto* call = static_cast<protected_call<T, F, D>*>(t_data);
+  SEXP token = nullptr;
+  try
+  {
+    call->result = (*call->fun)(call->dev);
+  }
+  catch (const cpp11::unwind_exception& e)
+  {
+    token = e.token;
+  }
+  catch (...)
+  {
+    call->failed = true;
+  }
+  if (token != nullptr)
+  {
+    // Finish the R error's unwind; it ends at R_ToplevelExec().
+    R_ContinueUnwind(token);
+  }
+}
+
 template <typename T>
 struct task_result
 {
@@ -938,6 +1041,17 @@ class task_completion
 }  // namespace
 
 template <typename T, typename F>
+std::experimental::optional<T> unigd_device::run_protected(F& t_fun, T t_fail)
+{
+  protected_call<T, F, unigd_device> call{&t_fun, this, {}, false};
+  if (!R_ToplevelExec(&protected_call_body<T, F, unigd_device>, &call) || call.failed)
+  {
+    return t_fail;
+  }
+  return call.result;
+}
+
+template <typename T, typename F>
 T unigd_device::run_on_r_thread(F t_fun, T t_fail)
 {
   if (m_closing)
@@ -947,10 +1061,12 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
   if (async::is_r_thread())
   {
     // Can not wait for ourselves: fail if the task can not run now.
-    const auto result = t_fun(this);
+    const auto result = run_protected(t_fun, t_fail);
     return result ? *result : t_fail;
   }
 
+  // Give up on calls that stay deferred (e.g. a long drawing loop).
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   for (;;)
   {
     auto result = std::make_shared<task_result<T>>(t_fail);
@@ -969,15 +1085,7 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
             completion.finish(t_fail, false);
             return;
           }
-          std::experimental::optional<T> value;
-          try
-          {
-            value = t_fun(dev.get());
-          }
-          catch (...)
-          {
-            value = t_fail;
-          }
+          const auto value = dev->run_protected(t_fun, t_fail);
           if (value)
           {
             completion.finish(*value, false);
@@ -1004,6 +1112,11 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
     if (m_waits->cv.wait_for(lock, std::chrono::milliseconds(20),
                              [&] { return m_closing.load(); }))
     {
+      return t_fail;
+    }
+    if (std::chrono::steady_clock::now() >= deadline)
+    {
+      m_notify_pending = true;
       return t_fail;
     }
   }
@@ -1098,8 +1211,9 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
               {
                 // Replaying now would reset graphics state (e.g. grid's
                 // viewport tree) under the running code. Serve the stored page
-                // at its current size instead; clients ask again after the
-                // drawing has finished.
+                // at its current size and notify the client when the drawing
+                // has finished, so it asks again.
+                dev->m_notify_pending = true;
                 return dev->m_data_store->render(*index, renderer->get(), t_scale);
               }
               return dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
