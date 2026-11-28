@@ -85,8 +85,8 @@ conda install -c conda-forge pkg-config libpng zlib cairo libtiff
 
 ### Windows
 
-Rtools (version 4.4 or newer) contains all libraries. With older Rtools
-versions, which lack `pkg-config`, unigd is built without cairo and libtiff.
+Rtools contains all libraries. Rtools 4.4 and newer are queried with
+`pkg-config`; for older versions a built-in library list is used.
 
 ### Fonts
 
@@ -104,7 +104,11 @@ file directory to `PKG_CONFIG_PATH`, or pass flags explicitly. Per library
 R CMD INSTALL --configure-vars='UNIGD_CAIRO_CFLAGS=-I/opt/cairo/include/cairo UNIGD_CAIRO_LIBS="-L/opt/cairo/lib -lcairo"' unigd
 ```
 
-or for all libraries at once:
+If only one of the two is set, the other half comes from `pkg-config` or
+the default paths. Note that the search paths in R's own `LDFLAGS`
+(`R CMD config LDFLAGS`) come first on the link line.
+
+Or for all libraries at once:
 
 ```sh
 R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/local/include LIB_DIR=/opt/local/lib' unigd

@@ -4,10 +4,12 @@
 # Each library is resolved from the first source that compiles and links its
 # test program (src/sysdep_tests/<id>.c or .cpp) with R's compilers and flags:
 #
-#   1. UNIGD_<ID>_CFLAGS / UNIGD_<ID>_LIBS   explicit flags for one library
+#   1. UNIGD_<ID>_CFLAGS / UNIGD_<ID>_LIBS   explicit flags for one library;
+#                                            a missing half comes from 3-5
 #   2. INCLUDE_DIR / LIB_DIR                 generic prefix for all libraries
 #   3. pkg-config                            (--static first on macOS)
 #   4. R's configured paths (R CMD config CPPFLAGS / LDFLAGS) and system defaults
+#   5. Homebrew's prefix (macOS, if brew is available)
 #
 # Optional libraries can be forced off with UNIGD_NO_<ID>=1. Examples:
 #
@@ -31,7 +33,8 @@ UNIGD_LIBS="zlib png cairo tiff"
 #   kind      required | optional
 #   needs     ids of optional libraries this one is useless without
 #   pc        pkg-config module(s)
-#   pcextra   flags put before the pkg-config libs (libs without a .pc file)
+#   pcextra   libs without a .pc file, put before the pkg-config libs and
+#             before user supplied UNIGD_<ID>_LIBS
 #   incsub    header subdirectory, for fallbacks without pkg-config
 #   libs      fallback link flags; alternatives separated by '|'
 #   test      test program in src/sysdep_tests/
@@ -54,11 +57,15 @@ lib_png_libs="-lpng16 -lz|-lpng -lz"
 lib_png_test="png.c"
 lib_png_deb="libpng-dev" lib_png_rpm="libpng-devel" lib_png_brew="libpng" lib_png_conda="libpng"
 
+# Fallbacks: shared library; CRAN macOS static (/opt/R); static with quartz.
 lib_cairo_name="cairo"
 lib_cairo_kind=optional
 lib_cairo_pc="cairo"
 lib_cairo_incsub="cairo"
-lib_cairo_libs="-lcairo|-lcairo -lpixman-1 -lfontconfig -lexpat -lfreetype -lpng16 -lbz2 -lz"
+lib_cairo_libs="-lcairo\
+|-lcairo -lpixman-1 -lfontconfig -lexpat -lfreetype -lbz2 -lharfbuzz -lpng16 -lz\
+|-lcairo -lpixman-1 -lfontconfig -lexpat -lfreetype -lbz2 -lharfbuzz -lpng16 -lz -lc++\
+|-lcairo -lpixman-1 -lfontconfig -lexpat -lfreetype -lbz2 -lharfbuzz -lpng16 -lz -lc++ -liconv -framework CoreFoundation -framework ApplicationServices"
 lib_cairo_test="cairo.c"
 lib_cairo_feature="PNG, PDF, PS, EPS and TIFF output"
 lib_cairo_deb="libcairo2-dev" lib_cairo_rpm="cairo-devel" lib_cairo_brew="cairo" lib_cairo_conda="cairo"
@@ -68,7 +75,9 @@ lib_tiff_kind=optional
 lib_tiff_needs="cairo"
 lib_tiff_pc="libtiff-4"
 lib_tiff_pcextra="-ltiffxx"
-lib_tiff_libs="-ltiffxx -ltiff|-ltiffxx -ltiff -ljpeg -lz|-ltiffxx -ltiff -lwebp -lsharpyuv -lzstd -llzma -ljpeg -ldeflate -lz"
+lib_tiff_libs="-ltiffxx -ltiff\
+|-ltiffxx -ltiff -ljpeg -lz\
+|-ltiffxx -ltiff -lwebp -lsharpyuv -lzstd -llzma -ljpeg -ldeflate -lz"
 lib_tiff_test="tiff.cpp"
 lib_tiff_feature="TIFF output"
 lib_tiff_deb="libtiff-dev" lib_tiff_rpm="libtiff-devel" lib_tiff_brew="libtiff" lib_tiff_conda="libtiff"
@@ -110,10 +119,16 @@ if [ -z "$CC" ] || [ -z "$CXX" ]; then
 fi
 
 OS=$(uname -s)
+
+# PKG_CONFIG may carry arguments, e.g. 'pkgconf --env-only'.
+PKG_CONFIG_USER=$PKG_CONFIG
 PKG_CONFIG=${PKG_CONFIG:-pkg-config}
 HAVE_PKG_CONFIG=no
-if command -v "$PKG_CONFIG" >/dev/null 2>&1; then
+if command -v "${PKG_CONFIG%% *}" >/dev/null 2>&1; then
   HAVE_PKG_CONFIG=yes
+elif [ -n "$PKG_CONFIG_USER" ]; then
+  say "NOTE: PKG_CONFIG='$PKG_CONFIG' is not usable, continuing without pkg-config"
+  log "PKG_CONFIG='$PKG_CONFIG' is set but '${PKG_CONFIG%% *}' was not found"
 fi
 
 # Make pkg-config see the libraries R itself links against (e.g. /opt/R/<arch>
@@ -128,6 +143,20 @@ for _f in $LDFLAGS; do
       ;;
   esac
 done
+# No XQuartz .pc files on macOS (see strip_x11).
+if [ "$OS" = "Darwin" ] && [ -n "$PKG_CONFIG_PATH" ]; then
+  _new=""
+  _oldifs=$IFS
+  IFS=:
+  for _d in $PKG_CONFIG_PATH; do
+    case "$_d" in
+      */opt/X11*) ;;
+      *) _new="${_new:+$_new:}$_d" ;;
+    esac
+  done
+  IFS=$_oldifs
+  PKG_CONFIG_PATH=$_new
+fi
 export PKG_CONFIG_PATH
 
 # Static archives first on macOS (CRAN builders ship only .a files).
@@ -136,6 +165,11 @@ if [ "$OS" = "Darwin" ]; then
   PC_MODES="--static"
 fi
 PC_MODES="$PC_MODES plain"
+
+BREW_PREFIX=""
+if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+  BREW_PREFIX=$(brew --prefix 2>/dev/null)
+fi
 
 log "R_HOME=$R_HOME"
 log "CC=$CC"
@@ -146,6 +180,7 @@ log "CXXFLAGS=$CXXFLAGS"
 log "LDFLAGS=$LDFLAGS"
 log "PKG_CONFIG=$PKG_CONFIG ($HAVE_PKG_CONFIG)"
 log "PKG_CONFIG_PATH=$PKG_CONFIG_PATH"
+log "BREW_PREFIX=$BREW_PREFIX"
 
 # ------------------------------------------------------------------------------
 # Helpers
@@ -158,12 +193,27 @@ strip_x11() {
     return
   fi
   _out=""
+  _held=""
   for _f in $1; do
+    # Flag whose argument is the next word, e.g. '-isystem /opt/X11/include'.
+    if [ -n "$_held" ]; then
+      case "$_f" in
+        */opt/X11*) ;;
+        *) _out="$_out $_held $_f" ;;
+      esac
+      _held=""
+      continue
+    fi
     case "$_f" in
-      -L/opt/X11*|-I/opt/X11*|-lX11|-lX11-xcb|-lXext|-lXrender|-lSM|-lICE|-lXau|-lXdmcp|-lxcb|-lxcb-*) ;;
+      -I|-L|-F|-isystem|-idirafter) _held=$_f ;;
+      */opt/X11*) ;;
+      -lX11|-lX11-xcb|-lXext|-lXrender|-lSM|-lICE|-lXau|-lXdmcp|-lxcb|-lxcb-*) ;;
       *) _out="$_out $_f" ;;
     esac
   done
+  if [ -n "$_held" ]; then
+    _out="$_out $_held"
+  fi
   printf '%s' "${_out# }"
 }
 
@@ -197,16 +247,20 @@ incsub_flags() {
   printf '%s' "${_out# }"
 }
 
-# try_link <id> <cflags> <libs>: compile and link the test program.
+# try_link <id> <cflags> <libs>: compile and link the test program. Flags are
+# ordered as in R's build: PKG_CPPFLAGS before CPPFLAGS, LDFLAGS (part of R's
+# link command) before PKG_LIBS. OVR_CFLAGS / OVR_LIBS replace the arguments.
 try_link() {
   _src="src/sysdep_tests/$(getv "lib_$1_test")"
   case "$_src" in
     *.c) _cc=$CC; _ccflags=$CFLAGS ;;
     *) _cc=$CXX; _ccflags=$CXXFLAGS ;;
   esac
+  tried_cflags=${OVR_CFLAGS:-$2}
+  tried_libs=${OVR_LIBS:-$3}
   log ""
-  log "+ $_cc $CPPFLAGS $2 $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $3"
-  $_cc $CPPFLAGS $2 $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $3 >> "$LOGFILE" 2>&1
+  log "+ $_cc $tried_cflags $CPPFLAGS $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $tried_libs"
+  $_cc $tried_cflags $CPPFLAGS $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $tried_libs >> "$LOGFILE" 2>&1
 }
 
 # try_fallbacks <id> <cflags> <ldprefix> <source label>
@@ -220,10 +274,14 @@ try_fallbacks() {
     esac
     _libs="${3:+$3 }$_alt"
     if try_link "$1" "$2" "$_libs"; then
-      found_cflags=$2
-      found_libs=$_libs
+      found_cflags=$tried_cflags
+      found_libs=$tried_libs
       found_src=$4
       return 0
+    fi
+    # With user libs the alternatives would all be the same attempt.
+    if [ -n "$OVR_LIBS" ]; then
+      return 1
     fi
   done
   return 1
@@ -244,8 +302,8 @@ try_pkg_config() {
     _lf=$(strip_x11 "$($PKG_CONFIG $_m --libs $_pc 2>>"$LOGFILE")")
     _lf="${_extra:+$_extra }$_lf"
     if try_link "$1" "$_cf" "$_lf"; then
-      found_cflags=$_cf
-      found_libs=$_lf
+      found_cflags=$tried_cflags
+      found_libs=$tried_libs
       found_src="pkg-config${_m:+ $_m} $_pc"
       return 0
     fi
@@ -262,22 +320,61 @@ for _f in $CPPFLAGS; do
 done
 R_INCLUDE_ROOTS="$R_INCLUDE_ROOTS /usr/local/include /usr/include"
 
+# Sources 3-5: pkg-config, R's paths, Homebrew.
+detect_default() {
+  _sub=$(getv "lib_$1_incsub")
+
+  try_pkg_config "$1" && return 0
+
+  try_fallbacks "$1" "$(incsub_flags "$_sub" $R_INCLUDE_ROOTS)" "" "R and system paths" && return 0
+
+  if [ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/include" ]; then
+    _cf="-I$BREW_PREFIX/include $(incsub_flags "$_sub" "$BREW_PREFIX/include")"
+    try_fallbacks "$1" "$_cf" "-L$BREW_PREFIX/lib" "Homebrew ($BREW_PREFIX)" && return 0
+  fi
+
+  return 1
+}
+
 detect_lib() {
   _id=$1
   _ID=$(upper "$_id")
   _sub=$(getv "lib_${_id}_incsub")
 
-  _ucf=$(getv "UNIGD_${_ID}_CFLAGS")
-  _ulf=$(getv "UNIGD_${_ID}_LIBS")
-  if [ -n "$_ucf" ] || [ -n "$_ulf" ]; then
-    found_src="UNIGD_${_ID}_CFLAGS/UNIGD_${_ID}_LIBS"
-    if try_link "$_id" "$_ucf" "$_ulf"; then
-      found_cflags=$_ucf
-      found_libs=$_ulf
-      return 0
+  OVR_CFLAGS=$(getv "UNIGD_${_ID}_CFLAGS")
+  OVR_LIBS=$(getv "UNIGD_${_ID}_LIBS")
+  if [ -n "$OVR_CFLAGS" ] || [ -n "$OVR_LIBS" ]; then
+    _ok=no
+    _label="UNIGD_${_ID}_CFLAGS/UNIGD_${_ID}_LIBS"
+    if [ -n "$OVR_LIBS" ]; then
+      for _x in $(getv "lib_${_id}_pcextra"); do
+        case " $OVR_LIBS " in
+          *" $_x "*) ;;
+          *) OVR_LIBS="$_x $OVR_LIBS" ;;
+        esac
+      done
     fi
+    if [ -n "$OVR_CFLAGS" ] && [ -n "$OVR_LIBS" ]; then
+      if try_link "$_id" "" ""; then
+        found_cflags=$tried_cflags
+        found_libs=$tried_libs
+        found_src=$_label
+        _ok=yes
+      fi
+    elif detect_default "$_id"; then
+      # The missing half came from the default sources.
+      if [ -n "$OVR_CFLAGS" ]; then
+        found_src="UNIGD_${_ID}_CFLAGS, libs from $found_src"
+      else
+        found_src="UNIGD_${_ID}_LIBS, cflags from $found_src"
+      fi
+      _ok=yes
+    fi
+    OVR_CFLAGS=""
+    OVR_LIBS=""
+    [ "$_ok" = yes ] && return 0
     # Explicit flags are authoritative.
-    found_src="not usable with $found_src"
+    found_src="not usable with $_label"
     return 1
   fi
 
@@ -289,11 +386,7 @@ detect_lib() {
     try_fallbacks "$_id" "$_cf" "${LIB_DIR:+-L$LIB_DIR}" "INCLUDE_DIR/LIB_DIR" && return 0
   fi
 
-  try_pkg_config "$_id" && return 0
-
-  try_fallbacks "$_id" "$(incsub_flags "$_sub" $R_INCLUDE_ROOTS)" "" "R and system paths" && return 0
-
-  return 1
+  detect_default "$_id"
 }
 
 print_hints() {
@@ -317,9 +410,12 @@ print_hints() {
 
 say "unigd: checking system libraries (details in $LOGFILE)"
 
+OVR_CFLAGS=""
+OVR_LIBS=""
 ALL_CPPFLAGS=""
 ALL_LIBS=""
 SUMMARY=""
+USER_LIBDIRS=${LIB_DIR:+yes}
 
 for id in $UNIGD_LIBS; do
   ID=$(upper "$id")
@@ -328,6 +424,10 @@ for id in $UNIGD_LIBS; do
   status=""
   detail=""
   missing=no
+
+  if [ -n "$(getv "UNIGD_${ID}_LIBS")" ]; then
+    USER_LIBDIRS=yes
+  fi
 
   log ""
   log "=== $name ($kind)"
@@ -399,6 +499,23 @@ done
 
 ALL_CPPFLAGS=$(dedup_flags "$ALL_CPPFLAGS")
 ALL_LIBS=$(dedup_flags "$ALL_LIBS")
+
+# R puts LDFLAGS before PKG_LIBS on the link line, so its search paths win.
+LDFLAGS_L=""
+for _f in $LDFLAGS; do
+  case "$_f" in
+    -L*) LDFLAGS_L="${LDFLAGS_L:+$LDFLAGS_L }$_f" ;;
+  esac
+done
+if [ -n "$LDFLAGS_L" ]; then
+  _note="Note: R's LDFLAGS search paths ($LDFLAGS_L) come first on the link line and take precedence over LIB_DIR and -L in UNIGD_<LIB>_LIBS."
+  log ""
+  log "$_note"
+  if [ "$USER_LIBDIRS" = yes ]; then
+    SUMMARY="$SUMMARY
+  $_note"
+  fi
+fi
 
 # ------------------------------------------------------------------------------
 # Output

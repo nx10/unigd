@@ -8,7 +8,7 @@
 - Optional features can be turned off with `UNIGD_NO_CAIRO=1` or `UNIGD_NO_TIFF=1`, on all platforms.
 - macOS: `configure` no longer downloads libraries at install time (autobrew). It uses the static libraries R was built with (on CRAN, `/opt/R/<arch>`) or Homebrew via pkg-config, and never links X11, so cairo-enabled builds no longer depend on XQuartz.
 - Fixed cairo being reported as found when it could not be linked, and linking with static libtiff (`-ltiffxx` now precedes `-ltiff`).
-- Windows: `Makevars.win` uses pkg-config (Rtools44 and newer) and supports the same `UNIGD_NO_*` switches.
+- Windows: `Makevars.win` uses pkg-config (Rtools44 and newer), falls back to a built-in static library list on older Rtools, and supports the same `UNIGD_NO_*` switches.
 
 # unigd 0.2.0
 

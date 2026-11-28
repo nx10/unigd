@@ -46,17 +46,25 @@ jobs:
              apt-install: 'libcairo2-dev libtiff-dev', no-tiff: '1'}
           - {name: 'Ubuntu, no pkg-config', os: ubuntu-latest, cairo: true, tiff: true,
              apt-install: 'libcairo2-dev libtiff-dev', hide-pkg-config: true}
+          - {name: 'Ubuntu, only UNIGD_TIFF_LIBS set', os: ubuntu-latest, cairo: true, tiff: true,
+             apt-install: 'libcairo2-dev libtiff-dev', tiff-libs: '-ltiff',
+             log-grep: 'UNIGD_TIFF_LIBS, cflags from pkg-config'}
           - {name: 'Ubuntu, libpng missing (must fail)', os: ubuntu-latest, expect-fail: true,
              apt-remove: 'libpng-dev'}
           - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, tiff: true,
              macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
              cairo: true, tiff: true, macos-libs: cran}
+          - {name: 'macOS, CRAN static libraries, no pkg-config', os: macos-latest, cairo: true,
+             tiff: true, macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
           - {name: 'macOS, Homebrew', os: macos-latest, cairo: true, tiff: true,
              macos-libs: homebrew}
           - {name: 'Windows', os: windows-latest, cairo: true, tiff: true}
           - {name: 'Windows, UNIGD_NO_TIFF=1', os: windows-latest, cairo: true, tiff: false,
              no-tiff: '1'}
+          - {name: 'Windows, no pkg-config (Rtools45)', os: windows-latest, cairo: true, tiff: true,
+             pkg-config: nonexistent-pkg-config, log-grep: 'built-in library list'}
+          - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -64,6 +72,8 @@ jobs:
       UNIGD_NO_TIFF: ${{ matrix.config.no-tiff }}
       EXPECT_CAIRO: ${{ matrix.config.cairo }}
       EXPECT_TIFF: ${{ matrix.config.tiff }}
+      UNIGD_TIFF_LIBS: ${{ matrix.config.tiff-libs }}
+      PKG_CONFIG: ${{ matrix.config.pkg-config }}
 
     defaults:
       run:
@@ -90,14 +100,6 @@ jobs:
         if: matrix.config.apt-remove
         run: sudo apt-get remove -y ${{ matrix.config.apt-remove }}
 
-      - name: Hide pkg-config (Linux)
-        if: matrix.config.hide-pkg-config
-        run: |
-          for f in /usr/bin/pkg-config /usr/bin/pkgconf /usr/bin/x86_64-linux-gnu-pkg-config; do
-            if [ -e "$f" ]; then sudo mv "$f" "$f.hidden"; fi
-          done
-          if command -v pkg-config; then exit 1; fi
-
       - name: Install CRAN static libraries (macOS)
         if: matrix.config.macos-libs == 'cran'
         run: |
@@ -114,6 +116,15 @@ jobs:
         run: |
           brew install pkgconf cairo libtiff libpng
           ls -d /opt/R/*/lib/pkgconfig 2>/dev/null || echo "no /opt/R pkgconfig dirs"
+
+      - name: Hide pkg-config
+        if: matrix.config.hide-pkg-config
+        run: |
+          for f in $(type -ap pkg-config pkgconf x86_64-linux-gnu-pkg-config); do
+            # /bin and /usr/bin can be the same directory.
+            if [ -e "$f" ]; then sudo mv "$f" "$f.hidden"; fi
+          done
+          if command -v pkg-config; then exit 1; fi
 
       - name: Show toolchain
         run: |
@@ -136,6 +147,20 @@ jobs:
           fi
           cat install.log
           grep -q "ERROR: unigd requires libpng" install.log
+
+      - name: Check install log
+        if: ${{ !matrix.config.expect-fail }}
+        env:
+          LOG_GREP: ${{ matrix.config.log-grep }}
+        run: |
+          if grep -q "has a configure script" install.log; then
+            echo "::error::R warned about a configure script"
+            exit 1
+          fi
+          if [ -n "$LOG_GREP" ] && ! grep -qF "$LOG_GREP" install.log; then
+            echo "::error::install log lacks '$LOG_GREP'"
+            exit 1
+          fi
 
       - name: configure.log
         if: always() && runner.os != 'Windows'
