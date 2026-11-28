@@ -17,37 +17,38 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
     {"svg",
      {{"svg", "image/svg+xml", ".svg", "SVG", "plot", "Scalable Vector Graphics (SVG).",
        true},
-      [](const std::string& t_extra_css)
+      [](const extra_css_ptr& t_extra_css)
       { return std::make_unique<renderers::RendererSVG>(t_extra_css); }}},
     {"svgp",
      {{"svgp", "image/svg+xml", ".svg", "Portable SVG", "plot",
        "Version of the SVG renderer that produces portable SVGs.", true},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererSVGPortable>(); }}},
     {"json",
      {{"json", "application/json", ".json", "JSON", "plot",
        "Plot data serialized to JSON format.", true},
-      [](const std::string&) { return std::make_unique<renderers::RendererJSON>(); }}},
+      [](const extra_css_ptr&) { return std::make_unique<renderers::RendererJSON>(); }}},
     {"tikz",
      {{"tikz", "text/plain", ".tex", "TikZ", "plot", "LaTeX TikZ code.", true},
-      [](const std::string&) { return std::make_unique<renderers::RendererTikZ>(); }}},
+      [](const extra_css_ptr&) { return std::make_unique<renderers::RendererTikZ>(); }}},
     {"strings",
      {{"strings", "text/plain", ".txt", "Strings", "data",
        "List of strings contained in plot.", true},
-      [](const std::string&) { return std::make_unique<renderers::RendererStrings>(); }}},
+      [](const extra_css_ptr&)
+      { return std::make_unique<renderers::RendererStrings>(); }}},
     {"meta",
      {{"meta", "application/json", ".json", "Meta", "data", "Plot meta information.",
        true},
-      [](const std::string&) { return std::make_unique<renderers::RendererMeta>(); }}},
+      [](const extra_css_ptr&) { return std::make_unique<renderers::RendererMeta>(); }}},
     {"svgz",
      {{"svgz", "image/svg+xml", ".svgz", "SVGZ", "plot",
        "Compressed Scalable Vector Graphics (SVGZ).", false},
-      [](const std::string& t_extra_css)
+      [](const extra_css_ptr& t_extra_css)
       { return std::make_unique<renderers::RendererSVGZ>(t_extra_css); }}},
     {"svgzp",
      {{"svgzp", "image/svg+xml", ".svgz", "Portable SVGZ", "plot",
        "Version of the SVG renderer that produces portable SVGZs.", false},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererSVGZPortable>(); }}}
 
 #ifndef UNIGD_NO_CAIRO
@@ -55,38 +56,38 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
     {"ps",
      {
          {"ps", "application/postscript", ".ps", "PS", "plot", "PostScript (PS).", true},
-         [](const std::string&)
+         [](const extra_css_ptr&)
          { return std::make_unique<renderers::RendererCairoPs>(); },
      }},
     {"eps",
      {{"eps", "application/postscript", ".eps", "EPS", "plot",
        "Encapsulated PostScript (EPS).", true},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoEps>(); }}},
 
     {"png",
      {{"png", "image/png", ".png", "PNG", "plot", "Portable Network Graphics (PNG).",
        false},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoPng>(); }}},
 
     {"png-base64",
      {{"png-base64", "text/plain", ".txt", "Base64 PNG", "plot",
        "Base64 encoded Portable Network Graphics (PNG).", true},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoPngBase64>(); }}},
 
     {"pdf",
      {{"pdf", "application/pdf", ".pdf", "PDF", "plot",
        "Adobe Portable Document Format (PDF).", false},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoPdf>(); }}},
 
 #ifndef UNIGD_NO_TIFF
     {"tiff",
      {{"tiff", "image/tiff", ".tiff", "TIFF", "plot", "Tagged Image File Format (TIFF).",
        false},
-      [](const std::string&)
+      [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoTiff>(); }}}
 #endif /* UNIGD_NO_TIFF */
 

@@ -15,7 +15,7 @@ namespace renderers
 class RendererSVG : public render_target, public draw_call_visitor
 {
  public:
-  explicit RendererSVG(std::string t_extra_css);
+  explicit RendererSVG(extra_css_ptr t_extra_css);
   void render(const Page& t_page, double t_scale) override;
   void get_data(const uint8_t** t_buf, size_t* t_size) const override;
 
@@ -32,7 +32,7 @@ class RendererSVG : public render_target, public draw_call_visitor
 
  private:
   fmt::memory_buffer os;
-  std::string m_extra_css;  // empty: none
+  extra_css_ptr m_extra_css;
   double m_scale;
   bool m_grouped{false};  // inside a style group: write geometry only
 };
@@ -71,7 +71,7 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
 class RendererSVGZ : public RendererSVG
 {
  public:
-  explicit RendererSVGZ(std::string t_extra_css);
+  explicit RendererSVGZ(extra_css_ptr t_extra_css);
   void render(const Page& t_page, double t_scale) override;
   void get_data(const uint8_t** t_buf, size_t* t_size) const override;
 

@@ -217,19 +217,24 @@ ugd(
 )
 ```
 
-Each element of `web_fonts` can be a URL for an `@import` (as above), an
-`@import` or `@font-face` rule, a `svglite::font_face()` object, or a font
-family name, which `systemfonts::fonts_as_import()` turns into an import. The
-SVG names the font that R measured the text with, so a web font is only used if
-it has that family name. The font must therefore also be available to R
-(installed, or registered with `systemfonts::register_font()`) and selected as
-usual, here with `system_fonts`.
+Each element of `web_fonts` holds one item: a URL for an `@import` (as above),
+an `@import` or `@font-face` rule, a `svglite::font_face()` object, or a font
+family name. `ugd()` turns family names into imports with
+`systemfonts::fonts_as_import()` once, when the device opens. That looks them
+up online (Bunny Fonts, Google Fonts, Font Library) and embeds the font
+available to R if none is found there. A family that can not be looked up, for
+example when offline, is left out with a warning. The SVG names the font that R
+measured the text with, so a web font is only used if it has that family name.
+The font must therefore also be available to R (installed, or registered with
+`systemfonts::register_font()`) and selected as usual, here with
+`system_fonts`.
 
 Browsers load fonts from URLs only when the SVG is opened as a document or
-inlined into an HTML page, not when it is shown as an image (`<img>` or a CSS
-background). Fonts embedded in the SVG work in all of these, at the cost of
-adding the font file to every SVG. With `repositories = NULL`,
-`systemfonts::fonts_as_import()` embeds a font that is available to R:
+inlined into an HTML page. Viewers that show the SVG as an image (`<img>` or a
+CSS background), such as the viewer of 'httpgd', only get fonts embedded in the
+SVG. Embedded fonts work everywhere, at the cost of adding the font file to
+every SVG. With `repositories = NULL`, `systemfonts::fonts_as_import()` embeds
+a font that is available to R without looking it up online:
 
 ```r
 ugd(web_fonts = systemfonts::fonts_as_import("DejaVu Sans", repositories = NULL))

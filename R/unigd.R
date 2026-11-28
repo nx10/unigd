@@ -29,12 +29,16 @@
 #' @param web_fonts Web fonts to use in the SVG output, as in 'svglite'.
 #'   Viewers of the SVG do not need these fonts installed. The fonts still
 #'   need to be available in R for text measurement (see `system_fonts` and
-#'   `user_fonts`). A list or character vector where each element is a
-#'   `svglite::font_face()` object, an `@import` or `@font-face` rule, a URL
-#'   for an `@import` directive (e.g. to Google Fonts), or a font family name,
-#'   which is converted to an import with [systemfonts::fonts_as_import()].
-#'   Only the `svg` and `svgz` renderers write them, the portable renderers
-#'   (`svgp`, `svgzp`) have no style block. See `vignette("b00_guide")`.
+#'   `user_fonts`). A list or character vector where each element is one
+#'   `svglite::font_face()` object, one `@import` or `@font-face` rule, a URL
+#'   for an `@import` directive (e.g. to Google Fonts), or a font family name.
+#'   Family names are converted with [systemfonts::fonts_as_import()] once,
+#'   when the device opens, which looks them up online; a family that can not
+#'   be looked up is left out with a warning. Viewers that show the SVG as an
+#'   image (e.g. `<img>`, as in 'httpgd') load no fonts from URLs, only fonts
+#'   embedded in the SVG. Only the `svg` and `svgz` renderers write web fonts,
+#'   the portable renderers (`svgp`, `svgzp`) have no style block. See
+#'   `vignette("b00_guide")`.
 #'
 #' @return No return value, called to initialize graphics device.
 #'

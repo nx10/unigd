@@ -32,24 +32,31 @@ test_that("web_fonts are imported first in the svg and svgz style block", {
 
 test_that("web_fonts accept font faces, rules and family names", {
   face <- structure(
-    "    @font-face {\n      font-family: \"A\";\n      src: url(a.woff2);\n    }",
+    paste0(
+      "    @font-face {\n      font-family: \"A\";\n",
+      "      src: url(a.woff2);\n    }"
+    ),
     class = c("font_face", "character")
   )
-  rule <- "@font-face { font-family: B; src: url(b.woff2); }"
+  # at-rules in any case, surrounding whitespace is trimmed
+  rule <- "  @FONT-FACE { font-family: B; src: url(b.woff2); }\n"
   local_mocked_bindings(fonts_as_import = function(family, type) {
-    paste0("@import url('https://fonts.example.com/", family, ".css');")
+    expect_equal(type, "url")
+    paste0("https://fonts.example.com/", family, ".css")
   })
   style <- svg_style(ugd_render_inline(plot.new(),
-    web_fonts = list(face, rule, "data:text/css,x", "C", "@import url(d.css);")
+    web_fonts = list(
+      face, rule, " DATA:text/css,x", "C", "@Import url(d.css);"
+    )
   ))
   # @import rules must precede all other rules
   expect_match(style, paste0(
-    "^\\s*@import url[(]\"data:text/css,x\"[)];\n",
-    "\\s*@import url[(]'https://fonts.example.com/C.css'[)];\n",
-    "\\s*@import url[(]d.css[)];\n",
-    "\\s*@font-face [{]\n\\s*font-family: \"A\";.*[}]\n",
-    "@font-face [{] font-family: B; src: url[(]b.woff2[)]; [}]\n",
-    "\\s*[.]httpgd line,"
+    "^\n    @import url[(]\"DATA:text/css,x\"[)];\n",
+    "    @import url[(]\"https://fonts.example.com/C.css\"[)];\n",
+    "    @Import url[(]d.css[)];\n",
+    "    @font-face [{]\n      font-family: \"A\";.*[}]\n",
+    "    @FONT-FACE [{] font-family: B; src: url[(]b.woff2[)]; [}]\n",
+    "    [.]httpgd line,"
   ))
 
   expect_warning(
@@ -64,10 +71,34 @@ test_that("web_fonts accept font faces, rules and family names", {
   expect_error(ugd(web_fonts = NA_character_), "web_fonts")
 })
 
+test_that("web font families that can not be looked up are left out", {
+  default <- ugd_render_inline(plot.new())
+  # not found: no import, also no empty one
+  local_mocked_bindings(fonts_as_import = function(family, type) character())
+  expect_identical(ugd_render_inline(plot.new(), web_fonts = "X"), default)
+  local_mocked_bindings(fonts_as_import = function(family, type) "")
+  expect_identical(ugd_render_inline(plot.new(), web_fonts = "X"), default)
+
+  # lookup fails (e.g. offline): a warning, and the device still opens
+  local_mocked_bindings(fonts_as_import = function(family, type) {
+    stop("cannot open the connection")
+  })
+  expect_warning(
+    svg <- ugd_render_inline(plot.new(),
+      web_fonts = c("Missing Family", "https://a.example/f.css")
+    ),
+    "`Missing Family`.*cannot open the connection"
+  )
+  lines <- trimws(strsplit(svg_style(svg), "\n")[[1]])
+  lines <- lines[nzchar(lines)]
+  expect_equal(lines[1], "@import url(\"https://a.example/f.css\");")
+  expect_match(lines[2], "^[.]httpgd line,")
+})
+
 test_that("web_fonts can not break out of the URL or the CDATA section", {
   url <- paste0(
     "https://a.example/\"); } .httpgd text { display: none; } ",
-    "]]></style>\\\n"
+    "]]></style>\\\nx"
   )
   x <- xml2::read_xml(ugd_render_inline({
     plot.new()
@@ -79,7 +110,7 @@ test_that("web_fonts can not break out of the URL or the CDATA section", {
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
   escaped <- paste0(
     "https://a.example/\\\"); } .httpgd text { display: none; } ",
-    "]]></style>\\\\\\a "
+    "]]></style>\\\\\\a x"
   )
   import <- paste0("@import url(\"", escaped, "\");\n")
   expect_true(grepl(import, style, fixed = TRUE))

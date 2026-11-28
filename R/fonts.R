@@ -119,13 +119,11 @@ validate_web_fonts <- function(web_fonts) {
         call. = FALSE
       )
     }
-    if (grepl("^\\s*@(import|font-face)", font)) {
+    font <- trimws(font)
+    if (grepl("^@(import|font-face)", font, ignore.case = TRUE)) {
       return(font)
     }
-    if (grepl("^(https?://|data:)", font)) {
-      return(paste0("    @import url(\"", css_string(font), "\");"))
-    }
-    if (grepl("^\\s*<link", font)) {
+    if (grepl("^<link", font, ignore.case = TRUE)) {
       warning(
         "Web fonts should not be specified as link tags. ",
         "Use either `@import` or a bare URL",
@@ -133,13 +131,37 @@ validate_web_fonts <- function(web_fonts) {
       )
       return(NULL)
     }
-    import <- fonts_as_import(font, type = "import")
-    if (length(import) > 0) paste0("    ", import)
+    urls <- if (grepl("^(https?://|data:)", font, ignore.case = TRUE)) {
+      font
+    } else {
+      family_imports(font)
+    }
+    if (length(urls) > 0) paste0("@import url(\"", css_string(urls), "\");")
   })
   css <- unlist(css)
+  if (length(css) == 0) {
+    return("")
+  }
   # @import rules must precede all other rules
-  is_import <- grepl("^\\s*@import", css)
-  paste0(c(css[is_import], css[!is_import]), collapse = "\n")
+  is_import <- grepl("^@import", css, ignore.case = TRUE)
+  paste0("    ", c(css[is_import], css[!is_import]), collapse = "\n")
+}
+
+# Import URLs for a font family. Looks the family up online (and embeds it
+# if it is not found there), so a failure only drops this font.
+family_imports <- function(family) {
+  urls <- tryCatch(
+    fonts_as_import(family, type = "url"),
+    error = function(e) {
+      warning(
+        "Could not look up web font `", family, "`, it is left out: ",
+        conditionMessage(e),
+        call. = FALSE
+      )
+      character()
+    }
+  )
+  urls[nzchar(urls)]
 }
 
 # Contents of a double quoted CSS string.
