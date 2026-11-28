@@ -973,14 +973,12 @@ void protected_call_body(void* t_data)
   }
   catch (const std::exception& e)
   {
-    REprintf("Error in unigd: %s
-", e.what());
+    REprintf("Error in unigd: %s\n", e.what());
     call->failed = true;
   }
   catch (...)
   {
-    REprintf("Error in unigd: unknown C++ exception
-");
+    REprintf("Error in unigd: unknown C++ exception\n");
     call->failed = true;
   }
   if (token != nullptr)
