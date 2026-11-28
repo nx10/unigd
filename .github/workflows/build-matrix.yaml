@@ -65,6 +65,7 @@ jobs:
           - {name: 'Windows, no pkg-config (Rtools45)', os: windows-latest, cairo: true, tiff: true,
              pkg-config: nonexistent-pkg-config, log-grep: 'built-in library list'}
           - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
+          - {name: 'Windows, R 4.2 (Rtools42)', os: windows-latest, r: '4.2', cairo: true, tiff: true}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
