@@ -847,22 +847,18 @@ static bool same_runs(const std::vector<FallbackRun>& t_a,
                     });
 }
 
-double unigd_device::str_width_cached(const std::string& t_str,
-                                      const FontCacheEntry& t_font, double t_size,
-                                      const std::vector<FallbackRun>& t_runs)
+bool unigd_device::last_width(const std::string& t_str, const FontCacheEntry& t_font,
+                              double t_size, const std::vector<FallbackRun>& t_runs,
+                              double* t_width) const
 {
-  auto& last = m_last_width;
+  const auto& last = m_last_width;
   if (last.font == &t_font && last.size == t_size && last.str == t_str &&
       same_runs(last.runs, t_runs))
   {
-    return last.width;
+    *t_width = last.width;
+    return true;
   }
-  last.width = str_width(t_str, t_font, t_size, t_runs);
-  last.font = &t_font;
-  last.size = t_size;
-  last.str = t_str;
-  last.runs = t_runs;
-  return last.width;
+  return false;
 }
 
 // DEVICE CALLBACKS
@@ -1008,8 +1004,17 @@ void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* 
 double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
-  const std::string s = sanitize_utf8(str);
-  return str_width_cached(s, font, gc->ps * gc->cex, fallback_runs(font, s));
+  const double size = gc->ps * gc->cex;
+  std::string s = sanitize_utf8(str);
+  auto runs = fallback_runs(font, s);
+  double width;
+  if (last_width(s, font, size, runs, &width))
+  {
+    return width;
+  }
+  width = str_width(s, font, size, runs);
+  m_last_width = {&font, size, std::move(s), std::move(runs), width};
+  return width;
 }
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
@@ -1123,7 +1128,11 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   std::string s = sanitize_utf8(str);
   auto runs = fallback_runs(font, s);
-  const double width = str_width_cached(s, font, gc->ps * gc->cex, runs);
+  double width;
+  if (!last_width(s, font, gc->ps * gc->cex, runs, &width))
+  {
+    width = str_width(s, font, gc->ps * gc->cex, runs);
+  }
   std::vector<renderers::FontRun> font_runs;
   font_runs.reserve(runs.size());
   for (auto& run : runs)

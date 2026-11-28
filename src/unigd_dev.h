@@ -277,8 +277,9 @@ class unigd_device : public generic_dev<unigd_device>
                                          const std::string& t_str);
   double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
                    const std::vector<FallbackRun>& t_runs);
-  double str_width_cached(const std::string& t_str, const FontCacheEntry& t_font,
-                          double t_size, const std::vector<FallbackRun>& t_runs);
+  // Width of the string dev_strWidth() measured last, if t_str is that one.
+  bool last_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
+                  const std::vector<FallbackRun>& t_runs, double* t_width) const;
 
   // set device size
   void resize_device_to_page(pDevDesc dd);
@@ -297,16 +298,18 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::unordered_map<GlyphMetricsKey, GlyphMetrics, GlyphMetricsKeyHash> m_metrics_cache;
 
-  // Last measured string: the graphics engine measures a string (strWidth)
-  // right before drawing it, and dev_text() measures it again.
-  struct
+  // Last string measured by dev_strWidth(): the graphics engine measures a
+  // string right before drawing it, and dev_text() needs its width too.
+  struct LastWidth
   {
-    const FontCacheEntry* font{nullptr};
-    double size{0};
+    const FontCacheEntry* font;
+    double size;
     std::string str;
     std::vector<FallbackRun> runs;
-    double width{0};
-  } m_last_width;
+    double width;
+  };
+
+  LastWidth m_last_width{nullptr, 0, {}, {}, 0};
 
   std::vector<std::unique_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
 };
