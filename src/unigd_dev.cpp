@@ -1262,7 +1262,7 @@ const renderers::pattern_ptr& unigd_device::pattern_fill(pGEcontext gc) const
 {
   static const renderers::pattern_ptr none;
   const SEXP ref = gc->patternFill;
-  if (ref == R_NilValue || TYPEOF(ref) != INTSXP || XLENGTH(ref) < 1)
+  if (ref == R_NilValue || TYPEOF(ref) != INTSXP || Rf_xlength(ref) < 1)
   {
     return none;
   }
