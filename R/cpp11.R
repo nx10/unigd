@@ -47,3 +47,7 @@ unigd_ipc_open_ <- function() {
 unigd_ipc_close_ <- function() {
   invisible(.Call(`_unigd_unigd_ipc_close_`))
 }
+
+unigd_test_close_while_pending_ <- function(devnum) {
+  .Call(`_unigd_unigd_test_close_while_pending_`, devnum)
+}

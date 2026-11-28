@@ -91,21 +91,29 @@ extern "C" SEXP _unigd_unigd_ipc_close_() {
     return R_NilValue;
   END_CPP11
 }
+// unigd_test.cpp
+cpp11::list unigd_test_close_while_pending_(int devnum);
+extern "C" SEXP _unigd_unigd_test_close_while_pending_(SEXP devnum) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_close_while_pending_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum)));
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
-    {"_unigd_unigd_clear_",     (DL_FUNC) &_unigd_unigd_clear_,     1},
-    {"_unigd_unigd_id_",        (DL_FUNC) &_unigd_unigd_id_,        3},
-    {"_unigd_unigd_info_",      (DL_FUNC) &_unigd_unigd_info_,      1},
-    {"_unigd_unigd_ipc_close_", (DL_FUNC) &_unigd_unigd_ipc_close_, 0},
-    {"_unigd_unigd_ipc_open_",  (DL_FUNC) &_unigd_unigd_ipc_open_,  0},
-    {"_unigd_unigd_plot_find_", (DL_FUNC) &_unigd_unigd_plot_find_, 2},
-    {"_unigd_unigd_remove_",    (DL_FUNC) &_unigd_unigd_remove_,    2},
-    {"_unigd_unigd_remove_id_", (DL_FUNC) &_unigd_unigd_remove_id_, 2},
-    {"_unigd_unigd_render_",    (DL_FUNC) &_unigd_unigd_render_,    6},
-    {"_unigd_unigd_renderers_", (DL_FUNC) &_unigd_unigd_renderers_, 0},
-    {"_unigd_unigd_state_",     (DL_FUNC) &_unigd_unigd_state_,     1},
-    {"_unigd_unigd_ugd_",       (DL_FUNC) &_unigd_unigd_ugd_,       6},
+    {"_unigd_unigd_clear_",                    (DL_FUNC) &_unigd_unigd_clear_,                    1},
+    {"_unigd_unigd_id_",                       (DL_FUNC) &_unigd_unigd_id_,                       3},
+    {"_unigd_unigd_info_",                     (DL_FUNC) &_unigd_unigd_info_,                     1},
+    {"_unigd_unigd_ipc_close_",                (DL_FUNC) &_unigd_unigd_ipc_close_,                0},
+    {"_unigd_unigd_ipc_open_",                 (DL_FUNC) &_unigd_unigd_ipc_open_,                 0},
+    {"_unigd_unigd_plot_find_",                (DL_FUNC) &_unigd_unigd_plot_find_,                2},
+    {"_unigd_unigd_remove_",                   (DL_FUNC) &_unigd_unigd_remove_,                   2},
+    {"_unigd_unigd_remove_id_",                (DL_FUNC) &_unigd_unigd_remove_id_,                2},
+    {"_unigd_unigd_render_",                   (DL_FUNC) &_unigd_unigd_render_,                   6},
+    {"_unigd_unigd_renderers_",                (DL_FUNC) &_unigd_unigd_renderers_,                0},
+    {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
+    {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
+    {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      6},
     {NULL, NULL, 0}
 };
 }

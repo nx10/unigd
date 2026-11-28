@@ -1,7 +1,6 @@
 
 #include "unigd_dev.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -341,7 +340,13 @@ void unigd_device::dev_mode(int mode, pDevDesc dd)
 void unigd_device::dev_close(pDevDesc dd)
 {
   debug_println("CLOSE");
-  m_closing = true;
+  {
+    const std::lock_guard<std::mutex> lock(m_wait_mutex);
+    m_closing = true;
+  }
+  // Release API callers waiting for R thread tasks before the client is closed
+  // (which may join their threads).
+  m_wait_cv.notify_all();
   m_initialized = false;
 
   // stop accepting draw calls
@@ -773,30 +778,49 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
     return t_fun(this);
   }
 
+  struct call_state
+  {
+    explicit call_state(T t_value) : value(t_value) {}
+
+    bool done{false};
+    T value;
+  };
+
+  auto state = std::make_shared<call_state>(t_fail);
   auto self = std::static_pointer_cast<unigd_device>(this->shared_from_this());
-  auto result = async::r_thread(
-      [self, t_fun, t_fail]() mutable -> T
+
+  async::r_thread(
+      [self, state, t_fun, t_fail]() mutable
       {
         // Release the reference here, so the device is never destroyed off the
         // R thread.
         const auto dev = std::move(self);
-        if (dev->m_closing)
+        T result = t_fail;
+        // A task that runs after the device started closing does nothing.
+        if (!dev->m_closing)
         {
-          return t_fail;
+          try
+          {
+            result = t_fun(dev.get());
+          }
+          catch (...)
+          {
+            result = t_fail;
+          }
         }
-        return t_fun(dev.get());
+        {
+          const std::lock_guard<std::mutex> lock(dev->m_wait_mutex);
+          state->value = result;
+          state->done = true;
+        }
+        dev->m_wait_cv.notify_all();
       });
 
-  // Poll instead of blocking: dev.off() may join this thread from the R thread
-  // while the task is still queued.
-  while (result.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
-  {
-    if (m_closing)
-    {
-      return t_fail;
-    }
-  }
-  return result.get();
+  // dev_close() wakes this up, so dev.off() can join this thread even while the
+  // task is still queued.
+  std::unique_lock<std::mutex> lock(m_wait_mutex);
+  m_wait_cv.wait(lock, [&] { return state->done || m_closing.load(); });
+  return state->done ? state->value : t_fail;
 }
 
 bool unigd_device::api_remove(ex::plot_id_t t_id)

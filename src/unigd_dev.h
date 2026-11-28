@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <compat/optional.hpp>
+#include <condition_variable>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -146,9 +147,13 @@ class unigd_device : public generic_dev<unigd_device>
 
   bool m_initialized{false};
 
-  // Set on the R thread when the device starts closing. API calls from other
-  // threads stop waiting for the R thread once this is set.
+  // Set on the R thread when the device starts closing. API calls fail once
+  // it is set, queued tasks skip their work, and waiting callers are released.
   std::atomic<bool> m_closing{false};
+  // Guards the completion of R thread tasks and m_closing changes, so waiting
+  // callers can not miss either.
+  std::mutex m_wait_mutex;
+  std::condition_variable m_wait_cv;
 
   // > 0 while this device is temporarily made current (scoped_select).
   int m_select_depth{0};

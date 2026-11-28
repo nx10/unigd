@@ -429,10 +429,11 @@ Internally, `unigd` uses a shared mutex to synchronize access to the plot store.
 
 Rendering at a new size, removing and clearing plots need R's main thread. The
 calling thread waits until R processes the request (when R is idle or
-processes events). Once the device starts closing these calls return `NULL` or
-`false` immediately, and calls that are already waiting return within a few
-milliseconds. A `close` callback may therefore join threads that are inside
-API calls.
+processes events). Once the device starts closing (before the client's `close`
+callback runs) these calls return `NULL` or `false` immediately, calls that are
+already waiting are released with the same result, and requests still queued
+for R's main thread are skipped when they run. A `close` callback may therefore
+join threads that are inside API calls.
 
 `device_destroy` may be called from any thread. If the handle holds the last
 reference to the device, the device is released on R's main thread.
