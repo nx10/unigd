@@ -4,6 +4,11 @@
 - SVG background rectangles now use absolute sizes instead of percentages, which some renderers (e.g. Qt) do not support (#51).
 - Fixed compilation on Termux/Android, where `fd_set` was undefined (#52).
 - Font resolution (font file, weight, family name and font features) is now cached per font family and face, instead of being looked up for every string metric and text draw call. This reduces overhead in text heavy plots. The vendored 'svglite' font utilities were removed.
+- Rewrote the build configuration. `configure` now checks every library (zlib, libpng, cairo, libtiff) by compiling and linking a test program with R's compilers and flags, using pkg-config, R's configured paths or explicit flags (`UNIGD_<LIB>_CFLAGS`, `UNIGD_<LIB>_LIBS`, `INCLUDE_DIR`, `LIB_DIR`). Missing required libraries (libpng, zlib) now fail with install hints instead of failing later at link time, and a summary lists which optional features were built.
+- Optional features can be turned off with `UNIGD_NO_CAIRO=1` or `UNIGD_NO_TIFF=1`, on all platforms.
+- macOS: `configure` no longer downloads libraries at install time (autobrew). It uses the static libraries R was built with (on CRAN, `/opt/R/<arch>`) or Homebrew via pkg-config, and never links X11, so cairo-enabled builds no longer depend on XQuartz.
+- Fixed cairo being reported as found when it could not be linked, and linking with static libtiff (`-ltiffxx` now precedes `-ltiff`).
+- Windows: `Makevars.win` uses pkg-config (Rtools44 and newer) and supports the same `UNIGD_NO_*` switches.
 
 # unigd 0.2.0
 

@@ -1,250 +1,422 @@
 #!/bin/sh
-# Configure script for unigd
-# Based on anticonf pattern by Jeroen Ooms
+# Configure script for unigd. Detects system libraries and writes src/Makevars.
 #
-# The script will try 'pkg-config' to find required cflags and ldflags.
-# Make sure this executable is in PATH when installing the package.
-# Alternatively, you can set INCLUDE_DIR and LIB_DIR manually:
-# R CMD INSTALL --configure-vars='INCLUDE_DIR=/.../include LIB_DIR=/.../lib'
+# Each library is resolved from the first source that compiles and links its
+# test program (src/sysdep_tests/<id>.c or .cpp) with R's compilers and flags:
+#
+#   1. UNIGD_<ID>_CFLAGS / UNIGD_<ID>_LIBS   explicit flags for one library
+#   2. INCLUDE_DIR / LIB_DIR                 generic prefix for all libraries
+#   3. pkg-config                            (--static first on macOS)
+#   4. R's configured paths (R CMD config CPPFLAGS / LDFLAGS) and system defaults
+#
+# Optional libraries can be forced off with UNIGD_NO_<ID>=1. Examples:
+#
+#   UNIGD_NO_CAIRO=1 R CMD INSTALL unigd
+#   R CMD INSTALL --configure-vars='UNIGD_NO_TIFF=1' unigd
+#   R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/x/include LIB_DIR=/opt/x/lib' unigd
+#
+# Details of every attempt are written to configure.log.
 
-# Cleanup on exit
-cleanup() {
-  rm -f tmp_libtiff_test tmp_libtiff_test-* configure.log autobrew
-}
-trap cleanup EXIT
+set -f
 
-# ------------------- Helpers -------------------
+# ------------------------------------------------------------------------------
+# Library declarations
+#
+# Libraries are checked in this order. List a library after the ones it needs:
+# link flags are prepended, so dependents end up first on the link line.
+UNIGD_LIBS="zlib png cairo tiff"
+#
+# Fields per library <id>:
+#   name      display name
+#   kind      required | optional
+#   needs     ids of optional libraries this one is useless without
+#   pc        pkg-config module(s)
+#   pcextra   flags put before the pkg-config libs (libs without a .pc file)
+#   incsub    header subdirectory, for fallbacks without pkg-config
+#   libs      fallback link flags; alternatives separated by '|'
+#   test      test program in src/sysdep_tests/
+#   feature   what is lost without it (optional libraries)
+#   deb rpm brew conda   package names for install hints
+# Each library <id> gets -DUNIGD_NO_<ID> when disabled.
 
-has_pkg_config() {
-  command -v pkg-config >/dev/null 2>&1
-}
+lib_zlib_name="zlib"
+lib_zlib_kind=required
+lib_zlib_pc="zlib"
+lib_zlib_libs="-lz"
+lib_zlib_test="zlib.c"
+lib_zlib_deb="zlib1g-dev" lib_zlib_rpm="zlib-devel" lib_zlib_brew="zlib" lib_zlib_conda="zlib"
 
-pkg_config_cflags() {
-  pkg-config --cflags "$@" 2>/dev/null
-}
+lib_png_name="libpng"
+lib_png_kind=required
+lib_png_pc="libpng"
+lib_png_incsub="libpng16"
+lib_png_libs="-lpng16 -lz|-lpng -lz"
+lib_png_test="png.c"
+lib_png_deb="libpng-dev" lib_png_rpm="libpng-devel" lib_png_brew="libpng" lib_png_conda="libpng"
 
-pkg_config_libs() {
-  pkg-config --libs "$@" 2>/dev/null
-}
+lib_cairo_name="cairo"
+lib_cairo_kind=optional
+lib_cairo_pc="cairo"
+lib_cairo_incsub="cairo"
+lib_cairo_libs="-lcairo|-lcairo -lpixman-1 -lfontconfig -lexpat -lfreetype -lpng16 -lbz2 -lz"
+lib_cairo_test="cairo.c"
+lib_cairo_feature="PNG, PDF, PS, EPS and TIFF output"
+lib_cairo_deb="libcairo2-dev" lib_cairo_rpm="cairo-devel" lib_cairo_brew="cairo" lib_cairo_conda="cairo"
 
-# Print a consistent section header
-log_section() {
-  echo ""
-  echo "--- $1"
-}
+lib_tiff_name="libtiff"
+lib_tiff_kind=optional
+lib_tiff_needs="cairo"
+lib_tiff_pc="libtiff-4"
+lib_tiff_pcextra="-ltiffxx"
+lib_tiff_libs="-ltiffxx -ltiff|-ltiffxx -ltiff -ljpeg -lz|-ltiffxx -ltiff -lwebp -lsharpyuv -lzstd -llzma -ljpeg -ldeflate -lz"
+lib_tiff_test="tiff.cpp"
+lib_tiff_feature="TIFF output"
+lib_tiff_deb="libtiff-dev" lib_tiff_rpm="libtiff-devel" lib_tiff_brew="libtiff" lib_tiff_conda="libtiff"
 
-# Print a key=value pair for debugging
-log_var() {
-  echo "  $1=$2"
-}
+# ------------------------------------------------------------------------------
+# Setup
 
-# Print an optional dependency warning with install hints
-warn_optional() {
-  _name="$1"
-  _feature="$2"
-  _define="$3"
-  _deb="$4"
-  _rpm="$5"
-  _brew="$6"
+LOGFILE="configure.log"
+CONFTEST_DIR="conftest.dir"
 
-  echo ""
-  echo "
-------------------------------------------------------------------------
-NOTE: ${_name} was not found.
+trap 'rm -rf "$CONFTEST_DIR"' EXIT
+rm -rf "$CONFTEST_DIR" && mkdir "$CONFTEST_DIR" || exit 1
+: > "$LOGFILE"
 
-unigd will still work, but ${_feature} will not be available.
+say() { printf '%s\n' "$*"; }
+log() { printf '%s\n' "$*" >> "$LOGFILE"; }
+getv() { eval "printf '%s' \"\${$1}\""; }
+upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
-To enable ${_feature}, install ${_name}:
+if [ -z "$R_HOME" ]; then
+  R_HOME=$(R RHOME 2>/dev/null)
+fi
+if [ -z "$R_HOME" ]; then
+  say "ERROR: could not determine R_HOME"
+  exit 1
+fi
+RBIN="${R_HOME}/bin/R"
 
-  Debian/Ubuntu:  sudo apt-get install ${_deb}
-  Fedora/RHEL:    sudo dnf install ${_rpm}
-  macOS Homebrew: brew install ${_brew}
+CC=$("$RBIN" CMD config CC)
+CFLAGS=$("$RBIN" CMD config CFLAGS)
+CXX=$("$RBIN" CMD config CXX)
+CXXFLAGS=$("$RBIN" CMD config CXXFLAGS)
+CPPFLAGS=$("$RBIN" CMD config CPPFLAGS)
+LDFLAGS=$("$RBIN" CMD config LDFLAGS)
 
-If ${_name} is installed but not detected, ensure pkg-config is in your
-PATH and PKG_CONFIG_PATH includes the relevant .pc file, or set paths
-manually:
+if [ -z "$CC" ] || [ -z "$CXX" ]; then
+  say "ERROR: R is not configured with C and C++ compilers"
+  exit 1
+fi
 
-  R CMD INSTALL --configure-vars='INCLUDE_DIR=... LIB_DIR=...'
-------------------------------------------------------------------------
-"
+OS=$(uname -s)
+PKG_CONFIG=${PKG_CONFIG:-pkg-config}
+HAVE_PKG_CONFIG=no
+if command -v "$PKG_CONFIG" >/dev/null 2>&1; then
+  HAVE_PKG_CONFIG=yes
+fi
 
-  if [ -f configure.log ] && [ -s configure.log ]; then
-    echo "Compiler output:"
-    cat configure.log
-    echo ""
+# Make pkg-config see the libraries R itself links against (e.g. /opt/R/<arch>
+# on CRAN macOS builders), after any user supplied PKG_CONFIG_PATH.
+for _f in $LDFLAGS; do
+  case "$_f" in
+    -L*)
+      _d="${_f#-L}/pkgconfig"
+      if [ -d "$_d" ]; then
+        PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$_d"
+      fi
+      ;;
+  esac
+done
+export PKG_CONFIG_PATH
+
+# Static archives first on macOS (CRAN builders ship only .a files).
+PC_MODES=""
+if [ "$OS" = "Darwin" ]; then
+  PC_MODES="--static"
+fi
+PC_MODES="$PC_MODES plain"
+
+log "R_HOME=$R_HOME"
+log "CC=$CC"
+log "CXX=$CXX"
+log "CPPFLAGS=$CPPFLAGS"
+log "CFLAGS=$CFLAGS"
+log "CXXFLAGS=$CXXFLAGS"
+log "LDFLAGS=$LDFLAGS"
+log "PKG_CONFIG=$PKG_CONFIG ($HAVE_PKG_CONFIG)"
+log "PKG_CONFIG_PATH=$PKG_CONFIG_PATH"
+
+# ------------------------------------------------------------------------------
+# Helpers
+
+# On macOS never link X11: the CRAN cairo build lists XQuartz dylibs in its
+# private libs, and unigd only uses image, PDF and PS surfaces.
+strip_x11() {
+  if [ "$OS" != "Darwin" ]; then
+    printf '%s' "$1"
+    return
   fi
+  _out=""
+  for _f in $1; do
+    case "$_f" in
+      -L/opt/X11*|-I/opt/X11*|-lX11|-lX11-xcb|-lXext|-lXrender|-lSM|-lICE|-lXau|-lXdmcp|-lxcb|-lxcb-*) ;;
+      *) _out="$_out $_f" ;;
+    esac
+  done
+  printf '%s' "${_out# }"
 }
 
-# ------------------- Cairo + Freetype -------------------
+# Drop repeated -I/-L/-D flags, keep the first occurrence.
+dedup_flags() {
+  _out=" "
+  for _f in $1; do
+    case "$_f" in
+      -I*|-L*|-D*)
+        case "$_out" in *" $_f "*) continue ;; esac
+        ;;
+    esac
+    _out="$_out$_f "
+  done
+  _out="${_out# }"
+  printf '%s' "${_out% }"
+}
 
-log_section "Checking for cairo and freetype2"
+# -I flags for <root>/<sub> for every existing root.
+incsub_flags() {
+  _sub=$1
+  shift
+  _out=""
+  if [ -n "$_sub" ]; then
+    for _r in "$@"; do
+      if [ -d "$_r/$_sub" ]; then
+        _out="$_out -I$_r/$_sub"
+      fi
+    done
+  fi
+  printf '%s' "${_out# }"
+}
 
-PKG_CFLAGS=""
-PKG_LIBS="-lcairo -lfreetype"
-PKG_TEST_FILE="src/sysdep_tests/sysdep_cairo.c"
+# try_link <id> <cflags> <libs>: compile and link the test program.
+try_link() {
+  _src="src/sysdep_tests/$(getv "lib_$1_test")"
+  case "$_src" in
+    *.c) _cc=$CC; _ccflags=$CFLAGS ;;
+    *) _cc=$CXX; _ccflags=$CXXFLAGS ;;
+  esac
+  log ""
+  log "+ $_cc $CPPFLAGS $2 $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $3"
+  $_cc $CPPFLAGS $2 $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $3 >> "$LOGFILE" 2>&1
+}
 
-# Use pkg-config if available
-if has_pkg_config; then
-  PKGCONFIG_CFLAGS="$(pkg_config_cflags cairo freetype2)"
-  PKGCONFIG_LIBS="$(pkg_config_libs cairo freetype2)"
-fi
-
-# On CRAN build machines do not use pkgconfig cairo (which depends on XQuartz)
-if [ -d "/Builds/CRAN-QA-Simon" ] || [ -d "/Volumes/Builds" ]; then
-  unset PKGCONFIG_CFLAGS
-  unset PKGCONFIG_LIBS
-fi
-
-# Determine flags: manual override > pkg-config > Homebrew fallback > autobrew
-if [ "$INCLUDE_DIR" ] || [ "$LIB_DIR" ]; then
-  echo "  Using manually specified INCLUDE_DIR / LIB_DIR"
-  PKG_CFLAGS="-I$INCLUDE_DIR $PKG_CFLAGS"
-  PKG_LIBS="-L$LIB_DIR $PKG_LIBS"
-elif [ "$PKGCONFIG_CFLAGS" ] || [ "$PKGCONFIG_LIBS" ]; then
-  echo "  Found via pkg-config"
-  PKG_CFLAGS="${PKGCONFIG_CFLAGS}"
-  PKG_LIBS="${PKGCONFIG_LIBS}"
-elif [ "$(uname)" = "Darwin" ]; then
-  if command -v brew >/dev/null 2>&1; then
-    BREWDIR="$(brew --prefix)"
-    export PKG_CONFIG_PATH="${BREWDIR}/opt/cairo/lib/pkgconfig:${BREWDIR}/opt/freetype/lib/pkgconfig:${BREWDIR}/lib/pkgconfig:${PKG_CONFIG_PATH}"
-    if has_pkg_config; then
-      PKG_CFLAGS="$(pkg_config_cflags cairo freetype2)"
-      PKG_LIBS="$(pkg_config_libs cairo freetype2)"
+# try_fallbacks <id> <cflags> <ldprefix> <source label>
+try_fallbacks() {
+  _alts=$(getv "lib_$1_libs")
+  while [ -n "$_alts" ]; do
+    _alt=${_alts%%|*}
+    case "$_alts" in
+      *"|"*) _alts=${_alts#*|} ;;
+      *) _alts="" ;;
+    esac
+    _libs="${3:+$3 }$_alt"
+    if try_link "$1" "$2" "$_libs"; then
+      found_cflags=$2
+      found_libs=$_libs
+      found_src=$4
+      return 0
     fi
-    if [ -z "$PKG_CFLAGS" ] && [ -z "$PKG_LIBS" ]; then
-      echo "  Using Homebrew fallback paths"
-      PKG_CFLAGS="-I${BREWDIR}/include/cairo -I${BREWDIR}/include/fontconfig -I${BREWDIR}/include/freetype2"
-      PKG_LIBS="-L${BREWDIR}/lib ${PKG_LIBS}"
+  done
+  return 1
+}
+
+try_pkg_config() {
+  [ "$HAVE_PKG_CONFIG" = yes ] || return 1
+  _pc=$(getv "lib_$1_pc")
+  [ -n "$_pc" ] || return 1
+  _extra=$(getv "lib_$1_pcextra")
+  for _mode in $PC_MODES; do
+    _m=""
+    [ "$_mode" = "--static" ] && _m="--static"
+    log ""
+    log "+ $PKG_CONFIG $_m --exists $_pc"
+    $PKG_CONFIG $_m --exists $_pc >> "$LOGFILE" 2>&1 || continue
+    _cf=$(strip_x11 "$($PKG_CONFIG $_m --cflags $_pc 2>>"$LOGFILE")")
+    _lf=$(strip_x11 "$($PKG_CONFIG $_m --libs $_pc 2>>"$LOGFILE")")
+    _lf="${_extra:+$_extra }$_lf"
+    if try_link "$1" "$_cf" "$_lf"; then
+      found_cflags=$_cf
+      found_libs=$_lf
+      found_src="pkg-config${_m:+ $_m} $_pc"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Include roots R and the compiler use, for headers in subdirectories.
+R_INCLUDE_ROOTS=""
+for _f in $CPPFLAGS; do
+  case "$_f" in
+    -I*) R_INCLUDE_ROOTS="$R_INCLUDE_ROOTS ${_f#-I}" ;;
+  esac
+done
+R_INCLUDE_ROOTS="$R_INCLUDE_ROOTS /usr/local/include /usr/include"
+
+detect_lib() {
+  _id=$1
+  _ID=$(upper "$_id")
+  _sub=$(getv "lib_${_id}_incsub")
+
+  _ucf=$(getv "UNIGD_${_ID}_CFLAGS")
+  _ulf=$(getv "UNIGD_${_ID}_LIBS")
+  if [ -n "$_ucf" ] || [ -n "$_ulf" ]; then
+    found_src="UNIGD_${_ID}_CFLAGS/UNIGD_${_ID}_LIBS"
+    if try_link "$_id" "$_ucf" "$_ulf"; then
+      found_cflags=$_ucf
+      found_libs=$_ulf
+      return 0
+    fi
+    # Explicit flags are authoritative.
+    found_src="not usable with $found_src"
+    return 1
+  fi
+
+  if [ -n "$INCLUDE_DIR" ] || [ -n "$LIB_DIR" ]; then
+    _cf="${INCLUDE_DIR:+-I$INCLUDE_DIR}"
+    if [ -n "$INCLUDE_DIR" ]; then
+      _cf="$_cf $(incsub_flags "$_sub" "$INCLUDE_DIR")"
+    fi
+    try_fallbacks "$_id" "$_cf" "${LIB_DIR:+-L$LIB_DIR}" "INCLUDE_DIR/LIB_DIR" && return 0
+  fi
+
+  try_pkg_config "$_id" && return 0
+
+  try_fallbacks "$_id" "$(incsub_flags "$_sub" $R_INCLUDE_ROOTS)" "" "R and system paths" && return 0
+
+  return 1
+}
+
+print_hints() {
+  _id=$1
+  _ID=$(upper "$_id")
+  say "  Debian/Ubuntu:  sudo apt-get install $(getv "lib_${_id}_deb")"
+  say "  Fedora/RHEL:    sudo dnf install $(getv "lib_${_id}_rpm")"
+  say "  macOS:          brew install pkgconf $(getv "lib_${_id}_brew")"
+  say "                  (or the CRAN static libraries from https://mac.r-project.org/bin/)"
+  say "  conda:          conda install -c conda-forge pkg-config $(getv "lib_${_id}_conda")"
+  say ""
+  say "If it is installed in a non-standard location, add its .pc file to"
+  say "PKG_CONFIG_PATH, or set the flags explicitly, e.g.:"
+  say ""
+  say "  R CMD INSTALL --configure-vars='UNIGD_${_ID}_CFLAGS=-I... UNIGD_${_ID}_LIBS=\"-L... -l...\"' unigd"
+  say "  R CMD INSTALL --configure-vars='INCLUDE_DIR=... LIB_DIR=...' unigd"
+}
+
+# ------------------------------------------------------------------------------
+# Detection
+
+say "unigd: checking system libraries (details in $LOGFILE)"
+
+ALL_CPPFLAGS=""
+ALL_LIBS=""
+SUMMARY=""
+
+for id in $UNIGD_LIBS; do
+  ID=$(upper "$id")
+  name=$(getv "lib_${id}_name")
+  kind=$(getv "lib_${id}_kind")
+  status=""
+  detail=""
+  missing=no
+
+  log ""
+  log "=== $name ($kind)"
+
+  if [ "$kind" = optional ] && [ -n "$(getv "UNIGD_NO_${ID}")" ] && [ "$(getv "UNIGD_NO_${ID}")" != 0 ]; then
+    status=no
+    detail="disabled by UNIGD_NO_${ID}"
+  fi
+
+  if [ -z "$status" ]; then
+    for need in $(getv "lib_${id}_needs"); do
+      if [ "$(getv "have_${need}")" != yes ]; then
+        status=no
+        detail="requires $(getv "lib_${need}_name")"
+      fi
+    done
+  fi
+
+  if [ -z "$status" ]; then
+    found_cflags=""
+    found_libs=""
+    found_src=""
+    if detect_lib "$id"; then
+      status=yes
+      detail=$found_src
+      ALL_CPPFLAGS="$ALL_CPPFLAGS $found_cflags"
+      ALL_LIBS="$found_libs $ALL_LIBS"
     else
-      echo "  Found via Homebrew pkg-config"
-    fi
-  else
-    curl -sfL "https://autobrew.github.io/scripts/cairo" > autobrew
-    if [ -f autobrew ]; then
-      echo "  Using autobrew"
-      . ./autobrew
+      status=no
+      detail=${found_src:-not found}
+      missing=yes
     fi
   fi
-fi
 
-# Find C compiler
-CC="$(${R_HOME}/bin/R CMD config CC)"
-CFLAGS="$(${R_HOME}/bin/R CMD config CFLAGS)"
-CPPFLAGS="$(${R_HOME}/bin/R CMD config CPPFLAGS)"
+  eval "have_${id}=\$status"
+  log "=> $status ($detail)"
+  say "  $name: $status ($detail)"
 
-log_var "PKG_CFLAGS" "$PKG_CFLAGS"
-log_var "PKG_LIBS" "$PKG_LIBS"
-
-# Test cairo configuration
-${CC} ${CPPFLAGS} ${PKG_CFLAGS} ${CFLAGS} -E ${PKG_TEST_FILE} >/dev/null 2>configure.log
-if [ $? -ne 0 ]; then
-  warn_optional "cairo" \
-    "some plot file formats (e.g. PNG via cairo)" \
-    "UNIGD_NO_CAIRO" \
-    "libcairo2-dev" \
-    "cairo-devel" \
-    "cairo"
-  PKG_CFLAGS="-DUNIGD_NO_CAIRO"
-  PKG_LIBS=""
-else
-  echo "  OK"
-fi
-
-# ------------------- libtiff -------------------
-
-log_section "Checking for libtiff"
-
-PKG_LIBTIFF_CFLAGS=""
-PKG_LIBTIFF_LIBS="-ltiff -ljpeg"
-PKG_LIBTIFF_TEST_FILE="src/sysdep_tests/sysdep_libtiff.cpp"
-
-if has_pkg_config; then
-  LIBTIFF_PC_CFLAGS="$(pkg-config --cflags --silence-errors libtiff-4 2>/dev/null)"
-  LIBTIFF_PC_LIBS="$(pkg_config_libs libtiff-4)"
-  if [ -n "$LIBTIFF_PC_LIBS" ]; then
-    echo "  Found via pkg-config"
-    PKG_LIBTIFF_CFLAGS="${LIBTIFF_PC_CFLAGS}"
-    PKG_LIBTIFF_LIBS="${LIBTIFF_PC_LIBS} -ltiffxx"
+  if [ "$status" = no ]; then
+    if [ "$kind" = required ]; then
+      say ""
+      say "------------------------------------------------------------------------"
+      say "ERROR: unigd requires $name, which was not found ($detail)."
+      say ""
+      say "Install it with:"
+      say ""
+      print_hints "$id"
+      say ""
+      say "Last lines of $LOGFILE:"
+      say ""
+      tail -n 20 "$LOGFILE"
+      say "------------------------------------------------------------------------"
+      exit 1
+    fi
+    ALL_CPPFLAGS="$ALL_CPPFLAGS -DUNIGD_NO_${ID}"
+    if [ "$missing" = yes ]; then
+      say ""
+      say "  NOTE: $name was not found, unigd will be built without $(getv "lib_${id}_feature")."
+      say "  To enable it, install $name:"
+      say ""
+      print_hints "$id" | sed 's/^./  &/'
+      say ""
+    fi
   fi
-fi
 
-# Find C++ compiler
-CXX="$(${R_HOME}/bin/R CMD config CXX)"
-CXXFLAGS="$(${R_HOME}/bin/R CMD config CXXFLAGS)"
+  SUMMARY="$SUMMARY
+  $(printf '%-8s %-4s %s' "$name" "$status" "$detail")"
+done
 
-log_var "PKG_LIBTIFF_CFLAGS" "$PKG_LIBTIFF_CFLAGS"
-log_var "PKG_LIBTIFF_LIBS" "$PKG_LIBTIFF_LIBS"
+ALL_CPPFLAGS=$(dedup_flags "$ALL_CPPFLAGS")
+ALL_LIBS=$(dedup_flags "$ALL_LIBS")
 
-# Test libtiff configuration
-${CXX} ${CPPFLAGS} ${PKG_LIBTIFF_CFLAGS} ${CXXFLAGS} ${PKG_LIBTIFF_TEST_FILE} ${PKG_LIBTIFF_LIBS} -o tmp_libtiff_test >/dev/null 2>configure.log
-if [ $? -ne 0 ]; then
-  warn_optional "libtiff-4" \
-    "TIFF output" \
-    "UNIGD_NO_TIFF" \
-    "libtiff-dev" \
-    "libtiff-devel" \
-    "libtiff"
-  PKG_LIBTIFF_CFLAGS="-DUNIGD_NO_TIFF"
-  PKG_LIBTIFF_LIBS=""
-else
-  echo "  OK"
-fi
+# ------------------------------------------------------------------------------
+# Output
 
-# ------------------- libpng -------------------
+sed_escape() { printf '%s\n' "$1" | sed -e 's/[\\&|]/\\&/g'; }
 
-log_section "Checking for libpng"
+sed -e "s|@cppflags@|$(sed_escape "$ALL_CPPFLAGS")|" \
+    -e "s|@libs@|$(sed_escape "$ALL_LIBS")|" \
+    src/Makevars.in > src/Makevars || exit 1
 
-PKG_LIBPNG_CFLAGS=""
-PKG_LIBPNG_LIBS="-lpng"
+say ""
+say "unigd configuration summary:$SUMMARY"
+say "  PKG_CPPFLAGS: $ALL_CPPFLAGS"
+say "  PKG_LIBS:     $ALL_LIBS"
+say ""
 
-if has_pkg_config; then
-  LIBPNG_PC_CFLAGS="$(pkg_config_cflags libpng)"
-  LIBPNG_PC_LIBS="$(pkg_config_libs libpng)"
-  if [ -n "$LIBPNG_PC_LIBS" ]; then
-    echo "  Found via pkg-config"
-    PKG_LIBPNG_CFLAGS="${LIBPNG_PC_CFLAGS}"
-    PKG_LIBPNG_LIBS="${LIBPNG_PC_LIBS}"
-  fi
-fi
-
-log_var "PKG_LIBPNG_CFLAGS" "$PKG_LIBPNG_CFLAGS"
-log_var "PKG_LIBPNG_LIBS" "$PKG_LIBPNG_LIBS"
-echo "  OK (using fallback -lpng if not found via pkg-config)"
-
-# ------------------- zlib -------------------
-
-log_section "Checking for zlib"
-
-PKG_ZLIB_CFLAGS=""
-PKG_ZLIB_LIBS="-lz"
-
-if has_pkg_config; then
-  ZLIB_PC_CFLAGS="$(pkg_config_cflags zlib)"
-  ZLIB_PC_LIBS="$(pkg_config_libs zlib)"
-  if [ -n "$ZLIB_PC_LIBS" ]; then
-    echo "  Found via pkg-config"
-    PKG_ZLIB_CFLAGS="${ZLIB_PC_CFLAGS}"
-    PKG_ZLIB_LIBS="${ZLIB_PC_LIBS}"
-  fi
-fi
-
-log_var "PKG_ZLIB_CFLAGS" "$PKG_ZLIB_CFLAGS"
-log_var "PKG_ZLIB_LIBS" "$PKG_ZLIB_LIBS"
-echo "  OK (using fallback -lz if not found via pkg-config)"
-
-# ------------------- Write Makevars -------------------
-
-ALL_CFLAGS="${PKG_CFLAGS} ${PKG_LIBTIFF_CFLAGS} ${PKG_LIBPNG_CFLAGS} ${PKG_ZLIB_CFLAGS}"
-ALL_LIBS="${PKG_LIBS} ${PKG_LIBTIFF_LIBS} ${PKG_LIBPNG_LIBS} ${PKG_ZLIB_LIBS}"
-
-log_section "Configuration summary"
-log_var "PKG_CPPFLAGS" "$ALL_CFLAGS"
-log_var "PKG_LIBS" "$ALL_LIBS"
-echo ""
-
-sed -e "s|@cflags@|${ALL_CFLAGS}|" \
-    -e "s|@libs@|${ALL_LIBS}|" \
-    src/Makevars.in > src/Makevars
+log ""
+log "PKG_CPPFLAGS=$ALL_CPPFLAGS"
+log "PKG_LIBS=$ALL_LIBS"
 
 exit 0

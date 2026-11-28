@@ -27,79 +27,97 @@ See [system requirements](#System-requirements) for troubleshooting.
 
 ## System requirements
 
-`libpng` and X11 are **required** on unix like systems (e.g. Linux, macOS). 
-`Cairo` is optional on unix like systems to enable PNG, PDF, EPS and PS renderers.
-`libtiff` is required on unix like systems to enable TIFF renderers.
+Binary packages from CRAN (Windows, macOS) need no extra setup. To install
+from source, unigd needs these system libraries:
+
+| Library | Required | Enables |
+|---------|----------|---------|
+| `libpng` | yes | |
+| `zlib` | yes | |
+| `cairo` | no | PNG, PDF, PS and EPS renderers |
+| `libtiff` | no | TIFF renderer (needs `cairo`) |
+
+The SVG, JSON, TikZ and other renderers are always available. Use
+`ugd_renderers()` to list the renderers of an installed build.
+
+The `configure` script looks for each library with `pkg-config` (keep it on
+your `PATH`), then in the paths R was built with. At the end it prints which
+optional features were found. Missing optional libraries only disable their
+renderers; missing required libraries stop the installation with install
+hints.
+
+### Debian, Ubuntu, etc.
+
+```sh
+sudo apt install pkg-config libpng-dev zlib1g-dev libcairo2-dev libtiff-dev
+```
+
+### Fedora, CentOS, RHEL, etc.
+
+```sh
+sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel libtiff-devel
+```
 
 ### macOS
 
-If `libpng` is missing install it via:
+With [Homebrew](https://brew.sh):
 
 ```sh
-brew install libpng
+brew install pkgconf libpng cairo libtiff
 ```
 
-If `Cairo` is missing install it via:
+Alternatively, install the static libraries CRAN uses to build packages from
+<https://mac.r-project.org/bin/> (into `/opt/R/<arch>`). unigd prefers these
+when they are present, since R itself is configured to use them:
+
+```r
+source("https://mac.R-project.org/bin/install.R")
+install.libs(c("pkgconfig", "libpng", "cairo", "tiff"))
+```
+
+unigd never links against X11, so XQuartz is not needed.
+
+### conda
 
 ```sh
-brew install cairo
+conda install -c conda-forge pkg-config libpng zlib cairo libtiff
 ```
 
-If `libtiff` is missing install it via:
+### Windows
+
+Rtools (version 4.4 or newer) contains all libraries. With older Rtools
+versions, which lack `pkg-config`, unigd is built without cairo and libtiff.
+
+### Fonts
+
+The `{systemfonts}` dependency needs `fontconfig` and `freetype2` when built
+from source on Linux (`libfontconfig1-dev` on Debian/Ubuntu,
+`fontconfig-devel` on Fedora).
+
+### Custom library locations and build options
+
+If a library is installed somewhere `pkg-config` does not look, add its `.pc`
+file directory to `PKG_CONFIG_PATH`, or pass flags explicitly. Per library
+(`ZLIB`, `PNG`, `CAIRO`, `TIFF`):
 
 ```sh
-brew install libtiff
+R CMD INSTALL --configure-vars='UNIGD_CAIRO_CFLAGS=-I/opt/cairo/include/cairo UNIGD_CAIRO_LIBS="-L/opt/cairo/lib -lcairo"' unigd
 ```
 
-If `X11` is missing the error message will include the text:
+or for all libraries at once:
 
 ```sh
-unable to load shared object [...] systemfonts/libs/systemfonts.so [...]
+R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/local/include LIB_DIR=/opt/local/lib' unigd
 ```
 
-Install [`XQuartz`](https://www.xquartz.org/).
-(see: <https://github.com/r-lib/systemfonts/issues/17>)
+Optional features can be turned off with `UNIGD_NO_CAIRO=1` or
+`UNIGD_NO_TIFF=1`, either as environment variables (on all platforms) or as
+`--configure-vars` (on Linux and macOS):
 
-### Linux
-
-For source installation on Linux, the fontconfig freetype2 library is required to install the `{systemfonts}` package, which is a dependency of `unigd`.
-
-#### Debian, Ubuntu, etc.
-
-```sh
-apt install libfontconfig1-dev
+```r
+Sys.setenv(UNIGD_NO_TIFF = "1")
+remotes::install_github("nx10/unigd")
 ```
 
-#### Fedora, CentOS, RHEL, etc.
-
-```sh
-dnf install fontconfig-devel
-```
-
-To support additional plot file formats (PDF, EPS, PS) optionally, the `Cairo` library is required.
-
-#### Debian, Ubuntu, etc.
-
-```sh
-apt install libcairo2-dev
-```
-
-#### Fedora, CentOS, RHEL, etc.
-
-```sh
-dnf install cairo-devel
-```
-
-To support additional TIFF formats optionally, the `libtiff` library is required.
-
-#### Debian, Ubuntu, etc.
-
-```sh
-apt install libtiff-dev
-```
-
-#### Fedora, EPEL, etc.
-
-```sh
-dnf install libtiff-devel
-```
+Details of every check are written to `configure.log` in the package source
+directory.

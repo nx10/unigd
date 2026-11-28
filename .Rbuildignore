@@ -22,3 +22,6 @@
 ^\.clangd$
 ^\.claude$
 ^CLAUDE\.md$
+^configure\.log$
+^conftest\.dir$
+^src/Makevars$
