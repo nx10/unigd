@@ -328,6 +328,88 @@ void start_call(int devnum, const std::string& op, double width, double height,
                                 "output"_nm = output});
 }
 
+namespace
+{
+// A client that renders the newest plot from its state_change callback.
+struct callback_client_state
+{
+  unigd_api_v1* api{nullptr};
+  UNIGD_HANDLE handle{nullptr};
+  double width{0};
+  double height{0};
+  int calls{0};
+  int rendered{0};
+};
+
+callback_client_state callback_state;
+unigd_graphics_client callback_client{
+    [](void*) {}, [](void*) {},
+    [](void* t_data)
+    {
+      auto* state = static_cast<callback_client_state*>(t_data);
+      if (!state->handle)
+      {
+        return;
+      }
+      state->calls++;
+      if (state->width <= 0)
+      {
+        return;
+      }
+      unigd_render_access access;
+      auto render = state->api->device_render_create(
+          state->handle, "svg", static_cast<UNIGD_PLOT_ID>(-1),
+          {state->width, state->height, 1}, &access);
+      if (render != nullptr && access.size > 0)
+      {
+        state->rendered++;
+      }
+      state->api->device_render_destroy(render);
+    },
+    [](void*) -> const char* { return "unigd test callback"; }};
+}  // namespace
+
+// Attaches a client to device `devnum` that counts state_change callbacks and,
+// with a width, renders the newest plot at width x height from each (on R's
+// main thread, as the C API allows).
+[[cpp11::register]] void unigd_test_callback_attach_(int devnum, double width,
+                                                     double height)
+{
+  unigd_api_v1* api = nullptr;
+  if (unigd_api_v1_create(&api) != 0 || !api)
+  {
+    cpp11::stop("Could not create API");
+  }
+  callback_state = callback_client_state();
+  callback_state.api = api;
+  callback_state.width = width;
+  callback_state.height = height;
+  callback_state.handle = api->device_attach(devnum, &callback_client,
+                                             api->register_client_id(), &callback_state);
+  if (!callback_state.handle)
+  {
+    unigd_api_v1_destroy(api);
+    callback_state = callback_client_state();
+    cpp11::stop("Could not attach to device");
+  }
+}
+
+// Stops the callback client (it stays attached, doing nothing) and reports
+// its callbacks and successful renders.
+[[cpp11::register]] cpp11::list unigd_test_callback_detach_()
+{
+  using namespace cpp11::literals;
+  const int calls = callback_state.calls;
+  const int rendered = callback_state.rendered;
+  if (callback_state.handle)
+  {
+    callback_state.api->device_destroy(callback_state.handle);
+    unigd_api_v1_destroy(callback_state.api);
+  }
+  callback_state = callback_client_state();
+  return cpp11::writable::list({"calls"_nm = calls, "rendered"_nm = rendered});
+}
+
 // Number of state_change callbacks received by test clients.
 [[cpp11::register]] int unigd_test_state_changes_()
 {

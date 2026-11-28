@@ -76,6 +76,14 @@ unigd_test_call_finish_ <- function() {
   .Call(`_unigd_unigd_test_call_finish_`)
 }
 
+unigd_test_callback_attach_ <- function(devnum, width, height) {
+  invisible(.Call(`_unigd_unigd_test_callback_attach_`, devnum, width, height))
+}
+
+unigd_test_callback_detach_ <- function() {
+  .Call(`_unigd_unigd_test_callback_detach_`)
+}
+
 unigd_test_state_changes_ <- function() {
   .Call(`_unigd_unigd_test_state_changes_`)
 }

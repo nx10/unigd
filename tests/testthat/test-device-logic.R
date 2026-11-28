@@ -520,3 +520,180 @@ test_that("a replay error without a message warns with a fallback text", {
     "^Replaying the plot failed[.]$"
   )
 })
+
+test_that("drawing after an interrupted replay keeps the page incomplete", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$jump <- FALSE
+  st$runs <- 0
+  grDevices::recordGraphics(
+    {
+      st$runs <- st$runs + 1
+      if (st$jump) invokeRestart("unigd_test_jump")
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$runs <- 0
+  st$jump <- TRUE
+  withRestarts(
+    ugd_render(width = 300, height = 200),
+    unigd_test_jump = function() NULL
+  )
+  st$jump <- FALSE
+  points(NA, NA) # a graphics call that draws nothing
+  points(0.5, 0.5)
+  ugd_render(width = 300, height = 200)
+  expect_equal(st$runs, 2)
+})
+
+# Draws the first rectangle, then fails on the second fill when st$armed.
+record_failing_rects <- function(st) {
+  grDevices::recordGraphics(
+    if (st$armed) {
+      grid::grid.rect(
+        x = c(0.25, 0.75), width = 0.1, height = 0.1,
+        gp = grid::gpar(fill = c("#FF0000", "nosuchcolour"))
+      )
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+}
+
+test_that("a replay that fails inside a graphics call leaves no partial drawing", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  record_failing_rects(st)
+  st$armed <- TRUE
+  expect_warning(ugd_render(width = 300, height = 200), "nosuchcolour")
+  st$armed <- FALSE
+  points(0.5, 0.5)
+  expect_no_match(ugd_render(width = 300, height = 200), "#FF0000", fixed = TRUE)
+})
+
+test_that("a replay that fails inside a graphics call does not defer C API calls", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  record_failing_rects(st)
+  st$armed <- TRUE
+  expect_warning(ugd_render(width = 300, height = 200), "nosuchcolour")
+  st$armed <- FALSE
+  unigd_test_call_start_(d, "remove", 0, 0)
+  expect_true(unigd_test_call_poll_(2000))
+  expect_true(unigd_test_call_finish_()$ok)
+  expect_equal(ugd_state()$hsize, 1)
+})
+
+# Renders the newest plot of device d at 300 x 200 from another thread and
+# runs queued tasks until it has finished, then lets R check for interrupts.
+# Returns whether R raised one (on Windows the task may already run while R
+# evaluates code).
+render_raises_interrupt <- function(d) {
+  tryCatch(
+    {
+      unigd_test_call_start_(d, "render", 300, 200)
+      unigd_test_call_poll_(5000)
+      x <- 0
+      for (i in 1:5000) x <- x + 1
+      FALSE
+    },
+    interrupt = function(e) TRUE
+  )
+}
+
+test_that("an R error in a C API call fails it without raising an interrupt", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) stop("replay boom"),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  # The replay's warning becomes an R error in the call.
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE, after = FALSE)
+  out <- capture.output(interrupted <- render_raises_interrupt(d), type = "message")
+  options(old)
+  expect_false(interrupted)
+  expect_match(paste(out, collapse = "\n"), "replay boom", fixed = TRUE)
+  expect_false(unigd_test_call_finish_()$ok)
+})
+
+test_that("an interrupt in a C API call is raised in R afterwards", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "interrupt_probe")
+  st <- new.env()
+  st$armed <- FALSE
+  st$runs <- 0
+  grDevices::recordGraphics(
+    {
+      st$runs <- st$runs + 1
+      if (st$armed) {
+        st$armed <- FALSE
+        # What R signals for a user interrupt.
+        signalCondition(structure(list(), class = c("interrupt", "condition")))
+      }
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$runs <- 0
+  st$armed <- TRUE
+  expect_true(render_raises_interrupt(d))
+  expect_false(unigd_test_call_finish_()$ok)
+  expect_equal(st$runs, 1)
+  # The interrupted page is replayed again.
+  expect_match(ugd_render(width = 300, height = 200), "interrupt_probe", fixed = TRUE)
+  expect_equal(st$runs, 2)
+})
+
+test_that("clients may call back in from the state change of a remove", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_callback_detach_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "first_plot")
+  plot.new()
+  unigd_test_callback_attach_(d, 300, 200)
+  ugd_remove()
+  res <- unigd_test_callback_detach_()
+  expect_equal(res$calls, 1)
+  expect_equal(res$rendered, 1)
+  expect_match(ugd_render(), 'width="300.00"', fixed = TRUE)
+})
+
+test_that("a clear notifies clients also when resetting par() fails", {
+  ugd(reset_par = TRUE)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_callback_detach_(), add = TRUE, after = FALSE)
+  plot.new()
+  unigd_test_callback_attach_(d, 0, 0)
+  local_mocked_bindings(par = function(...) stop("par boom"), .package = "graphics")
+  expect_error(ugd_clear(), "par boom")
+  expect_equal(unigd_test_callback_detach_()$calls, 1)
+  expect_equal(ugd_state()$hsize, 0)
+})

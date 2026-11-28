@@ -1090,7 +1090,7 @@ void unigd_device::dev_newPage(pGEcontext gc, pDevDesc dd)
       m_history.put_last(m_target.get_newest_index(), dd);
     }
     debug_print("    -> add new page to server\n");
-    m_target.set_index(m_data_store->append({width, height}));
+    m_target.set_index(static_cast<int>(m_data_store->append({width, height})));
     m_target.set_newest_index(m_target.get_index());
   }
   else
@@ -1239,11 +1239,19 @@ void unigd_device::put(std::shared_ptr<renderers::DrawCall>&& t_dc)
 
 void unigd_device::flush_dc_buffer(bool t_silent)
 {
+  if (m_dc_buffer.empty())
+  {
+    // A write would copy a page that a render holds.
+    if (!t_silent)
+    {
+      m_data_store->touch();
+    }
+    return;
+  }
   m_data_store->add_dc(m_target.get_index(), std::move(m_dc_buffer), t_silent);
   m_dc_buffer = std::vector<std::shared_ptr<unigd::renderers::DrawCall>>();
 }
 
-// index must be a normalized (absolute) page index.
 unigd_device::rewrite_guard::rewrite_guard(unigd_device* t_dev) : m_dev(t_dev)
 {
   // Plotting code that a replay runs (or par() in a clear) calling back in
@@ -1259,6 +1267,21 @@ unigd_device::rewrite_guard::rewrite_guard(unigd_device* t_dev) : m_dev(t_dev)
 unigd_device::rewrite_guard::~rewrite_guard()
 {
   m_dev->m_rewriting = false;
+}
+
+unigd_device::notify_scope::~notify_scope()
+{
+  if (!m_armed || !m_dev->m_client)
+  {
+    return;
+  }
+  try
+  {
+    m_dev->m_client->state_change(m_dev->m_client_data);
+  }
+  catch (...)
+  {
+  }
 }
 
 namespace
@@ -1280,6 +1303,15 @@ void warn_failed(const char* t_what, bool t_ok, const std::string& t_error)
 }
 }  // namespace
 
+void unigd_device::end_failed_replay(pDevDesc dd, Rboolean t_record)
+{
+  // Left FALSE by a recorded operation (recordGraphics()) the error ended.
+  desc2GEDesc(dd)->recordGraphics = t_record;
+  // Drop what the failed graphics call left.
+  dev_onExit(dd);
+}
+
+// index must be a normalized (absolute) page index.
 bool unigd_device::plt_prerender(int index, double width, double height)
 {
   pDevDesc dd = own_pDevDesc();
@@ -1310,6 +1342,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   debug_print("[render_page] index=%i\n", index);
 
   replaying = true;
+  const Rboolean record = desc2GEDesc(dd)->recordGraphics;
   // An R error ends the replay (like R's own devices, the page keeps what was
   // drawn); an interrupt is let through after cleanup.
   bool ok = true;
@@ -1338,6 +1371,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     {
       interrupt = std::current_exception();
     }
+    if (!ok || interrupt)
+    {
+      end_failed_replay(dd, record);
+    }
     // The device is at the new size and drew what was replayed: keep it. An
     // interrupted page is replayed again before it is rendered.
     rewrite.commit(static_cast<bool>(interrupt));
@@ -1360,6 +1397,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
         interrupt = std::current_exception();
       }
     }
+    if (!restore_ok || interrupt)
+    {
+      end_failed_replay(dd, record);
+    }
     m_target.set_index(m_target.get_newest_index());
   }
   busy.commit();
@@ -1375,6 +1416,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
 
 bool unigd_device::plt_clear()
 {
+  notify_scope notify(this);
   rewrite_guard guard(this);
   bool r = false;
   {
@@ -1391,6 +1433,7 @@ bool unigd_device::plt_clear()
     m_target.set_void();
     m_target.set_newest_index(-1);
     busy.commit();
+    notify.arm();
 
     if (m_reset_par.size() != 0 && own_pDevDesc() != nullptr)
     {
@@ -1399,12 +1442,6 @@ bool unigd_device::plt_clear()
       par(m_reset_par);
       select.restore();
     }
-  }
-
-  // Outside busy_scope, so the client may call back in.
-  if (m_client)
-  {
-    m_client->state_change(m_client_data);
   }
 
   return r;
@@ -1419,6 +1456,7 @@ bool unigd_device::plt_remove(int index)
     return false;
   }
   index = *index_norm;
+  notify_scope notify(this);
   rewrite_guard guard(this);
 
   bool ok = true;
@@ -1442,6 +1480,7 @@ bool unigd_device::plt_remove(int index)
     {
       return false;
     }
+    notify.arm();
 
     // remove from history
     debug_print("[hist_remove] index = %i\n", index);
@@ -1474,6 +1513,7 @@ bool unigd_device::plt_remove(int index)
       debug_print("   -> last removed replay new last\n");
       scoped_select select(this);
       replaying = true;
+      const Rboolean record = desc2GEDesc(dd)->recordGraphics;
       resize_device_to_page(dd);
       // recreate state of the element before last
       try
@@ -1484,16 +1524,22 @@ bool unigd_device::plt_remove(int index)
       {
         interrupt = std::current_exception();
       }
-      rewrite->commit();
+      if (!ok || interrupt)
+      {
+        end_failed_replay(dd, record);
+      }
+      rewrite->commit(static_cast<bool>(interrupt));
       select.restore();
+    }
+    else if (replay)
+    {
+      // No snapshot recreates the page before last: start an empty display
+      // list (as a new page does), so resizes do not replay the removed plot
+      // into it.
+      cpp11::safe[GEinitDisplayList](desc2GEDesc(dd));
     }
   }
 
-  // Outside busy_scope, so the client may call back in.
-  if (m_client)
-  {
-    m_client->state_change(m_client_data);
-  }
   if (interrupt)
   {
     std::rethrow_exception(interrupt);
@@ -1529,7 +1575,8 @@ bool unigd_device::plt_render(int index, double width, double height,
 
 int unigd_device::plt_index(ex::plot_id_t id)
 {
-  return m_data_store->find_index(id).value_or(-1);
+  const auto index = m_data_store->find_index(id);
+  return index ? static_cast<int>(*index) : -1;
 }
 
 ex::device_state unigd_device::plt_state()
@@ -1563,12 +1610,14 @@ struct protected_call
 {
   F* fun;
   D* dev;
-  std::experimental::optional<T> result;
-  bool failed;
+  SEXP* deferred;  // see catch_interrupt()
+  std::experimental::optional<T> result{};
+  bool failed{false};
+  bool interrupted{false};
 };
 
 template <typename T, typename F, typename D>
-void protected_call_body(void* t_data)
+SEXP protected_call_try(void* t_data)
 {
   auto* call = static_cast<protected_call<T, F, D>*>(t_data);
   SEXP token = nullptr;
@@ -1590,12 +1639,34 @@ void protected_call_body(void* t_data)
     REprintf("Error in unigd: unknown C++ exception\n");
     call->failed = true;
   }
+  if (token == nullptr)
+  {
+    token = *call->deferred;
+  }
+  *call->deferred = nullptr;
   if (token != nullptr)
   {
-    // Finish the R error's unwind; it ends at R_ToplevelExec(), which has
-    // already printed the error message.
+    // Finish the jump: an interrupt ends at the handler below, an R error at
+    // R_ToplevelExec(), which has already printed its message.
     R_ContinueUnwind(token);
   }
+  return R_NilValue;
+}
+
+SEXP protected_call_interrupt(SEXP, void* t_data)
+{
+  *static_cast<bool*>(t_data) = true;
+  return R_NilValue;
+}
+
+template <typename T, typename F, typename D>
+void protected_call_body(void* t_data)
+{
+  auto* call = static_cast<protected_call<T, F, D>*>(t_data);
+  SEXP conds = PROTECT(Rf_mkString("interrupt"));
+  R_tryCatch(&protected_call_try<T, F, D>, call, conds, &protected_call_interrupt,
+             &call->interrupted, nullptr, nullptr);
+  UNPROTECT(1);
 }
 
 template <typename T>
@@ -1678,15 +1749,20 @@ class task_completion
 template <typename T, typename F>
 std::experimental::optional<T> unigd_device::run_protected(F& t_fun, T t_fail)
 {
-  protected_call<T, F, unigd_device> call{&t_fun, this, {}, false};
+  protected_call<T, F, unigd_device> call{&t_fun, this, &m_deferred_unwind};
   const bool done = R_ToplevelExec(&protected_call_body<T, F, unigd_device>, &call);
-  if (m_interrupted)
+  m_deferred_unwind = nullptr;
+  if (call.interrupted)
   {
-    // A task caught an interrupt after its work was done (see
-    // catch_interrupt()): hand it back to R, which raises it at its next
-    // check.
-    m_interrupted = false;
+    // Hand the interrupt back to R, which raises it at its next
+    // R_CheckUserInterrupt() (on all platforms; Windows also polls UserBreak
+    // there). What the task did until then is its result.
     R_interrupts_pending = 1;
+    if (!call.result)
+    {
+      return t_fail;
+    }
+    return call.result;
   }
   if (!done || call.failed)
   {
