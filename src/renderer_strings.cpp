@@ -19,10 +19,7 @@ void RendererStrings::get_data(const uint8_t** t_buf, size_t* t_size) const
 void RendererStrings::page(const Page& t_page)
 {
   string_count = 0;
-  for (auto it = t_page.dcs.begin(); it != t_page.dcs.end(); ++it)
-  {
-    (*it)->visit(this);
-  }
+  for_each_draw_call(t_page.dcs, [&](const DrawCall& dc) { dc.visit(this); });
 }
 
 void RendererStrings::visit(const Rect* t_rect) {}

@@ -50,8 +50,8 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
 
 // Writes go to the new page of a rewrite, to the stored page in place if no
 // render holds it, or else to a copy that replaces it. The copy shares the
-// draw calls and is made outside the lock; only the R thread writes, so the
-// page does not change meanwhile.
+// full chunks of the draw stream and is made outside the lock; only the R thread writes,
+// so the page does not change meanwhile.
 template <typename F>
 bool page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
 {
@@ -100,18 +100,7 @@ bool page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
   return true;
 }
 
-void page_store::add_dc(ex::plot_relative_t t_index,
-                        std::shared_ptr<renderers::DrawCall>&& t_dc, bool t_silent)
-{
-  if (m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dc)); }) &&
-      !t_silent)
-  {
-    touch();
-  }
-}
-
-void page_store::add_dc(ex::plot_relative_t t_index,
-                        std::vector<std::shared_ptr<renderers::DrawCall>>&& t_dcs,
+void page_store::add_dc(ex::plot_relative_t t_index, renderers::DrawStream&& t_dcs,
                         bool t_silent)
 {
   if (m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dcs)); }) &&

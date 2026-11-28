@@ -113,25 +113,27 @@ void RendererCairo::render_page(const Page* t_page)
                   first_clip.rect.height);
   cairo_clip(cr);
   auto last_clip_id = first_clip.id;
-  for (const auto& dc : t_page->dcs)
-  {
-    if (dc->clip_id != last_clip_id)
-    {
-      const auto& next_clip =
-          *std::find_if(t_page->cps.begin(), t_page->cps.end(),
-                        [&](const Clip& clip) { return clip.id == dc->clip_id; });
+  for_each_draw_call(
+      t_page->dcs,
+      [&](const DrawCall& dc)
+      {
+        if (dc.clip_id != last_clip_id)
+        {
+          const auto& next_clip =
+              *std::find_if(t_page->cps.begin(), t_page->cps.end(),
+                            [&](const Clip& clip) { return clip.id == dc.clip_id; });
 
-      cairo_reset_clip(
-          cr);  // todo: cairo docs discourages this (but R grDevices does it)
-      cairo_new_path(cr);
-      cairo_rectangle(cr, next_clip.rect.x, next_clip.rect.y, next_clip.rect.width,
-                      next_clip.rect.height);
-      cairo_clip(cr);
+          cairo_reset_clip(
+              cr);  // todo: cairo docs discourages this (but R grDevices does it)
+          cairo_new_path(cr);
+          cairo_rectangle(cr, next_clip.rect.x, next_clip.rect.y, next_clip.rect.width,
+                          next_clip.rect.height);
+          cairo_clip(cr);
 
-      last_clip_id = next_clip.id;
-    }
-    dc->visit(this);
-  }
+          last_clip_id = next_clip.id;
+        }
+        dc.visit(this);
+      });
 }
 
 void RendererCairo::visit(const Rect* t_rect)
@@ -170,24 +172,26 @@ void RendererCairo::visit(const Text* t_text)
   struct Piece
   {
     std::string str;
-    const std::string* family;
+    std::string family;
   };
 
   std::vector<Piece> pieces;
-  const auto& str = t_text->str;
+  const auto str = t_text->str;
+  const std::string family(t_text->text.font_family);
   std::size_t pos = 0;
   for (const auto& run : t_text->text.fallback)
   {
     if (run.begin > pos)
     {
-      pieces.push_back({str.substr(pos, run.begin - pos), &t_text->text.font_family});
+      pieces.push_back({std::string(str.substr(pos, run.begin - pos)), family});
     }
-    pieces.push_back({str.substr(run.begin, run.end - run.begin), &run.font_family});
+    pieces.push_back({std::string(str.substr(run.begin, run.end - run.begin)),
+                      std::string(run.font_family)});
     pos = run.end;
   }
   if (pos < str.size() || pieces.empty())
   {
-    pieces.push_back({str.substr(pos), &t_text->text.font_family});
+    pieces.push_back({std::string(str.substr(pos)), family});
   }
 
   const auto slant =
@@ -196,7 +200,7 @@ void RendererCairo::visit(const Text* t_text)
       (t_text->text.weight >= 700) ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL;
   const auto select = [&](const Piece& p)
   {
-    cairo_select_font_face(cr, p.family->c_str(), slant, weight);
+    cairo_select_font_face(cr, p.family.c_str(), slant, weight);
     cairo_set_font_size(cr, t_text->text.fontsize);
   };
 

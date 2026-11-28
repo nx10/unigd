@@ -331,7 +331,6 @@ class unigd_device : public generic_dev<unigd_device>
   class scoped_select;
   class busy_scope;
 
-  void put(std::shared_ptr<renderers::DrawCall>&& t_dc);
   void flush_dc_buffer(bool t_silent);
   // After a replay that an R error or interrupt ended, reset what GEonExit()
   // would (it only runs for jumps to top level). t_record: recordGraphics
@@ -409,7 +408,8 @@ class unigd_device : public generic_dev<unigd_device>
 
   LastWidth m_last_width{nullptr, 0, {}, {}, 0};
 
-  std::vector<std::shared_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
+  // Draw calls of the running graphics operation (dropped if it fails).
+  renderers::DrawStream m_dc_buffer{};
 };
 
 }  // namespace unigd

@@ -68,7 +68,7 @@ static inline jcol hexcol(color_t t_color)
 }
 
 // Quoted JSON string.
-static inline void json_string(fmt::memory_buffer& os, const std::string& t_str)
+static inline void json_string(fmt::memory_buffer& os, std::string_view t_str)
 {
   os.push_back('"');
   for (const char c : t_str)
@@ -117,7 +117,7 @@ static inline jline json_lineinfo(const LineInfo& t_line)
 }
 
 static inline void json_verts(fmt::memory_buffer& os,
-                              const std::vector<unigd::gvertex<double>>& t_verts)
+                              span<unigd::gvertex<double>> t_verts)
 {
   fmt::format_to(std::back_inserter(os), "[");
   for (auto it = t_verts.begin(); it != t_verts.end(); ++it)
@@ -167,16 +167,19 @@ void RendererJSON::page(const Page& t_page)
   }
 
   fmt::format_to(std::back_inserter(os), "\n ],\n \"draw_calls\": [\n  ");
-  for (auto it = t_page.dcs.begin(); it != t_page.dcs.end(); ++it)
-  {
-    if (it != t_page.dcs.begin())
-    {
-      fmt::format_to(std::back_inserter(os), ",\n  ");
-    }
-    fmt::format_to(std::back_inserter(os), "{{ ");
-    (*it)->visit(this);
-    fmt::format_to(std::back_inserter(os), " }}");
-  }
+  bool first = true;
+  for_each_draw_call(t_page.dcs,
+                     [&](const DrawCall& dc)
+                     {
+                       if (!first)
+                       {
+                         fmt::format_to(std::back_inserter(os), ",\n  ");
+                       }
+                       first = false;
+                       fmt::format_to(std::back_inserter(os), "{{ ");
+                       dc.visit(this);
+                       fmt::format_to(std::back_inserter(os), " }}");
+                     });
   fmt::format_to(std::back_inserter(os), "\n ]\n}}");
 }
 
