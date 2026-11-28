@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -130,18 +131,22 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Asynchronous access (any thread)
 
-  // Calls that need the R thread wait at most t_wait for it to start them
-  // (once started they run to completion). If it does not, *t_busy is set,
-  // the queued task is skipped when R gets to it, and the client is notified
-  // once R is available again. A busy render returns the stored page at its
-  // stored size instead.
-  std::unique_ptr<ex::render_data> api_render(ex::renderer_id_t t_renderer_id,
-                                              ex::plot_id_t t_plot_id, double t_width,
-                                              double t_height, double t_scale,
-                                              std::chrono::milliseconds t_wait,
-                                              bool* t_busy);
-  bool api_remove(ex::plot_id_t t_id, std::chrono::milliseconds t_wait, bool* t_busy);
-  bool api_clear(std::chrono::milliseconds t_wait, bool* t_busy);
+  // Without t_wait, calls that need the R thread wait for it indefinitely
+  // (requests deferred by drawing give up after 10 s). With t_wait, they wait
+  // at most that long for R to start them (once started they run to
+  // completion); if R does not, the status is UNIGD_CALL_BUSY, the queued task
+  // is skipped when R gets to it, and the client is notified once R runs tasks
+  // again. A busy render then returns the stored page at its stored size. A
+  // t_wait of 0 queues no task: it only reports UNIGD_CALL_BUSY.
+  std::unique_ptr<ex::render_data> api_render(
+      ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
+      double t_height, double t_scale,
+      std::experimental::optional<std::chrono::milliseconds> t_wait,
+      UNIGD_CALL_STATUS* t_status);
+  UNIGD_CALL_STATUS api_remove(
+      ex::plot_id_t t_id, std::experimental::optional<std::chrono::milliseconds> t_wait);
+  UNIGD_CALL_STATUS api_clear(
+      std::experimental::optional<std::chrono::milliseconds> t_wait);
 
   // R thread tasks must not run now: a replay, remove or clear of any unigd
   // device is in progress.
@@ -212,9 +217,11 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
-  // busy_scopes of this device (replay, remove, clear) in progress. Guarded by
-  // m_waits->mutex; m_waits->cv is notified when it drops to 0.
-  int m_busy_scopes{0};
+  // Held exclusively by the R thread while it rewrites stored pages (replay,
+  // remove, clear), shared by renders from the page store on other threads,
+  // so they never see a page mid-replay.
+  std::shared_timed_mutex m_rewrite_mutex;
+  int m_rewrite_depth{0};  // R thread only
 
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
@@ -241,12 +248,14 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Run t_fun(device) on the R thread and wait for the result, or return
   // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
-  // can not run now; the call is then queued again shortly. If no attempt has
-  // run t_fun within t_wait, returns t_fail and sets *t_busy.
+  // can not run now; the call is then queued again shortly. With t_wait, if
+  // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   template <typename T, typename F>
-  T run_on_r_thread(F t_fun, T t_fail, std::chrono::milliseconds t_wait, bool* t_busy);
-  // A busy call was skipped: notify the client now that R runs tasks again.
-  void on_skipped_task();
+  T run_on_r_thread(F t_fun, T t_fail,
+                    std::experimental::optional<std::chrono::milliseconds> t_wait,
+                    bool* t_busy);
+  // R runs tasks: send a pending notification unless R is drawing.
+  void notify_if_idle();
 
   // Run t_fun(this) in a top-level R context (R_ToplevelExec), so R errors end
   // there instead of crossing C++ frames or being dropped mid-unwind.

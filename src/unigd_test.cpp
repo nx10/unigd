@@ -333,3 +333,16 @@ void start_call(int devnum, const std::string& op, double width, double height,
 {
   return state_changes;
 }
+
+// unigd_api_v1_revision() as a LinkingTo client sees it.
+[[cpp11::register]] int unigd_test_api_revision_()
+{
+  unigd_api_v1* api = nullptr;
+  if (unigd_api_v1_create(&api) != 0 || !api)
+  {
+    cpp11::stop("Could not create API");
+  }
+  const int rev = unigd_api_v1_revision(api);
+  unigd_api_v1_destroy(api);
+  return rev;
+}

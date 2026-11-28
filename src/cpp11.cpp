@@ -142,6 +142,13 @@ extern "C" SEXP _unigd_unigd_test_state_changes_() {
     return cpp11::as_sexp(unigd_test_state_changes_());
   END_CPP11
 }
+// unigd_test.cpp
+int unigd_test_api_revision_();
+extern "C" SEXP _unigd_unigd_test_api_revision_() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_api_revision_());
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -156,6 +163,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_render_",                   (DL_FUNC) &_unigd_unigd_render_,                   6},
     {"_unigd_unigd_renderers_",                (DL_FUNC) &_unigd_unigd_renderers_,                0},
     {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
+    {"_unigd_unigd_test_api_revision_",        (DL_FUNC) &_unigd_unigd_test_api_revision_,        0},
     {"_unigd_unigd_test_call_finish_",         (DL_FUNC) &_unigd_unigd_test_call_finish_,         0},
     {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
     {"_unigd_unigd_test_call_start_",          (DL_FUNC) &_unigd_unigd_test_call_start_,          4},

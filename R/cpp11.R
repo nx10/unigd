@@ -75,3 +75,7 @@ unigd_test_call_finish_ <- function() {
 unigd_test_state_changes_ <- function() {
   .Call(`_unigd_unigd_test_state_changes_`)
 }
+
+unigd_test_api_revision_ <- function() {
+  .Call(`_unigd_unigd_test_api_revision_`)
+}

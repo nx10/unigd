@@ -328,3 +328,73 @@ test_that("a started call is waited for past the wait", {
   expect_gte(res$seconds, 0.5)
   expect_match(res$output, 'width="333.00"', fixed = TRUE)
 })
+
+test_that("a render with a wait of 0 queues nothing", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 0, 5000)
+  expect_true(blk$finished)
+  expect_lt(blk$seconds, 0.5)
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "busy")
+  expect_false(res$ok)
+  expect_equal(unigd_test_state_changes_(), blk$state_changes)
+  dev.off(d)
+
+  # The stored size needs no R thread.
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  plot.new()
+  unigd_test_call_start_wait_(d, "render", 400, 300, 0, 5000)
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "ok")
+})
+
+test_that("calls without a wait keep waiting for R", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  # Longer than the waits of the *_wait calls in clients like httpgd.
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 2000)
+  expect_false(blk$finished)
+  expect_true(unigd_test_call_poll_(5000))
+  res <- unigd_test_call_finish_()
+  expect_true(res$ok)
+  expect_match(res$output, 'width="333.00"', fixed = TRUE)
+})
+
+test_that("renders from the page store wait for a replay of the device", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "replay_lock")
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      # The stored page is being rewritten: a stored-size render must not
+      # see it now.
+      unigd_test_call_start_wait_(d, "render", 400, 300, 200, 0)
+      Sys.sleep(0.6)
+    },
+    list(st = st, d = d),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  expect_match(ugd_render(width = 300, height = 200), "replay_lock", fixed = TRUE)
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "busy")
+  expect_false(res$ok)
+})
+
+test_that("the API revision is read from info()", {
+  expect_equal(unigd_test_api_revision_(), 1L)
+})
