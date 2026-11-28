@@ -63,7 +63,8 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
   add('<header><h1>unigd visual regression report</h1>')
   add('<p class="lede">Every case is drawn by the reference device (ragg) and by each unigd renderer. ',
       'Vector output is rasterized, both images are blurred slightly and compared; the score is the ',
-      sprintf('percentage of pixels that still differ (ok &le; %.1f%%, minor &le; %.1f%%).', tol_ok, tol_minor),
+      sprintf('percentage of pixels that still differ (ok &le; %.1f%%, minor &le; %.1f%%). ', tol_ok, tol_minor),
+      'A solid block of differing pixels makes a result at least minor, even when the score is low.',
       ' Red pixels in the diff images mark differences.</p>')
   add('<dl class="env">')
   for (n in names(env)) add('<div><dt>', html_escape(n), '</dt><dd>', html_escape(env[[n]]), '</dd></div>')

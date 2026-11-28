@@ -8,6 +8,9 @@ parse_json_file <- function(f) {
            error = function(e) list(error = conditionMessage(e)))
 }
 
+# Structural issues that correspond to known bugs.
+json_known_issues <- c("rect lacks fill" = "rect has no fill field")
+
 # Fields a draw call needs to be reproduced faithfully.
 json_required <- list(
   page = c("id", "w", "h", "scale", "fill", "clips", "draw_calls"),
@@ -48,8 +51,13 @@ check_json <- function(f, expected) {
   if (!is.null(expected) && !setequal_multi(strs, expected)) {
     issues <- c(issues, "text strings differ from expected")
   }
-  if (length(issues)) list(status = "warn", note = paste(issues, collapse = "; "))
-  else list(status = "ok", note = sprintf("%d draw calls", length(doc$draw_calls)))
+  if (!length(issues)) {
+    return(list(status = "ok", note = sprintf("%d draw calls", length(doc$draw_calls))))
+  }
+  # a warning made only of known issues is attributed to them
+  known <- json_known_issues[issues]
+  list(status = "warn", note = paste(issues, collapse = "; "),
+       known = if (!anyNA(known)) paste(unique(known), collapse = "; ") else "")
 }
 
 check_meta <- function(f, json_file) {

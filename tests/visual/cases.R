@@ -111,16 +111,16 @@ visual_cases <- list(
 
   vcase("lines_lmitre", "lines", function() {
     canvas()
-    mitres <- c(1, 1.5, 10)
+    # right angles have a miter ratio of sqrt(2) ~ 1.41, below both limits
+    mitres <- c(1.9, 10)
     for (i in seq_along(mitres)) {
-      x <- (i - 0.5) / 3
-      # right angle: miter ratio is sqrt(2) ~ 1.41
-      lines(x + c(-0.1, -0.1, 0.1), c(0.2, 0.75, 0.75), lwd = 16,
+      x <- (i - 0.5) / 2
+      lines(x + c(-0.1, -0.1, 0.2), c(0.1, 0.7, 0.7), lwd = 50,
             ljoin = "mitre", lmitre = mitres[i], lend = "butt",
             col = "steelblue")
     }
-  }, known = list(json = "lmitre written as integer"),
-  desc = "Mitre limit 1 and 1.5 around a right angle (ratio 1.41): only the 1.5 and 10 limits keep the mitre."),
+  }, width = 200, height = 150, known = list(json = "lmitre written as integer"),
+  desc = "Mitre limits 1.9 and 10 on a right angle (ratio 1.41): both corners stay mitred. (ragg clips mitres over the limit where Cairo and SVG bevel, so limits below 1.41 are avoided here.)"),
 
   vcase("polyline", "lines", function() {
     canvas()
@@ -534,18 +534,18 @@ visual_cases <- list(
     par(mfrow = c(1, 2), mar = c(3, 3, 2, 1))
     hist(rnorm(200), col = "lightblue", main = "Histogram")
     boxplot(count ~ spray, data = InsectSprays, col = hcl.colors(6), main = "Boxplot")
-  }, width = 360, height = 270, desc = "Histogram and boxplot side by side (mfrow)."),
+  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Histogram and boxplot side by side (mfrow)."),
 
   vcase("plot_contour_persp", "realistic", function() {
     par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
     contour(volcano, main = "Contour", axes = FALSE)
     persp(volcano, theta = 30, phi = 25, col = "lightgreen", border = NA,
           shade = 0.5, main = "Persp", box = FALSE)
-  }, width = 360, height = 270, desc = "Contour lines with labels and a shaded perspective plot."),
+  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Contour lines with labels and a shaded perspective plot."),
 
   vcase("plot_filled_contour", "realistic", function() {
     filled.contour(volcano, color.palette = hcl.colors, main = "Filled contour")
-  }, width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
+  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
 
   vcase("test_pattern", "realistic", function() {
     unigd::ugd_test_pattern()

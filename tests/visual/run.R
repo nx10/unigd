@@ -59,6 +59,10 @@ img_dir <- file.path(out_dir, "img")
 raw_dir <- file.path(out_dir, "raw")
 dir.create(img_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(raw_dir, recursive = TRUE, showWarnings = FALSE)
+# absolute, since the TikZ rasterizer changes the working directory
+out_dir <- normalizePath(out_dir)
+img_dir <- normalizePath(img_dir)
+raw_dir <- normalizePath(raw_dir)
 unlink(list.files(img_dir, full.names = TRUE))
 unlink(list.files(raw_dir, full.names = TRUE))
 
@@ -84,7 +88,8 @@ columns <- list(
        caveat = "text is typeset by LaTeX, so text differs in shape and width"),
   list(id = "json/replay", renderer = "json", via = "replay"),
   list(id = "json", renderer = "json", via = "check_json"),
-  list(id = "meta", renderer = "meta", via = "check_meta"),
+  list(id = "meta", renderer = "meta", via = "check_meta",
+       known = "invalid JSON (unquoted keys)"),
   list(id = "strings", renderer = "strings", via = "check_strings")
 )
 columns <- Filter(function(c) c$renderer %in% available, columns)
@@ -114,7 +119,7 @@ cairo_ids <- c("png", "png-base64", "tiff", "pdf", "ps", "eps")
 svg_ids <- c("svg", "svgp", "svgz", "svgzp")
 
 known_bug <- function(case, col) {
-  hits <- character()
+  hits <- col$known %||% character()
   for (k in names(case$known)) {
     if (k == col$id || k == col$renderer ||
         (k == "cairo" && col$renderer %in% cairo_ids) ||
@@ -144,9 +149,10 @@ get_chrome <- function() {
   chrome
 }
 
-pixel_status <- function(case, score) {
-  if (case$expect == "unsupported") return(if (score <= tol_ok) "ok" else "unsupported")
-  if (score <= tol_ok) "ok" else if (score <= tol_minor) "minor" else "diff"
+pixel_status <- function(case, score, blob) {
+  bad <- score > tol_ok || blob > 0
+  if (case$expect == "unsupported") return(if (bad) "unsupported" else "ok")
+  if (!bad) "ok" else if (score <= tol_minor) "minor" else "diff"
 }
 
 rasterize <- function(col, f, out, case) {
@@ -190,7 +196,8 @@ for (case in cases) {
                   renderer = col$renderer, expect = case$expect,
                   known = known_bug(case, col), caveat = col$caveat %||% "",
                   status = NA_character_,
-                  score = NA_real_, mean = NA_real_, baseline = NA_real_,
+                  score = NA_real_, mean = NA_real_, blob = NA_real_,
+                  baseline = NA_real_,
                   note = "", reference = rel(ref_file), output = NA_character_,
                   diff = NA_character_, raw = NA_character_)
       o <- ug$outputs[ug$outputs$renderer == col$renderer & ug$outputs$page == p, ]
@@ -218,6 +225,10 @@ for (case in cases) {
         ), error = function(e) list(status = "error", note = conditionMessage(e)))
         row$status <- chk$status
         row$note <- chk$note
+        if (nzchar(chk$known %||% "")) {
+          k <- unique(c(strsplit(row$known, "; ")[[1]], chk$known))
+          row$known <- paste(k[nzchar(k)], collapse = "; ")
+        }
       } else if (is.na(ref_file) || !is.null(ref$error)) {
         row$status <- "error"
         row$note <- if (is.null(ref$error)) "reference has no such page" else {
@@ -242,7 +253,8 @@ for (case in cases) {
           } else {
             row$score <- cmp$score
             row$mean <- cmp$mean
-            row$status <- pixel_status(case, cmp$score)
+            row$blob <- cmp$blob
+            row$status <- pixel_status(case, cmp$score, cmp$blob)
             row$note <- paste(c(r$note, cmp$note)[nzchar(c(r$note, cmp$note))],
                               collapse = "; ")
             row$output <- rel(out_png)

@@ -3,7 +3,10 @@
 # Both images are premultiplied RGBA, box blurred (radius = scale px) to
 # absorb anti-aliasing and sub-pixel glyph placement, then compared per pixel
 # by the largest channel difference. The score is the percentage of pixels
-# whose blurred difference exceeds `pixel_tol`.
+# whose blurred difference exceeds `pixel_tol`. `blob` counts pixels at the
+# center of a solid (4 * scale + 1)^2 block of differing pixels: small but
+# real defects (a wrong corner, a missing glyph) have one, anti-aliasing noise
+# does not.
 
 read_rgba <- function(f) {
   a <- png::readPNG(f)
@@ -77,8 +80,9 @@ compare_images <- function(ref_file, out_file, diff_file, scale, pixel_tol = 0.2
     d <- pmax(d, abs(box_blur(pr[, , k], scale) - box_blur(po[, , k], scale)))
   }
   bad <- d > pixel_tol
+  blob <- sum(box_blur(bad * 1, 2 * scale) > 0.999)
   write_diff(ref, d, bad, diff_file)
-  list(score = 100 * mean(bad), mean = 100 * mean(d), note = size_note)
+  list(score = 100 * mean(bad), mean = 100 * mean(d), blob = blob, note = size_note)
 }
 
 # Faded grey reference with differing pixels in red.

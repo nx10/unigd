@@ -29,7 +29,9 @@ package build (`.Rbuildignore`), so CRAN never runs it.
      get structural checks (valid JSON, required fields, expected strings).
 4. **Compare** (`R/compare.R`): premultiplied RGBA images are box blurred by
    `scale` pixels and diffed; the score is the percentage of pixels that still
-   differ by more than 20%. ok is at most 0.5%, minor at most 2%.
+   differ by more than 20%. ok is at most 0.5%, minor at most 2%. A solid
+   block of differing pixels (4 * scale + 1 px square) makes a result at
+   least minor, so small real defects are not lost in a large image.
 5. **Report**: `index.html` with a case x renderer grid (reference, output,
    diff, score), a summary per renderer, known bugs and their visibility, and
    differences no known bug explains. Also `results.csv` and `summary.md`.
