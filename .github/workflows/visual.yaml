@@ -1,0 +1,60 @@
+# Visual regression suite (tests/visual). Report only for now: the job fails
+# when the harness crashes, not when images differ.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+
+name: visual-tests
+
+permissions: read-all
+
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Fix script permissions
+        run: chmod +x configure cleanup
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ghostscript fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: |
+            any::ragg
+            any::rsvg
+            any::png
+            any::tiff
+            any::jsonlite
+            any::chromote
+            any::pdftools
+            any::textshaping
+            local::.
+          needs: visual
+
+      - uses: r-lib/actions/setup-tinytex@v2
+
+      - name: Install LaTeX packages
+        run: tlmgr install pgf standalone luatex85 xcolor luatex luaotfload fontspec lm
+
+      - name: Run visual suite
+        run: Rscript tests/visual/run.R --out=visual-report
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-report
+          path: visual-report

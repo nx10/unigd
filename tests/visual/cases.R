@@ -1,0 +1,645 @@
+# Visual regression cases.
+#
+# Each case is one small, deterministic plot that isolates one feature. Cases
+# are drawn on a fresh device, so they may set par() freely.
+#
+# Fields:
+#   name     unique id, used for file names and baselines
+#   group    report section
+#   draw     function() that draws one or more pages
+#   width, height  device size in points (1/72 in)
+#   bg       device background
+#   expect   "supported" or "unsupported" (engine features unigd lacks today;
+#            reported, never counted as failures)
+#   known    named list renderer -> known bug this case exposes; keys are
+#            renderer ids, report column ids, or the families "cairo" and
+#            "svg*"
+#   strings  expected strings for the strings and JSON renderers (any
+#            order); a list gives one vector per page
+
+vcase <- function(name, group, draw, width = 300, height = 225, bg = "white",
+                  expect = "supported", known = list(), strings = NULL,
+                  desc = "") {
+  list(
+    name = name, group = group, draw = draw, width = width, height = height,
+    bg = bg, expect = expect, known = known, strings = strings, desc = desc
+  )
+}
+
+# Unit square plot region without margins.
+canvas <- function(xlim = c(0, 1), ylim = c(0, 1), mar = c(0, 0, 0, 0)) {
+  par(mar = mar)
+  plot.new()
+  plot.window(xlim = xlim, ylim = ylim, xaxs = "i", yaxs = "i")
+}
+
+# Horizontal guide for reading positions.
+guide <- function(y, ...) abline(h = y, col = "grey80", lwd = 0.5, ...)
+
+# Busy backdrop so alpha is visible.
+stripes <- function() {
+  for (i in 0:9) {
+    rect(i / 10, 0, (i + 0.5) / 10, 1, col = "grey85", border = NA)
+  }
+}
+
+checker <- function(n = 4) {
+  as.raster(outer(seq_len(n), seq_len(n), function(i, j) (i + j) %% 2))
+}
+
+quad_raster <- function() {
+  as.raster(matrix(c("red", "blue", "green", "gold"), nrow = 2))
+}
+
+has_textshaping <- function() requireNamespace("textshaping", quietly = TRUE)
+
+visual_cases <- list(
+
+  # ---- Lines -----------------------------------------------------------
+
+  vcase("lines_lty", "lines", function() {
+    canvas()
+    ltys <- c("solid", "dashed", "dotted", "dotdash", "longdash", "twodash",
+              "1342", "F4")
+    for (i in seq_along(ltys)) {
+      y <- 1 - i / (length(ltys) + 1)
+      segments(0.05, y, 0.95, y, lty = ltys[i], lwd = 1.5)
+    }
+  }, desc = "All named line types plus two custom hex patterns."),
+
+  vcase("lines_lty_lwd", "lines", function() {
+    canvas()
+    lwds <- c(1, 2, 4, 8)
+    for (i in seq_along(lwds)) {
+      y <- 1 - i / (length(lwds) + 1)
+      segments(0.05, y + 0.06, 0.95, y + 0.06, lty = "dashed", lwd = lwds[i])
+      segments(0.05, y - 0.06, 0.95, y - 0.06, lty = "dotdash", lwd = lwds[i])
+    }
+  }, known = list(tikz = "dash lengths not scaled by lwd"),
+  desc = "Dash patterns must scale with line width."),
+
+  vcase("lines_lwd", "lines", function() {
+    canvas()
+    lwds <- c(0.25, 0.5, 1, 2, 4, 8, 16)
+    for (i in seq_along(lwds)) {
+      x <- i / (length(lwds) + 1)
+      segments(x, 0.1, x, 0.9, lwd = lwds[i], lend = "butt")
+    }
+  }, desc = "Line widths from hairline to very thick."),
+
+  vcase("lines_lend", "lines", function() {
+    canvas()
+    ends <- c("round", "butt", "square")
+    for (i in seq_along(ends)) {
+      y <- 1 - i / 4
+      segments(0.2, y, 0.8, y, lwd = 18, lend = ends[i], col = "steelblue")
+      segments(0.2, y, 0.8, y, lwd = 1, col = "red")
+    }
+    abline(v = c(0.2, 0.8), col = "grey50", lwd = 0.5)
+  }, desc = "Line end caps; the red center line marks the true endpoints."),
+
+  vcase("lines_ljoin", "lines", function() {
+    canvas()
+    joins <- c("round", "mitre", "bevel")
+    for (i in seq_along(joins)) {
+      x <- (i - 0.5) / 3
+      lines(x + c(-0.12, 0, 0.12), c(0.2, 0.8, 0.2), lwd = 16,
+            ljoin = joins[i], lend = "butt", col = "steelblue")
+      lines(x + c(-0.12, 0, 0.12), c(0.2, 0.8, 0.2), lwd = 1, col = "red")
+    }
+  }, desc = "Line joins at a sharp angle."),
+
+  vcase("lines_lmitre", "lines", function() {
+    canvas()
+    mitres <- c(1, 1.5, 10)
+    for (i in seq_along(mitres)) {
+      x <- (i - 0.5) / 3
+      # right angle: miter ratio is sqrt(2) ~ 1.41
+      lines(x + c(-0.1, -0.1, 0.1), c(0.2, 0.75, 0.75), lwd = 16,
+            ljoin = "mitre", lmitre = mitres[i], lend = "butt",
+            col = "steelblue")
+    }
+  }, known = list(json = "lmitre written as integer"),
+  desc = "Mitre limit 1 and 1.5 around a right angle (ratio 1.41): only the 1.5 and 10 limits keep the mitre."),
+
+  vcase("polyline", "lines", function() {
+    canvas()
+    t <- seq(0, 2 * pi, length.out = 100)
+    lines(0.05 + 0.9 * t / (2 * pi), 0.8 + 0.12 * sin(t), col = "blue", lwd = 2)
+    zx <- seq(0.05, 0.95, length.out = 21)
+    lines(zx, ifelse(seq_along(zx) %% 2 == 0, 0.6, 0.45), col = "darkred",
+          lwd = 2)
+    t <- seq(0, 6 * pi, length.out = 300)
+    r <- 0.01 + 0.18 * t / (6 * pi)
+    lines(0.3 + r * cos(t), 0.2 + r * sin(t), col = "darkgreen", lwd = 1.5)
+    # NA splits the line into two pieces
+    lines(c(0.6, 0.7, NA, 0.8, 0.95), c(0.05, 0.35, NA, 0.05, 0.35), lwd = 3)
+  }, desc = "Polylines: sine, zigzag, spiral and an NA break."),
+
+  # ---- Shapes ----------------------------------------------------------
+
+  vcase("rect_fill_border", "shapes", function() {
+    canvas()
+    rect(0.05, 0.55, 0.3, 0.95, col = "steelblue", border = NA)
+    rect(0.375, 0.55, 0.625, 0.95, col = NA, border = "darkred", lwd = 3)
+    rect(0.7, 0.55, 0.95, 0.95, col = "gold", border = "black", lwd = 2)
+    rect(0.05, 0.05, 0.3, 0.45, col = "lightgreen", border = "darkgreen",
+         lwd = 4, ljoin = "mitre")
+    rect(0.375, 0.05, 0.625, 0.45, col = "orchid", border = "purple", lwd = 8,
+         ljoin = "round")
+    # reversed corners
+    rect(0.95, 0.45, 0.7, 0.05, col = "coral", border = NA)
+  }, known = list(json = "rect has no fill field"),
+  desc = "Rects with fill only, border only, both, mitred and round thick borders, reversed corners."),
+
+  vcase("circles", "shapes", function() {
+    canvas()
+    symbols(c(0.2, 0.5, 0.8), c(0.65, 0.65, 0.65), circles = c(0.15, 0.1, 0.05),
+            inches = FALSE, add = TRUE, fg = c("darkred", "navy", "black"),
+            bg = c("coral", NA, "gold"), lwd = c(1, 4, 2))
+    for (i in 1:8) {
+      symbols(i / 9, 0.2, circles = 0.004 * i, inches = FALSE, add = TRUE,
+              bg = "grey40", fg = NA)
+    }
+  }, desc = "Filled and stroked circles down to sub-pixel radii."),
+
+  vcase("polygon", "shapes", function() {
+    canvas()
+    polygon(c(0.05, 0.3, 0.175), c(0.55, 0.55, 0.95), col = "lightblue",
+            border = "blue", lwd = 2)
+    polygon(c(0.4, 0.6, 0.5, 0.6, 0.4), c(0.95, 0.95, 0.75, 0.55, 0.55),
+            col = "aquamarine", border = "darkgreen", lwd = 2)
+    polygon(c(0.7, 0.95, 0.825), c(0.55, 0.55, 0.95), col = NA,
+            border = "purple", lty = "dashed", lwd = 2)
+    # self intersecting star: default winding fill keeps the center
+    a <- pi / 2 + (0:4) * 4 * pi / 5
+    polygon(0.25 + 0.2 * cos(a), 0.25 + 0.2 * sin(a) * 1.2, col = "gold",
+            border = "darkorange")
+    polygon(0.75 + 0.2 * cos(a), 0.25 + 0.2 * sin(a) * 1.2, col = "gold",
+            border = "darkorange", fillOddEven = TRUE)
+  }, desc = "Convex, concave and open polygons; star with winding (left) and fillOddEven (right)."),
+
+  vcase("path_fill_rule", "shapes", function() {
+    canvas()
+    sq <- function(cx, cy, r, rev = FALSE) {
+      x <- cx + c(-r, r, r, -r)
+      y <- cy + c(-r, -r, r, r)
+      if (rev) list(x = rev(x), y = rev(y)) else list(x = x, y = y)
+    }
+    path2 <- function(cx, rule, rev_inner) {
+      o <- sq(cx, 0.55, 0.2)
+      i <- sq(cx, 0.55, 0.1, rev_inner)
+      polypath(c(o$x, NA, i$x), c(o$y, NA, i$y), col = "violet",
+               border = "purple", rule = rule, lwd = 2)
+    }
+    # same direction: winding fills the hole, evenodd keeps it
+    path2(0.18, "winding", FALSE)
+    path2(0.5, "evenodd", FALSE)
+    # opposite direction: hole under both rules
+    path2(0.82, "winding", TRUE)
+    text(c(0.18, 0.5, 0.82), 0.15, c("winding", "evenodd", "winding rev"),
+         cex = 0.8)
+  }, known = list(cairo = "evenodd ignored", tikz = "evenodd ignored"),
+  strings = c("winding", "evenodd", "winding rev"),
+  desc = "Paths with holes: only the middle shape (evenodd, same direction) and the right one show a hole."),
+
+  vcase("path_rings", "shapes", function() {
+    canvas()
+    t <- seq(0, 2 * pi, length.out = 61)[-61]
+    ring <- function(r) list(x = 0.5 + r * cos(t), y = 0.5 + r * 1.33 * sin(t))
+    r <- lapply(c(0.35, 0.25, 0.15, 0.05), ring)
+    xs <- unlist(lapply(r, function(p) c(p$x, NA)))
+    ys <- unlist(lapply(r, function(p) c(p$y, NA)))
+    polypath(xs[-length(xs)], ys[-length(ys)], col = "steelblue",
+             border = "navy", rule = "evenodd")
+  }, known = list(cairo = "evenodd ignored", tikz = "evenodd ignored"),
+  desc = "Four concentric rings with evenodd: alternating filled bands."),
+
+  # ---- Points ----------------------------------------------------------
+
+  vcase("pch_all", "points", function() {
+    canvas()
+    k <- 0:25
+    x <- (k %% 7 + 0.5) / 7
+    y <- 1 - (k %/% 7 + 0.5) / 4
+    points(x, y, pch = k, cex = 2.2, col = "navy", bg = "gold", lwd = 1.5)
+  }, known = list(json = "rect has no fill field"), desc = "pch 0 to 25 with col and bg."),
+
+  vcase("pch_chars_sizes", "points", function() {
+    canvas()
+    points((1:6) / 7, rep(0.75, 6), pch = 21, cex = c(0.5, 1, 1.5, 2, 3, 4),
+           bg = "coral")
+    points((1:6) / 7, rep(0.3, 6), pch = c("A", "z", "%", "+", "#", "."),
+           cex = 2)
+  }, desc = "Point sizes and character pch."),
+
+  # ---- Alpha and background --------------------------------------------
+
+  vcase("alpha_stroke", "alpha", function() {
+    canvas()
+    stripes()
+    for (i in 1:4) {
+      a <- i / 5
+      segments(0.05, 1 - i / 5, 0.95, 1 - i / 5, lwd = 10,
+               col = adjustcolor("red", alpha.f = a))
+    }
+    rect(0.1, 0.05, 0.9, 0.95, border = adjustcolor("blue", 0.4), lwd = 12,
+         col = NA)
+  }, known = list(tikz = "stroke alpha written as fill opacity",
+                  json = "colors drop alpha"),
+  desc = "Semi-transparent strokes over stripes."),
+
+  vcase("alpha_fill", "alpha", function() {
+    canvas()
+    stripes()
+    cols <- adjustcolor(c("red", "green3", "blue"), alpha.f = 0.4)
+    symbols(c(0.4, 0.6, 0.5), c(0.6, 0.6, 0.4), circles = rep(0.22, 3),
+            inches = FALSE, add = TRUE, bg = cols, fg = NA)
+    # opaque border around a transparent fill
+    rect(0.05, 0.05, 0.3, 0.3, col = adjustcolor("orange", 0.5),
+         border = "black", lwd = 3)
+  }, known = list(json = "colors drop alpha; rect has no fill field"),
+  desc = "Overlapping semi-transparent fills; fill alpha must not affect the border."),
+
+  vcase("alpha_text", "alpha", function() {
+    canvas()
+    stripes()
+    text(0.5, 0.7, "opaque", cex = 2.5)
+    text(0.5, 0.3, "half alpha", cex = 2.5, col = adjustcolor("black", 0.5))
+  }, known = list(json = "colors drop alpha"),
+  strings = c("opaque", "half alpha"),
+  desc = "Opaque and semi-transparent text."),
+
+  vcase("bg_transparent", "alpha", function() {
+    canvas()
+    rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
+    rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
+  }, bg = "transparent",
+  known = list(svgp = "background ignores alpha", svgzp = "background ignores alpha",
+               json = "colors drop alpha"),
+  desc = "Fully transparent device background."),
+
+  vcase("bg_semi", "alpha", function() {
+    canvas()
+    rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
+    rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
+  }, bg = "#FF800060",
+  known = list(svgp = "background ignores alpha", svgzp = "background ignores alpha",
+               json = "colors drop alpha"),
+  desc = "Semi-transparent orange device background."),
+
+  # ---- Text ------------------------------------------------------------
+
+  vcase("text_rotation", "text", function() {
+    canvas()
+    angles <- c(-90, -45, -30, 0, 30, 45, 90, 180)
+    for (i in seq_along(angles)) {
+      x <- (i - 0.5) / length(angles)
+      points(x, 0.5, pch = 3, col = "red")
+      text(x, 0.5, paste0("rot", angles[i]), srt = angles[i], adj = c(0, 0),
+           cex = 1.3)
+    }
+  }, known = list(tikz = "negative rotation dropped"),
+  strings = paste0("rot", c(-90, -45, -30, 0, 30, 45, 90, 180)),
+  desc = "Text rotated at positive and negative angles around the red anchor."),
+
+  vcase("text_hadj", "text", function() {
+    canvas()
+    abline(v = 0.5, col = "red", lwd = 0.5)
+    adjs <- c(0, 0.5, 1)
+    for (i in seq_along(adjs)) {
+      y <- 1 - i / 4
+      text(0.5, y, paste0("hadj=", adjs[i]), adj = c(adjs[i], 0), cex = 1.4)
+      guide(y)
+    }
+    points(0.15, 0.5, pch = 3, col = "red")
+    text(0.15, 0.5, "rot hadj=1", srt = 60, adj = c(1, 0))
+  }, strings = c("hadj=0", "hadj=0.5", "hadj=1", "rot hadj=1"),
+  desc = "Horizontal adjustment 0, 0.5 and 1 against the red line."),
+
+  vcase("text_faces", "text", function() {
+    canvas()
+    fams <- c("sans", "serif", "mono")
+    for (f in seq_along(fams)) {
+      for (face in 1:4) {
+        text((face - 0.5) / 4, 1 - f / 4, paste(fams[f], face), family = fams[f],
+             font = face, cex = 1.1)
+      }
+    }
+  }, desc = "Font families sans, serif, mono with faces plain, bold, italic, bold italic."),
+
+  vcase("text_sizes", "text", function() {
+    canvas()
+    cexs <- c(0.5, 0.75, 1, 1.5, 2, 3)
+    ys <- c(0.92, 0.84, 0.74, 0.6, 0.42, 0.12)
+    for (i in seq_along(cexs)) {
+      text(0.05, ys[i], paste0("Size ", cexs[i]), cex = cexs[i], adj = c(0, 0))
+    }
+  }, desc = "Text sizes from cex 0.5 to 3."),
+
+  vcase("text_unicode", "text", function() {
+    canvas()
+    s <- c("éèê øØ åÅ ß Ł",
+           "αβγ ΣΩ ∑∞≈",
+           "←→↑ ★♥ €£¥",
+           "日本語 한국어",
+           "emoji \U0001F600\U0001F680")
+    for (i in seq_along(s)) text(0.5, 1 - i / 6, s[i], cex = 1.3)
+  }, desc = "Accented Latin, Greek, math symbols, arrows, CJK and emoji (font coverage differs by platform)."),
+
+  vcase("text_special_chars", "text", function() {
+    canvas()
+    s <- c("quotes: 'single' \"double\" `back`",
+           "slash \\ tilde ~ caret ^",
+           "amp & lt < gt > pct % dollar $",
+           "hash # under _ braces { }",
+           "a~b^c\\d")
+    for (i in seq_along(s)) text(0.05, 1 - i / 6, s[i], adj = c(0, 0.5))
+  }, known = list(json = "text not escaped",
+                  tikz = "\\textasciitilde etc. unterminated"),
+  strings = c("quotes: 'single' \"double\" `back`", "slash \\ tilde ~ caret ^",
+              "amp & lt < gt > pct % dollar $", "hash # under _ braces { }",
+              "a~b^c\\d"),
+  desc = "Characters that need escaping in SVG, JSON and LaTeX."),
+
+  vcase("text_spaces", "text", function() {
+    canvas()
+    s <- c("[  leading]", "[trailing  ]", "[a    b]", "   ")
+    labs <- c("  leading", "trailing  ", "a    b")
+    for (i in seq_along(labs)) {
+      text(0.5, 1 - i / 4, labs[i], cex = 1.5, family = "mono")
+      text(0.5, 1 - i / 4 - 0.1, s[i], cex = 1.5, family = "mono",
+           col = "grey60")
+    }
+  }, desc = "Leading, trailing and repeated spaces in monospace text (grey reference strings below)."),
+
+  vcase("text_plotmath", "text", function() {
+    canvas()
+    text(0.5, 0.85, expression(bar(x) == sum(frac(x[i], n), i == 1, n)))
+    text(0.5, 0.55, expression(hat(beta) == (X^t * X)^{-1} * X^t * y))
+    text(0.25, 0.2, expression(sqrt(alpha^2 + beta[k]^2)), cex = 1.2)
+    text(0.75, 0.2, expression(integral(f(x) * dx, a, b)), cex = 1.2)
+  }, desc = "Plotmath: fractions, sums, roots, integrals, super- and subscripts."),
+
+  vcase("text_metrics", "text", function() {
+    canvas()
+    strs <- c("Aqg", "WIDE", "ij |")
+    cexs <- c(1.6, 1.2, 2)
+    for (i in seq_along(strs)) {
+      y <- 1 - i / 4
+      w <- strwidth(strs[i], cex = cexs[i])
+      h <- strheight(strs[i], cex = cexs[i])
+      rect(0.5 - w / 2, y, 0.5 + w / 2, y + h, border = "red", lty = 2)
+      text(0.5 - w / 2, y, strs[i], adj = c(0, 0), cex = cexs[i])
+    }
+  }, desc = "strwidth/strheight boxes (red) must hug the text."),
+
+  # ---- Rasters ---------------------------------------------------------
+
+  vcase("raster_interpolate", "raster", function() {
+    canvas()
+    rasterImage(checker(4), 0.05, 0.1, 0.45, 0.9, interpolate = FALSE)
+    rasterImage(checker(4), 0.55, 0.1, 0.95, 0.9, interpolate = TRUE)
+  }, known = list(tikz = "rasters not supported"), desc = "4x4 checkerboard without (left) and with (right) interpolation."),
+
+  vcase("raster_rotated", "raster", function() {
+    canvas()
+    angles <- c(0, 30, 45, 90)
+    for (i in seq_along(angles)) {
+      x <- (i - 0.75) / 4
+      rasterImage(quad_raster(), x, 0.35, x + 0.12, 0.55, angle = angles[i],
+                  interpolate = FALSE)
+      points(x, 0.35, pch = 3, col = "black", cex = 1.5)
+    }
+  }, known = list(`svg*` = "rotation pivot is top-left",
+                  cairo = "rotation pivot is top-left",
+                  tikz = "rasters not supported"),
+  desc = "Rasters rotated 0, 30, 45, 90 degrees; R rotates about the bottom-left corner (cross)."),
+
+  vcase("raster_alpha", "raster", function() {
+    canvas()
+    stripes()
+    m <- matrix(rgb(c(1, 0, 0, 0), c(0, 0, 1, 0), c(0, 1, 0, 0),
+                    alpha = c(1, 0.6, 0.3, 0)), 2, 2)
+    rasterImage(as.raster(m), 0.1, 0.1, 0.9, 0.9, interpolate = FALSE)
+  }, known = list(tikz = "rasters not supported"), desc = "Raster with per-pixel alpha 1, 0.6, 0.3 and 0 over stripes."),
+
+  vcase("raster_zero_size", "raster", function() {
+    canvas()
+    rect(0.05, 0.55, 0.45, 0.95, col = "steelblue", border = NA)
+    rasterImage(quad_raster(), 0.5, 0.5, 0.5, 0.5)
+    rasterImage(quad_raster(), 0.6, 0.6, 0.6, 0.9)
+    # everything below must still appear
+    rect(0.55, 0.05, 0.95, 0.45, col = "coral", border = NA)
+    text(0.5, 0.25, "after", cex = 1.5)
+  }, known = list(cairo = "degenerate raster leaves Cairo in error state",
+                  json = "rect has no fill field"),
+  strings = "after",
+  desc = "Zero-size rasters followed by more drawing. R drops exactly zero-size rasters before they reach the device, so this guards the path but cannot trigger a zero-scale matrix."),
+
+  vcase("raster_image", "raster", function() {
+    par(mar = c(0, 0, 0, 0))
+    image(volcano, useRaster = TRUE, col = hcl.colors(64), axes = FALSE)
+  }, known = list(tikz = "rasters not supported"), desc = "image(useRaster = TRUE) over a full plot region."),
+
+  # ---- Clipping --------------------------------------------------------
+
+  vcase("clip_xpd", "clipping", function() {
+    par(mar = c(3, 3, 3, 3))
+    plot.new()
+    plot.window(c(0, 1), c(0, 1))
+    box()
+    lines(c(-0.2, 1.2), c(0.2, 0.2), lwd = 4, col = "red", xpd = FALSE)
+    lines(c(-0.2, 1.2), c(0.5, 0.5), lwd = 4, col = "blue", xpd = TRUE)
+    lines(c(-0.5, 1.5), c(0.8, 0.8), lwd = 4, col = "darkgreen", xpd = NA)
+  }, desc = "xpd FALSE (red, plot region), TRUE (blue, figure region), NA (green, device)."),
+
+  vcase("clip_mid_plot", "clipping", function() {
+    canvas()
+    rect(0.2, 0.2, 0.8, 0.8, border = "grey50", lty = 3)
+    clip(0.2, 0.8, 0.2, 0.8)
+    symbols(0.5, 0.5, circles = 0.4, inches = FALSE, add = TRUE,
+            bg = "lightblue", fg = "blue", lwd = 3)
+    clip(0, 1, 0, 1)
+    segments(0, 0.5, 1, 0.5, col = "red", lwd = 3)
+    clip(0, 0.5, 0, 1)
+    rect(0.1, 0.1, 0.9, 0.3, col = "gold", border = NA)
+  }, known = list(json = "rect has no fill field"), desc = "clip() changed three times mid-plot."),
+
+  vcase("clip_grid_nested", "clipping", function() {
+    grid::grid.newpage()
+    vp1 <- grid::viewport(0.5, 0.5, 0.8, 0.8, clip = "on")
+    grid::pushViewport(vp1)
+    grid::grid.rect(gp = grid::gpar(col = "grey40", fill = NA))
+    grid::grid.circle(0.5, 0.5, r = 0.7, gp = grid::gpar(fill = "lightblue"))
+    vp2 <- grid::viewport(0.8, 0.8, 0.5, 0.5, clip = "on")
+    grid::pushViewport(vp2)
+    grid::grid.circle(0.5, 0.5, r = 0.6, gp = grid::gpar(fill = "coral"))
+    grid::popViewport()
+    vp3 <- grid::viewport(0.2, 0.2, 0.4, 0.4, clip = "off")
+    grid::pushViewport(vp3)
+    grid::grid.circle(0.5, 0.5, r = 0.4, gp = grid::gpar(fill = "gold"))
+    grid::popViewport(2)
+    grid::grid.lines(c(0, 1), c(0.05, 0.05), gp = grid::gpar(lwd = 3))
+  }, desc = "Nested grid viewports with clip on/off."),
+
+  vcase("clip_batch", "clipping", function() {
+    # One gTree draws children in viewports with different clips in a
+    # single high level call.
+    vpc <- function(x) grid::viewport(x, 0.5, 0.3, 0.6, clip = "on")
+    kids <- lapply(c(0.2, 0.5, 0.8), function(x) {
+      grid::gTree(vp = vpc(x), children = grid::gList(
+        grid::circleGrob(0.5, 0.5, r = 0.8, gp = grid::gpar(fill = "steelblue")),
+        grid::rectGrob(gp = grid::gpar(fill = NA, lwd = 2))
+      ))
+    })
+    grid::grid.newpage()
+    grid::grid.draw(grid::gTree(children = do.call(grid::gList, kids)))
+  }, desc = "Clips switched within one grid.draw call; each circle must be clipped to its own box."),
+
+  vcase("clip_base_panels", "clipping", function() {
+    par(mfrow = c(1, 2), mar = c(1, 1, 1, 1))
+    for (k in 1:2) {
+      plot(0, 0, type = "n", xlim = c(0, 1), ylim = c(0, 1), axes = FALSE,
+           ann = FALSE)
+      box()
+      polygon(c(-0.3, 1.3, 0.5), c(-0.3, -0.3, 1.4), col = c("gold", "plum")[k])
+      abline(a = 0, b = 1, lwd = 3)
+    }
+  }, desc = "Two base panels, each clipped to its own plot region."),
+
+  # ---- Realistic -------------------------------------------------------
+
+  vcase("plot_scatter", "realistic", function() {
+    set.seed(1)
+    x <- rnorm(60)
+    y <- x + rnorm(60, sd = 0.5)
+    par(mar = c(4, 4, 2, 1))
+    plot(x, y, pch = 21, bg = adjustcolor("steelblue", 0.6), main = "Scatter",
+         xlab = "x value", ylab = "y value")
+    abline(lm(y ~ x), col = "red", lwd = 2)
+    legend("topleft", legend = c("data", "fit"), pch = c(21, NA),
+           lty = c(NA, 1), col = c("black", "red"),
+           pt.bg = adjustcolor("steelblue", 0.6), bty = "n")
+  }, known = list(json = "colors drop alpha"), width = 360, height = 270, desc = "A typical base scatter plot with axes, title and legend."),
+
+  vcase("plot_barplot", "realistic", function() {
+    par(mar = c(3, 3, 2, 1))
+    barplot(VADeaths, beside = TRUE, col = hcl.colors(5), main = "Barplot",
+            legend.text = TRUE, args.legend = list(x = "topleft", cex = 0.7))
+  }, known = list(json = "rect has no fill field"), width = 360, height = 270, desc = "Grouped barplot with legend."),
+
+  vcase("plot_hist_boxplot", "realistic", function() {
+    set.seed(2)
+    par(mfrow = c(1, 2), mar = c(3, 3, 2, 1))
+    hist(rnorm(200), col = "lightblue", main = "Histogram")
+    boxplot(count ~ spray, data = InsectSprays, col = hcl.colors(6), main = "Boxplot")
+  }, width = 360, height = 270, desc = "Histogram and boxplot side by side (mfrow)."),
+
+  vcase("plot_contour_persp", "realistic", function() {
+    par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
+    contour(volcano, main = "Contour", axes = FALSE)
+    persp(volcano, theta = 30, phi = 25, col = "lightgreen", border = NA,
+          shade = 0.5, main = "Persp", box = FALSE)
+  }, width = 360, height = 270, desc = "Contour lines with labels and a shaded perspective plot."),
+
+  vcase("plot_filled_contour", "realistic", function() {
+    filled.contour(volcano, color.palette = hcl.colors, main = "Filled contour")
+  }, width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
+
+  vcase("test_pattern", "realistic", function() {
+    unigd::ugd_test_pattern()
+  }, known = list(json = "text not escaped; rect has no fill field; colors drop alpha",
+                  cairo = "evenodd ignored; rotation pivot is top-left",
+                  `svg*` = "rotation pivot is top-left",
+                  tikz = "rasters not supported; evenodd ignored; stroke alpha written as fill opacity"),
+  width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),
+
+  # ---- Pages -----------------------------------------------------------
+
+  vcase("multipage", "pages", function() {
+    for (k in 1:3) {
+      canvas()
+      rect(0, 0, 1, 1, col = hcl.colors(3)[k], border = NA)
+      text(0.5, 0.5, paste("page", k), cex = 3)
+    }
+  }, strings = list("page 1", "page 2", "page 3"),
+  known = list(json = "rect has no fill field"),
+  desc = "Three pages; every page must be rendered separately."),
+
+  # ---- Engine features (not implemented in unigd yet) -------------------
+
+  vcase("eng_linear_gradient", "engine", function() {
+    grid::grid.newpage()
+    grid::grid.rect(width = 0.8, height = 0.6, gp = grid::gpar(
+      fill = grid::linearGradient(c("navy", "white", "darkred"))))
+  }, expect = "unsupported", desc = "linearGradient fill."),
+
+  vcase("eng_radial_gradient", "engine", function() {
+    grid::grid.newpage()
+    grid::grid.circle(r = 0.4, gp = grid::gpar(
+      fill = grid::radialGradient(c("white", "steelblue", "navy"))))
+  }, expect = "unsupported", desc = "radialGradient fill."),
+
+  vcase("eng_pattern", "engine", function() {
+    grid::grid.newpage()
+    tile <- grid::circleGrob(r = grid::unit(3, "mm"), gp = grid::gpar(fill = "gold"))
+    grid::grid.rect(width = 0.8, height = 0.6, gp = grid::gpar(
+      fill = grid::pattern(tile, width = grid::unit(8, "mm"),
+                           height = grid::unit(8, "mm"), extend = "repeat")))
+  }, expect = "unsupported", desc = "Tiled pattern fill."),
+
+  vcase("eng_clip_path", "engine", function() {
+    grid::grid.newpage()
+    grid::pushViewport(grid::viewport(clip = grid::circleGrob(r = 0.35)))
+    grid::grid.rect(gp = grid::gpar(fill = "steelblue"))
+    grid::grid.lines(c(0, 1), c(0, 1), gp = grid::gpar(lwd = 8, col = "white"))
+    grid::popViewport()
+  }, expect = "unsupported", desc = "Circular clipping path."),
+
+  vcase("eng_mask", "engine", function() {
+    grid::grid.newpage()
+    m <- grid::rectGrob(gp = grid::gpar(
+      fill = grid::linearGradient(c("black", "transparent")), col = NA))
+    grid::pushViewport(grid::viewport(mask = grid::circleGrob(r = 0.35,
+                                      gp = grid::gpar(fill = "black"))))
+    grid::grid.rect(gp = grid::gpar(fill = "darkred"))
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(x = 0.85, width = 0.25, mask = m))
+    grid::grid.rect(gp = grid::gpar(fill = "navy"))
+    grid::popViewport()
+  }, expect = "unsupported", desc = "Alpha masks (circle and gradient)."),
+
+  vcase("eng_group", "engine", function() {
+    grid::grid.newpage()
+    src <- grid::circleGrob(0.6, 0.5, r = 0.25, gp = grid::gpar(fill = "steelblue"))
+    dst <- grid::circleGrob(0.4, 0.5, r = 0.25, gp = grid::gpar(fill = "coral"))
+    grid::grid.group(src, "xor", dst)
+  }, expect = "unsupported", desc = "Group compositing with the xor operator."),
+
+  vcase("eng_stroke_fill_path", "engine", function() {
+    grid::grid.newpage()
+    g <- grid::gList(grid::circleGrob(0.4, r = 0.25), grid::circleGrob(0.6, r = 0.25))
+    grid::grid.fillStroke(grid::gTree(children = g), rule = "evenodd",
+                          gp = grid::gpar(fill = "plum", lwd = 3))
+  }, expect = "unsupported", desc = "grid.fillStroke() of compound paths."),
+
+  vcase("eng_glyphs", "engine", function() {
+    grid::grid.newpage()
+    if (!has_textshaping()) {
+      grid::grid.text("textshaping not installed")
+      return(invisible())
+    }
+    font <- systemfonts::match_fonts("sans")
+    s <- textshaping::shape_text("Glyphs", size = 36, path = font$path,
+                                 index = font$index)$shape
+    gf <- grDevices::glyphFont(font$path, font$index, "sans", 400, "normal")
+    gi <- grDevices::glyphInfo(s$index, s$x_offset, -s$y_offset,
+                               rep(1L, nrow(s)), rep(36, nrow(s)), grDevices::glyphFontList(gf),
+                               grDevices::glyphWidth(max(s$x_offset) + 40),
+                               grDevices::glyphHeight(40))
+    grid::grid.glyph(gi)
+  }, expect = "unsupported", desc = "Pre-shaped glyph runs (R 4.3 glyph API; also the path for variable fonts).")
+)
+
+names(visual_cases) <- vapply(visual_cases, `[[`, "", "name")
