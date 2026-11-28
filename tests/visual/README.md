@@ -95,7 +95,8 @@ To refresh the Linux baseline, run the suite on Linux with
 artifact, and commit `baselines/linux.csv`:
 
 ```sh
-Rscript -e 'source("tests/visual/R/baseline.R")'   -e 'write_baseline(read.csv("results.csv"), "tests/visual/baselines/linux.csv")'
+Rscript -e 'source("tests/visual/R/baseline.R")' \
+  -e 'write_baseline(read.csv("results.csv"), "tests/visual/baselines/linux.csv")'
 ```
 
 ## Adding a case
