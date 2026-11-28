@@ -431,10 +431,9 @@ visual_cases <- list(
     rasterImage(quad_raster(), 0.6, 0.6, 0.6, 0.9)
     # everything below must still appear
     rect(0.55, 0.05, 0.95, 0.45, col = "coral", border = NA)
-    text(0.5, 0.25, "after", cex = 1.5)
+    symbols(0.25, 0.25, circles = 0.15, inches = FALSE, add = TRUE, bg = "gold")
   }, known = list(cairo = "degenerate raster leaves Cairo in error state",
                   json = "rect has no fill field"),
-  strings = "after",
   desc = "Zero-size rasters followed by more drawing. R drops exactly zero-size rasters before they reach the device, so this guards the path but cannot trigger a zero-scale matrix."),
 
   vcase("raster_image", "raster", function() {

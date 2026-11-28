@@ -182,11 +182,20 @@ summary_markdown <- function(res, env) {
   }
   k <- known_rows(res)
   if (nrow(k)) {
-    agg <- stats::aggregate(confirmed ~ case + known, k, function(x) sprintf("%d/%d", sum(x), length(x)))
-    m <- c(m, "", "### Known bugs (columns where visible / columns tagged)", "",
-           "| case | known bug | visible |", "|---|---|---|",
-           sprintf("| %s | %s | %s |", agg$case, gsub("|", "\\|", agg$known, fixed = TRUE),
-                   agg$confirmed))
+    # one row per known bug, split from combined tags
+    kk <- do.call(rbind, lapply(seq_len(nrow(k)), function(i) {
+      data.frame(bug = strsplit(k$known[i], "; ")[[1]], case = k$case[i],
+                 confirmed = k$confirmed[i])
+    }))
+    m <- c(m, "", "### Known bugs", "",
+           "| known bug | results where visible | cases where visible |", "|---|---|---|")
+    for (b in unique(kk$bug)) {
+      r <- kk[kk$bug == b, ]
+      vis <- unique(r$case[r$confirmed])
+      m <- c(m, sprintf("| %s | %d/%d | %s |", gsub("|", "\\|", b, fixed = TRUE),
+                        sum(r$confirmed), nrow(r),
+                        if (length(vis)) paste(utils::head(vis, 8), collapse = ", ") else "none"))
+    }
   }
   u <- unexplained_rows(res)
   m <- c(m, "", sprintf("### Differences without a known bug: %d", nrow(u)))
