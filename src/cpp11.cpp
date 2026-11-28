@@ -6,10 +6,10 @@
 #include <R_ext/Visibility.h>
 
 // unigd.cpp
-int unigd_ugd_(std::string bg, double width, double height, double pointsize, cpp11::list aliases, bool reset_par);
-extern "C" SEXP _unigd_unigd_ugd_(SEXP bg, SEXP width, SEXP height, SEXP pointsize, SEXP aliases, SEXP reset_par) {
+int unigd_ugd_(std::string bg, double width, double height, double pointsize, cpp11::list aliases, bool reset_par, std::string extra_css);
+extern "C" SEXP _unigd_unigd_ugd_(SEXP bg, SEXP width, SEXP height, SEXP pointsize, SEXP aliases, SEXP reset_par, SEXP extra_css) {
   BEGIN_CPP11
-    return cpp11::as_sexp(unigd_ugd_(cpp11::as_cpp<cpp11::decay_t<std::string>>(bg), cpp11::as_cpp<cpp11::decay_t<double>>(width), cpp11::as_cpp<cpp11::decay_t<double>>(height), cpp11::as_cpp<cpp11::decay_t<double>>(pointsize), cpp11::as_cpp<cpp11::decay_t<cpp11::list>>(aliases), cpp11::as_cpp<cpp11::decay_t<bool>>(reset_par)));
+    return cpp11::as_sexp(unigd_ugd_(cpp11::as_cpp<cpp11::decay_t<std::string>>(bg), cpp11::as_cpp<cpp11::decay_t<double>>(width), cpp11::as_cpp<cpp11::decay_t<double>>(height), cpp11::as_cpp<cpp11::decay_t<double>>(pointsize), cpp11::as_cpp<cpp11::decay_t<cpp11::list>>(aliases), cpp11::as_cpp<cpp11::decay_t<bool>>(reset_par), cpp11::as_cpp<cpp11::decay_t<std::string>>(extra_css)));
   END_CPP11
 }
 // unigd.cpp
@@ -205,7 +205,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_state_changes_",       (DL_FUNC) &_unigd_unigd_test_state_changes_,       0},
     {"_unigd_unigd_test_task_batches_",        (DL_FUNC) &_unigd_unigd_test_task_batches_,        1},
     {"_unigd_unigd_toplevel_",                 (DL_FUNC) &_unigd_unigd_toplevel_,                 0},
-    {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      6},
+    {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      7},
     {NULL, NULL, 0}
 };
 }

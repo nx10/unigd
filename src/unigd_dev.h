@@ -34,6 +34,7 @@ struct device_params
   double pointsize;
   cpp11::list aliases;
   bool reset_par;
+  std::string extra_css;  // for the SVG style block (web fonts)
 };
 
 struct FontCacheEntry
@@ -132,6 +133,10 @@ class unigd_device : public generic_dev<unigd_device>
   // is current.
   void capture_reset_par();
 
+  // CSS for the style block of the SVG renderers (nullptr: none). Set once
+  // at construction, so any thread may read it.
+  const renderers::extra_css_ptr& extra_css() const { return m_extra_css; }
+
   unigd_device(const unigd_device&) = delete;
   unigd_device& operator=(unigd_device&) = delete;
   unigd_device& operator=(const unigd_device&) = delete;
@@ -227,6 +232,7 @@ class unigd_device : public generic_dev<unigd_device>
  private:
   PlotHistory m_history;
   std::shared_ptr<page_store> m_data_store;
+  const renderers::extra_css_ptr m_extra_css;
 
   ex::graphics_client* m_client{nullptr};
   UNIGD_CLIENT_ID m_client_id = 0;

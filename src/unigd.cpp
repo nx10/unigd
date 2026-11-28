@@ -42,11 +42,13 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 }  // namespace
 
 [[cpp11::register]] int unigd_ugd_(std::string bg, double width, double height,
-                                   double pointsize, cpp11::list aliases, bool reset_par)
+                                   double pointsize, cpp11::list aliases, bool reset_par,
+                                   std::string extra_css)
 {
   int ibg = R_GE_str2col(bg.c_str());
 
-  const unigd::device_params dparams{ibg, width, height, pointsize, aliases, reset_par};
+  const unigd::device_params dparams{
+      ibg, width, height, pointsize, aliases, reset_par, std::move(extra_css)};
 
   auto dev = std::make_shared<unigd::unigd_device>(dparams);
   const int devnum = dev->create("unigd");
@@ -154,7 +156,7 @@ std::unique_ptr<unigd::renderers::render_target> render_page(
   {
     cpp11::stop("Not a valid renderer ID.");
   }
-  auto renderer = ren->generator();
+  auto renderer = ren->generator(dev->extra_css());
   if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom))
   {
     cpp11::stop(renderer->ok() ? "Plot does not exist." : "Rendering failed.");

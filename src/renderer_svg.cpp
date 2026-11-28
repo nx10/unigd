@@ -406,8 +406,8 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
   fmt::format_to(std::back_inserter(os), "</g>\n</svg>");
 }
 
-RendererSVG::RendererSVG(std::experimental::optional<std::string> t_extra_css)
-    : os(), m_extra_css(t_extra_css)
+RendererSVG::RendererSVG(extra_css_ptr t_extra_css)
+    : os(), m_extra_css(std::move(t_extra_css))
 {
 }
 
@@ -435,7 +435,22 @@ void RendererSVG::page(const Page& t_page)
                  t_page.size.y);
   fmt::format_to(std::back_inserter(os),
                  ">\n<defs>\n"
-                 "  <style type='text/css'><![CDATA[\n"
+                 "  <style type='text/css'><![CDATA[\n");
+  // First, as @import rules must precede all other rules
+  if (m_extra_css)
+  {
+    const std::string& css = *m_extra_css;
+    // "]]>" would end the CDATA section early
+    std::size_t pos = 0;
+    for (std::size_t end; (end = css.find("]]>", pos)) != std::string::npos;
+         pos = end + 3)
+    {
+      fmt::format_to(std::back_inserter(os), "{}]]]]><![CDATA[>",
+                     css.substr(pos, end - pos));
+    }
+    fmt::format_to(std::back_inserter(os), "{}\n", css.substr(pos));
+  }
+  fmt::format_to(std::back_inserter(os),
                  "    .httpgd line, .httpgd polyline, .httpgd polygon, .httpgd path, "
                  ".httpgd rect, .httpgd circle {{\n"
                  "      fill: none;\n"
@@ -453,19 +468,6 @@ void RendererSVG::page(const Page& t_page)
   {
     fmt::format_to(std::back_inserter(os), "    .httpgd .{} > * {{ {}: inherit; }}\n",
                    prop.cls, prop.name);
-  }
-  if (m_extra_css)
-  {
-    // "]]>" would end the CDATA section early
-    const std::string& css = *m_extra_css;
-    std::size_t pos = 0;
-    for (std::size_t end; (end = css.find("]]>", pos)) != std::string::npos;
-         pos = end + 3)
-    {
-      fmt::format_to(std::back_inserter(os), "{}]]]]><![CDATA[>",
-                     css.substr(pos, end - pos));
-    }
-    fmt::format_to(std::back_inserter(os), "{}\n", css.substr(pos));
   }
   fmt::format_to(std::back_inserter(os), "  ]]></style>\n");
 
@@ -1158,8 +1160,8 @@ void RendererSVGPortable::visit(const Raster* t_raster)
   fmt::format_to(std::back_inserter(os), "\"/></g>");
 }
 
-RendererSVGZ::RendererSVGZ(std::experimental::optional<std::string> t_extra_css)
-    : RendererSVG(t_extra_css)
+RendererSVGZ::RendererSVGZ(extra_css_ptr t_extra_css)
+    : RendererSVG(std::move(t_extra_css))
 {
 }
 

@@ -150,6 +150,9 @@ unigd_device::unigd_device(const device_params& t_params)
     , system_aliases(cpp11::as_cpp<cpp11::list>(t_params.aliases["system"]))
     , user_aliases(cpp11::as_cpp<cpp11::list>(t_params.aliases["user"]))
     , m_history()
+    , m_extra_css(t_params.extra_css.empty()
+                      ? nullptr
+                      : std::make_shared<const std::string>(t_params.extra_css))
     , m_client(nullptr)
 {
   m_df_displaylist = true;
@@ -2039,8 +2042,8 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
     }
 
     // Shared with the R thread task, which may outlive this call.
-    auto renderer =
-        std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
+    auto renderer = std::make_shared<std::unique_ptr<renderers::render_target>>(
+        ren.generator(m_extra_css));
 
     // Renders the last complete stored page if it has t_size (0: its stored
     // size). Never waits for R: a replay in progress builds a new page.

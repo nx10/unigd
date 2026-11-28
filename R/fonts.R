@@ -108,3 +108,64 @@ glyph_ids <- function(chars, path, index) {
     error = function(e) NULL
   )
 }
+
+# CSS rules for `web_fonts`, as 'svglite' writes them.
+#' @importFrom systemfonts fonts_as_import
+validate_web_fonts <- function(web_fonts) {
+  css <- lapply(web_fonts, function(font) {
+    if (!is_scalar_character(font) || is.na(font)) {
+      stop(
+        "`web_fonts` must contain strings or `svglite::font_face()` objects",
+        call. = FALSE
+      )
+    }
+    font <- trimws(font)
+    if (grepl("^@(import|font-face)", font, ignore.case = TRUE)) {
+      return(font)
+    }
+    if (grepl("^<link", font, ignore.case = TRUE)) {
+      warning(
+        "Web fonts should not be specified as link tags. ",
+        "Use either `@import` or a bare URL",
+        call. = FALSE
+      )
+      return(NULL)
+    }
+    urls <- if (grepl("^(https?://|data:)", font, ignore.case = TRUE)) {
+      font
+    } else {
+      family_imports(font)
+    }
+    if (length(urls) > 0) paste0("@import url(\"", css_string(urls), "\");")
+  })
+  css <- unlist(css)
+  if (length(css) == 0) {
+    return("")
+  }
+  # @import rules must precede all other rules
+  is_import <- grepl("^@import", css, ignore.case = TRUE)
+  paste0("    ", c(css[is_import], css[!is_import]), collapse = "\n")
+}
+
+# Import URLs for a font family. Looks the family up online (and embeds it
+# if it is not found there), so a failure only drops this font.
+family_imports <- function(family) {
+  urls <- tryCatch(
+    fonts_as_import(family, type = "url"),
+    error = function(e) {
+      warning(
+        "Could not look up web font `", family, "`, it is left out: ",
+        conditionMessage(e),
+        call. = FALSE
+      )
+      character()
+    }
+  )
+  urls[nzchar(urls)]
+}
+
+# Contents of a double quoted CSS string.
+css_string <- function(x) {
+  x <- gsub("([\\\\\"])", "\\\\\\1", x, perl = TRUE)
+  gsub("[\n\r\f]", "\\\\a ", x, perl = TRUE)
+}

@@ -14,14 +14,129 @@ test_that("boxplot returns valid SVG", {
   }), regexp = NA)
 })
 
-#test_that("Append CSS with extra_css", {
-#  testcss <- ".httpgd polyline { stroke: green; }"
-#  ugd(webserver=F, extra_css = testcss)
-#  plot(1)
-#  svg <- ugd_render()
-#  dev.off()
-#  expect_true(grepl(testcss, svg, fixed = TRUE))
-#})
+svg_style <- function(svg) {
+  xml2::xml_text(xml2::xml_find_first(xml2::read_xml(svg), "//d1:style"))
+}
+
+test_that("web_fonts are imported first in the svg and svgz style block", {
+  url <- "https://fonts.example.com/css2?family=Roboto&display=swap"
+  for (fmt in c("svg", "svgz")) {
+    out <- ugd_render_inline(plot.new(), as = fmt, web_fonts = url)
+    if (fmt == "svgz") out <- rawToChar(memDecompress(out, type = "gzip"))
+    lines <- trimws(strsplit(svg_style(out), "\n")[[1]])
+    lines <- lines[nzchar(lines)]
+    expect_equal(lines[1], paste0("@import url(\"", url, "\");"))
+    expect_match(lines[2], "^[.]httpgd line,")
+  }
+})
+
+test_that("web_fonts accept font faces, rules and family names", {
+  face <- structure(
+    paste0(
+      "    @font-face {\n      font-family: \"A\";\n",
+      "      src: url(a.woff2);\n    }"
+    ),
+    class = c("font_face", "character")
+  )
+  # at-rules in any case, surrounding whitespace is trimmed
+  rule <- "  @FONT-FACE { font-family: B; src: url(b.woff2); }\n"
+  local_mocked_bindings(fonts_as_import = function(family, type) {
+    expect_equal(type, "url")
+    paste0("https://fonts.example.com/", family, ".css")
+  })
+  style <- svg_style(ugd_render_inline(plot.new(),
+    web_fonts = list(
+      face, rule, " DATA:text/css,x", "C", "@Import url(d.css);"
+    )
+  ))
+  # @import rules must precede all other rules
+  expect_match(style, paste0(
+    "^\n    @import url[(]\"DATA:text/css,x\"[)];\n",
+    "    @import url[(]\"https://fonts.example.com/C.css\"[)];\n",
+    "    @Import url[(]d.css[)];\n",
+    "    @font-face [{]\n      font-family: \"A\";.*[}]\n",
+    "    @FONT-FACE [{] font-family: B; src: url[(]b.woff2[)]; [}]\n",
+    "    [.]httpgd line,"
+  ))
+
+  expect_warning(
+    style <- svg_style(ugd_render_inline(plot.new(),
+      web_fonts = "<link href=\"https://fonts.example.com/a.css\">"
+    )),
+    "link tags"
+  )
+  expect_no_match(style, "fonts.example.com", fixed = TRUE)
+  expect_error(ugd(web_fonts = list(1)), "web_fonts")
+  expect_error(ugd(web_fonts = list(c("a", "b"))), "web_fonts")
+  expect_error(ugd(web_fonts = NA_character_), "web_fonts")
+})
+
+test_that("web font families that can not be looked up are left out", {
+  default <- ugd_render_inline(plot.new())
+  # not found: no import, also no empty one
+  local_mocked_bindings(fonts_as_import = function(family, type) character())
+  expect_identical(ugd_render_inline(plot.new(), web_fonts = "X"), default)
+  local_mocked_bindings(fonts_as_import = function(family, type) "")
+  expect_identical(ugd_render_inline(plot.new(), web_fonts = "X"), default)
+
+  # lookup fails (e.g. offline): a warning, and the device still opens
+  local_mocked_bindings(fonts_as_import = function(family, type) {
+    stop("cannot open the connection")
+  })
+  expect_warning(
+    svg <- ugd_render_inline(plot.new(),
+      web_fonts = c("Missing Family", "https://a.example/f.css")
+    ),
+    "`Missing Family`.*cannot open the connection"
+  )
+  lines <- trimws(strsplit(svg_style(svg), "\n")[[1]])
+  lines <- lines[nzchar(lines)]
+  expect_equal(lines[1], "@import url(\"https://a.example/f.css\");")
+  expect_match(lines[2], "^[.]httpgd line,")
+})
+
+test_that("web_fonts can not break out of the URL or the CDATA section", {
+  url <- paste0(
+    "https://a.example/\"); } .httpgd text { display: none; } ",
+    "]]></style>\\\nx"
+  )
+  x <- xml2::read_xml(ugd_render_inline({
+    plot.new()
+    text(0.5, 0.5, "a")
+  }, web_fonts = url))
+  # one style element, its text is the CSS as written
+  expect_length(xml2::xml_find_all(x, "//d1:style"), 1)
+  expect_length(xml2::xml_find_all(x, ".//d1:text"), 1)
+  style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
+  escaped <- paste0(
+    "https://a.example/\\\"); } .httpgd text { display: none; } ",
+    "]]></style>\\\\\\a x"
+  )
+  import <- paste0("@import url(\"", escaped, "\");\n")
+  expect_true(grepl(import, style, fixed = TRUE))
+  # nothing outside the CSS string: the line ends after the url()
+  imports <- grep("@import", strsplit(style, "\n")[[1]], value = TRUE)
+  expect_length(imports, 1)
+  expect_match(imports, "\");$")
+})
+
+test_that("default SVG output has no web fonts", {
+  default <- ugd_render_inline(plot.new())
+  for (none in list(list(), character(), NULL)) {
+    expect_identical(ugd_render_inline(plot.new(), web_fonts = none), default)
+  }
+  expect_match(svg_style(default), "^\\s*[.]httpgd line,", perl = TRUE)
+})
+
+test_that("portable SVGs have no web fonts", {
+  for (fmt in c("svgp", "svgzp")) {
+    out <- ugd_render_inline(plot.new(),
+      as = fmt, web_fonts = "https://a.example/f.css"
+    )
+    if (fmt == "svgzp") out <- rawToChar(memDecompress(out, type = "gzip"))
+    expect_no_match(out, "a.example", fixed = TRUE)
+  }
+})
 
 test_that("background rect uses absolute page size (#51)", {
   for (fmt in c("svg", "svgp")) {

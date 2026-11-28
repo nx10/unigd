@@ -28,7 +28,12 @@ class render_target : public ex::render_data
   bool m_ok{true};
 };
 
-using renderer_gen = std::function<std::unique_ptr<render_target>()>;
+// CSS for the style block of renderers that have one (svg, svgz), shared by
+// all renders of a device. nullptr: none.
+using extra_css_ptr = std::shared_ptr<const std::string>;
+
+using renderer_gen =
+    std::function<std::unique_ptr<render_target>(const extra_css_ptr& t_extra_css)>;
 
 struct renderer_map_entry
 {
