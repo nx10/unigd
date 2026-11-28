@@ -48,7 +48,7 @@ test_that("text preserves leading, trailing and repeated spaces (#45)", {
   # textLength includes the spaces, so renderers must not collapse them
   x <- xml2::read_xml(ugd_render_inline(plot_spaces(), as = "svg"))
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd text [{][^}]*white-space: pre;")
+  expect_match(style, "[.]httpgd text [{][[:space:]]*white-space: pre;")
   text <- xml2::xml_find_first(x, ".//d1:text")
   expect_equal(xml2::xml_attr(text, "space"), "preserve")
   expect_equal(xml2::xml_text(text), " a  b ")
@@ -82,9 +82,12 @@ test_that("runs of shapes with the same style share one style group", {
   expect_match(style_attr(lines, "stroke-dasharray"), "^3[.]00, 3[.]00$")
   # text keeps its own style
   expect_false(anyNA(xml2::xml_attr(xml2::xml_find_all(x, ".//d1:text"), "style")))
-  # defaults are inherited from the root, so groups can override them
+  # shapes inherit exactly the properties their group sets
+  expect_equal(xml2::xml_attr(group, "class"), "iw is")
+  expect_equal(xml2::xml_attr(xml2::xml_parent(lines[[1]]), "class"), "iw id")
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd [{][^}]*stroke: #000000;")
+  expect_match(style, "[.]httpgd [.]is > [*] [{] stroke: inherit; [}]")
+  expect_match(style, "[.]httpgd circle [{]")
 
   x <- xml2::read_xml(ugd_render_inline(draw(), as = "svgp"))
   circles <- xml2::xml_find_all(x, ".//d1:circle")

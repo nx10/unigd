@@ -316,6 +316,35 @@ class style_reader : public draw_call_visitor
   shape_style m_style;
 };
 
+// Properties a style group can set, and the class that makes its shapes
+// inherit each one (svg renderer).
+struct group_prop
+{
+  const char* name;
+  const char* cls;
+};
+
+static const group_prop group_props[] = {
+    {"stroke-width", "iw"},      {"stroke", "is"},         {"stroke-opacity", "iso"},
+    {"stroke-dasharray", "id"},  {"stroke-linecap", "ic"}, {"stroke-linejoin", "ij"},
+    {"stroke-miterlimit", "im"}, {"fill", "if"},           {"fill-opacity", "ifo"},
+    {"fill-rule", "ir"}};
+
+// True if the CSS declarations t_css set property t_name.
+static bool css_sets(const std::string& t_css, const char* t_name)
+{
+  const std::string key = std::string(t_name) + ":";
+  for (std::size_t pos = t_css.find(key); pos != std::string::npos;
+       pos = t_css.find(key, pos + 1))
+  {
+    if (pos == 0 || t_css[pos - 1] == ';' || t_css[pos - 1] == ' ')
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Writes the draw calls of t_page in clip groups. Runs of two or more shapes
 // with the same style become one group that carries the style, and the
 // shapes are visited with *t_grouped set.
@@ -407,8 +436,8 @@ void RendererSVG::page(const Page& t_page)
   fmt::format_to(std::back_inserter(os),
                  ">\n<defs>\n"
                  "  <style type='text/css'><![CDATA[\n"
-                 // set on the root and inherited, so style groups override them
-                 "    .httpgd {{\n"
+                 "    .httpgd line, .httpgd polyline, .httpgd polygon, .httpgd path, "
+                 ".httpgd rect, .httpgd circle {{\n"
                  "      fill: none;\n"
                  "      stroke: #000000;\n"
                  "      stroke-linecap: round;\n"
@@ -416,10 +445,15 @@ void RendererSVG::page(const Page& t_page)
                  "      stroke-miterlimit: 10.00;\n"
                  "    }}\n"
                  "    .httpgd text {{\n"
-                 "      fill: #000000;\n"
-                 "      stroke: none;\n"
                  "      white-space: pre;\n"
                  "    }}\n");
+  // Shapes in a style group inherit the properties the group sets, with a
+  // specificity above the rules for element types.
+  for (const auto& prop : group_props)
+  {
+    fmt::format_to(std::back_inserter(os), "    .httpgd .{} > * {{ {}: inherit; }}\n",
+                   prop.cls, prop.name);
+  }
   if (m_extra_css)
   {
     // "]]>" would end the CDATA section early
@@ -464,18 +498,29 @@ void RendererSVG::page(const Page& t_page)
       },
       [&](const shape_style& t_style)
       {
-        fmt::format_to(std::back_inserter(os), "<g style=\"");
-        css_lineinfo(os, t_style.line);
+        fmt::memory_buffer style;
+        css_lineinfo(style, t_style.line);
         if (t_style.has_fill)
         {
-          css_fill_or_omit(os, t_style.fill);
+          css_fill_or_omit(style, t_style.fill);
         }
         if (t_style.rule >= 0)
         {
-          fmt::format_to(std::back_inserter(os), "fill-rule: {};",
+          fmt::format_to(std::back_inserter(style), "fill-rule: {};",
                          t_style.rule == 1 ? "nonzero" : "evenodd");
         }
-        fmt::format_to(std::back_inserter(os), "\">\n");
+        const std::string css(style.data(), style.size());
+        fmt::format_to(std::back_inserter(os), "<g class=\"");
+        bool first = true;
+        for (const auto& prop : group_props)
+        {
+          if (css_sets(css, prop.name))
+          {
+            fmt::format_to(std::back_inserter(os), "{}{}", first ? "" : " ", prop.cls);
+            first = false;
+          }
+        }
+        fmt::format_to(std::back_inserter(os), "\" style=\"{}\">\n", css);
       });
 }
 
