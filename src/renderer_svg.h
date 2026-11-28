@@ -34,6 +34,7 @@ class RendererSVG : public render_target, public draw_call_visitor
   fmt::memory_buffer os;
   std::experimental::optional<std::string> m_extra_css;
   double m_scale;
+  bool m_grouped{false};  // inside a style group: write geometry only
 };
 
 /**
@@ -64,6 +65,7 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   fmt::memory_buffer os;
   double m_scale;
   std::string m_unique_id;
+  bool m_grouped{false};  // inside a style group: write geometry only
 };
 
 class RendererSVGZ : public RendererSVG

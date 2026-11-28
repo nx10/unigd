@@ -1,4 +1,10 @@
+#include <R_ext/Utils.h>
 #include <algorithm>  // std::max
+#include <cerrno>
+#include <climits>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -131,8 +137,11 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
   return page;
 }
 
-[[cpp11::register]] SEXP unigd_render_(int devnum, int page, double width, double height,
-                                       double zoom, std::string renderer_id)
+namespace
+{
+std::unique_ptr<unigd::renderers::render_target> render_page(
+    int devnum, int page, double width, double height, double zoom,
+    const std::string& renderer_id, unigd::renderers::renderer_map_entry* ren)
 {
   auto dev = validate_unigddev(devnum);
 
@@ -141,17 +150,24 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
     zoom = 1;
   }
 
-  unigd::renderers::renderer_map_entry ren;
-  auto fi_renderer = unigd::renderers::find(renderer_id, &ren);
-  if (!fi_renderer)
+  if (!unigd::renderers::find(renderer_id, ren))
   {
     cpp11::stop("Not a valid renderer ID.");
   }
-  auto renderer = ren.generator();
+  auto renderer = ren->generator();
   if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom))
   {
     cpp11::stop(renderer->ok() ? "Plot does not exist." : "Rendering failed.");
   }
+  return renderer;
+}
+}  // namespace
+
+[[cpp11::register]] SEXP unigd_render_(int devnum, int page, double width, double height,
+                                       double zoom, std::string renderer_id)
+{
+  unigd::renderers::renderer_map_entry ren;
+  const auto renderer = render_page(devnum, page, width, height, zoom, renderer_id, &ren);
 
   const uint8_t* buf;
   size_t buf_size;
@@ -159,11 +175,131 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   if (ren.info.text)
   {
-    return cpp11::writable::strings({cpp11::r_string(std::string(buf, buf + buf_size))});
+    if (buf_size > static_cast<size_t>(INT_MAX))
+    {
+      cpp11::stop("Rendered plot is too large for an R string, use ugd_save().");
+    }
+    const char* str = reinterpret_cast<const char*>(buf);
+    return cpp11::writable::strings({cpp11::r_string(
+        cpp11::safe[Rf_mkCharLenCE](str, static_cast<int>(buf_size), CE_UTF8))});
   }
   else
   {
     return cpp11::writable::raws(buf, buf + buf_size);
+  }
+}
+
+namespace
+{
+#ifdef _WIN32
+// UTF-16 copy of a valid UTF-8 string, for the wide-character file API.
+std::wstring utf8_to_wide(const std::string& t_str)
+{
+  std::wstring out;
+  for (std::size_t i = 0; i < t_str.size();)
+  {
+    const auto c = static_cast<unsigned char>(t_str[i]);
+    uint32_t cp = c;
+    std::size_t len = 1;
+    if (c >= 0xF0)
+    {
+      cp = c & 0x07;
+      len = 4;
+    }
+    else if (c >= 0xE0)
+    {
+      cp = c & 0x0F;
+      len = 3;
+    }
+    else if (c >= 0xC0)
+    {
+      cp = c & 0x1F;
+      len = 2;
+    }
+    for (std::size_t k = 1; k < len && i + k < t_str.size(); ++k)
+    {
+      cp = (cp << 6) | (static_cast<unsigned char>(t_str[i + k]) & 0x3F);
+    }
+    if (cp >= 0x10000)
+    {
+      cp -= 0x10000;
+      out.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+      out.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+    }
+    else
+    {
+      out.push_back(static_cast<wchar_t>(cp));
+    }
+    i += len;
+  }
+  return out;
+}
+#endif
+
+std::FILE* open_file(const std::string& t_path, const char* t_mode)
+{
+#ifdef _WIN32
+  const std::string mode(t_mode);
+  return _wfopen(utf8_to_wide(t_path).c_str(),
+                 std::wstring(mode.begin(), mode.end()).c_str());
+#else
+  return std::fopen(t_path.c_str(), t_mode);
+#endif
+}
+
+void remove_file(const std::string& t_path)
+{
+#ifdef _WIN32
+  _wremove(utf8_to_wide(t_path).c_str());
+#else
+  std::remove(t_path.c_str());
+#endif
+}
+}  // namespace
+
+// Writes the rendered plot to t_file. Text output ends with a newline, as
+// written by writeLines() before.
+[[cpp11::register]] void unigd_save_(int devnum, int page, double width, double height,
+                                     double zoom, std::string renderer_id,
+                                     cpp11::strings file)
+{
+  if (file.size() != 1 || file[0] == NA_STRING)
+  {
+    cpp11::stop("`file` must be a single file path.");
+  }
+  // Before rendering: R errors must not skip the render buffer's destructor.
+  const SEXP file_chr = file[0];
+#ifdef _WIN32
+  const std::string path = cpp11::safe[Rf_translateCharUTF8](file_chr);
+#else
+  const std::string path = cpp11::safe[Rf_translateChar](file_chr);
+#endif
+
+  unigd::renderers::renderer_map_entry ren;
+  const auto renderer = render_page(devnum, page, width, height, zoom, renderer_id, &ren);
+
+  const uint8_t* buf;
+  size_t buf_size;
+  renderer->get_data(&buf, &buf_size);
+
+  std::FILE* f = open_file(path, "wb");
+  if (!f)
+  {
+    cpp11::stop("Cannot open file '%s': %s", path.c_str(), std::strerror(errno));
+  }
+  errno = 0;
+  bool ok = buf_size == 0 || std::fwrite(buf, 1, buf_size, f) == buf_size;
+  if (ok && ren.info.text)
+  {
+    ok = std::fputc('\n', f) != EOF;
+  }
+  ok = (std::fclose(f) == 0) && ok;
+  if (!ok)
+  {
+    const int err = errno;
+    remove_file(path);
+    cpp11::stop("Cannot write file '%s': %s", path.c_str(),
+                err != 0 ? std::strerror(err) : "write error");
   }
 }
 

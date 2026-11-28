@@ -48,6 +48,14 @@ extern "C" SEXP _unigd_unigd_render_(SEXP devnum, SEXP page, SEXP width, SEXP he
   END_CPP11
 }
 // unigd.cpp
+void unigd_save_(int devnum, int page, double width, double height, double zoom, std::string renderer_id, cpp11::strings file);
+extern "C" SEXP _unigd_unigd_save_(SEXP devnum, SEXP page, SEXP width, SEXP height, SEXP zoom, SEXP renderer_id, SEXP file) {
+  BEGIN_CPP11
+    unigd_save_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum), cpp11::as_cpp<cpp11::decay_t<int>>(page), cpp11::as_cpp<cpp11::decay_t<double>>(width), cpp11::as_cpp<cpp11::decay_t<double>>(height), cpp11::as_cpp<cpp11::decay_t<double>>(zoom), cpp11::as_cpp<cpp11::decay_t<std::string>>(renderer_id), cpp11::as_cpp<cpp11::decay_t<cpp11::strings>>(file));
+    return R_NilValue;
+  END_CPP11
+}
+// unigd.cpp
 bool unigd_remove_(int devnum, int page);
 extern "C" SEXP _unigd_unigd_remove_(SEXP devnum, SEXP page) {
   BEGIN_CPP11
@@ -162,6 +170,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_remove_id_",                (DL_FUNC) &_unigd_unigd_remove_id_,                2},
     {"_unigd_unigd_render_",                   (DL_FUNC) &_unigd_unigd_render_,                   6},
     {"_unigd_unigd_renderers_",                (DL_FUNC) &_unigd_unigd_renderers_,                0},
+    {"_unigd_unigd_save_",                     (DL_FUNC) &_unigd_unigd_save_,                     7},
     {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
     {"_unigd_unigd_test_api_revision_",        (DL_FUNC) &_unigd_unigd_test_api_revision_,        0},
     {"_unigd_unigd_test_call_finish_",         (DL_FUNC) &_unigd_unigd_test_call_finish_,         0},
