@@ -5,10 +5,20 @@
 # Data generation and (for ggplot2) ggplot_build/gtable are done once, outside
 # the timed region, so only device-facing work is measured.
 
-CASES <- c("scatter_pch1", "scatter_pch16", "ggplot_point", "lines", "text")
+CASES <- c("scatter_pch1", "scatter_pch16", "ggplot_point", "lines", "text", "heatmap")
 
 case_sizes <- function(case) {
-  if (case == "text") c(1e3, 1e4, 1e5, 1e6) else c(1e4, 1e5, 1e6, 1e7)
+  switch(case,
+    text = c(1e3, 1e4, 1e5, 1e6),
+    heatmap = c(1e4, 1e5, 1e6),
+    c(1e4, 1e5, 1e6, 1e7)
+  )
+}
+
+# A matrix of about n cells, as square as possible.
+heat_matrix <- function(n) {
+  nr <- round(sqrt(n))
+  matrix(runif(nr * ceiling(n / nr)), nr)
 }
 
 make_case <- function(case, n) {
@@ -54,6 +64,10 @@ make_case <- function(case, n) {
         plot.window(xlim = c(0, 1), ylim = c(0, 1))
         text(x, y, labels = lab, cex = 0.7)
       }
+    },
+    heatmap = {
+      m <- heat_matrix(n)
+      function() image(m, useRaster = FALSE)
     },
     stop("unknown case: ", case)
   )
