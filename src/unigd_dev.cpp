@@ -1055,13 +1055,13 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   std::string s = sanitize_utf8(str);
-  const auto runs = fallback_runs(font, s);
+  auto runs = fallback_runs(font, s);
   const double width = str_width(s, font, gc->ps * gc->cex, runs);
   std::vector<renderers::FontRun> font_runs;
   font_runs.reserve(runs.size());
-  for (const auto& run : runs)
+  for (auto& run : runs)
   {
-    font_runs.push_back({run.begin, run.end, run.font.family});
+    font_runs.push_back({run.begin, run.end, std::move(run.font.family)});
   }
 
   put(std::make_unique<renderers::Text>(
