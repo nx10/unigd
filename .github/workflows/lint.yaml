@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     name: clang-format
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install clang-format
         run: |
@@ -29,7 +29,7 @@ jobs:
   #   runs-on: ubuntu-latest
   #   name: clang-tidy
   #   steps:
-  #     - uses: actions/checkout@v6
+  #     - uses: actions/checkout@v7
 
   #     - name: Install system dependencies
   #       run: |
