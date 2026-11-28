@@ -90,8 +90,13 @@ got worse is listed with the unexplained ones. `--strict` exits non-zero on
 regressions; CI does not use it yet, so the workflow only fails when the
 harness crashes.
 
-To refresh the Linux baseline, download `results.csv` from a CI run, or run the
-suite on Linux with `--update-baseline`, and commit `baselines/linux.csv`.
+To refresh the Linux baseline, run the suite on Linux with
+`--update-baseline`, or convert `results.csv` from a CI run's `visual-report`
+artifact, and commit `baselines/linux.csv`:
+
+```sh
+Rscript -e 'source("tests/visual/R/baseline.R")'   -e 'write_baseline(read.csv("results.csv"), "tests/visual/baselines/linux.csv")'
+```
 
 ## Adding a case
 
