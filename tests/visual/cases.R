@@ -275,8 +275,7 @@ visual_cases <- list(
     rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
     rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
   }, bg = "transparent",
-  known = list(svgp = "background ignores alpha", svgzp = "background ignores alpha",
-               json = "colors drop alpha"),
+  known = list(json = "colors drop alpha"),
   desc = "Fully transparent device background."),
 
   vcase("bg_semi", "alpha", function() {
@@ -284,8 +283,7 @@ visual_cases <- list(
     rect(0.1, 0.1, 0.6, 0.6, col = "steelblue", border = NA)
     rect(0.4, 0.4, 0.9, 0.9, col = adjustcolor("red", 0.5), border = NA)
   }, bg = "#FF800060",
-  known = list(svgp = "background ignores alpha", svgzp = "background ignores alpha",
-               json = "colors drop alpha"),
+  known = list(json = "colors drop alpha"),
   desc = "Semi-transparent orange device background."),
 
   # ---- Text ------------------------------------------------------------

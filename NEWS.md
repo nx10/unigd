@@ -11,6 +11,7 @@
 - Fixed cairo being reported as found when it could not be linked, and linking with static libtiff (`-ltiffxx` now precedes `-ltiff`).
 - Windows: `Makevars.win` uses pkg-config (Rtools 4.3 and newer) instead of a hand-maintained library list, and supports the same `UNIGD_NO_*` switches.
 - Cairo renderers (PNG, PDF, PS, EPS, TIFF): paths drawn with `rule = "evenodd"` are now filled with the even-odd rule; a degenerate raster (zero or non-finite scale) is skipped instead of leaving everything drawn after it blank; rendering errors and invalid sizes (non-finite, or more than 32767 pixels per side for PNG and TIFF) now fail with an error ("Rendering failed.") from `ugd_render()` and a null result from the C API instead of returning empty output.
+- SVG renderers: dash lengths were 4/3 too long because line widths were not converted from 1/96 in to points (they now match the Cairo renderers and R's PDF device); the portable SVG renderer (`svgp`, `svgzp`) now respects the alpha of the background color instead of painting it opaque; font family names and font feature settings are XML escaped; CSS passed as `extra_css` can no longer end the CDATA section early.
 
 # unigd 0.2.0
 

@@ -75,9 +75,9 @@ static inline void css_fill_or_omit(fmt::memory_buffer& os, color_t col)
 
 static inline double scale_lty(int lty, double lwd)
 {
-  // Don't rescale if lwd < 1
+  // Don't rescale if lwd < 1; 1 lwd = 1/96", document units are 1/72"
   // https://github.com/wch/r-source/blob/master/src/library/grDevices/src/cairo/cairoFns.c#L134
-  return ((lwd > 1) ? lwd : 1) * (lty & 15);
+  return ((lwd > 1) ? lwd : 1) * (lty & 15) / 96.0 * 72;
 }
 
 static inline void css_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
@@ -207,7 +207,16 @@ void RendererSVG::page(const Page& t_page)
                  "    }}\n");
   if (m_extra_css)
   {
-    fmt::format_to(std::back_inserter(os), "{}\n", *m_extra_css);
+    // "]]>" would end the CDATA section early
+    const std::string& css = *m_extra_css;
+    std::size_t pos = 0;
+    for (std::size_t end; (end = css.find("]]>", pos)) != std::string::npos;
+         pos = end + 3)
+    {
+      fmt::format_to(std::back_inserter(os), "{}]]]]><![CDATA[>",
+                     css.substr(pos, end - pos));
+    }
+    fmt::format_to(std::back_inserter(os), "{}\n", css.substr(pos));
   }
   fmt::format_to(std::back_inserter(os), "  ]]></style>\n");
 
@@ -281,8 +290,9 @@ void RendererSVG::visit(const Text* t_text)
   }
 
   fmt::format_to(std::back_inserter(os), "style=\"");
-  fmt::format_to(std::back_inserter(os), "font-family: {};font-size: {:.2f}px;",
-                 t_text->text.font_family, t_text->text.fontsize);
+  fmt::format_to(std::back_inserter(os), "font-family: ");
+  write_xml_escaped(os, t_text->text.font_family);
+  fmt::format_to(std::back_inserter(os), ";font-size: {:.2f}px;", t_text->text.fontsize);
 
   if (t_text->text.weight != 400)
   {
@@ -305,8 +315,9 @@ void RendererSVG::visit(const Text* t_text)
   }
   if (t_text->text.features.length() > 0)
   {
-    fmt::format_to(std::back_inserter(os), "font-feature-settings: {};",
-                   t_text->text.features);
+    fmt::format_to(std::back_inserter(os), "font-feature-settings: ");
+    write_xml_escaped(os, t_text->text.features);
+    fmt::format_to(std::back_inserter(os), ";");
   }
   fmt::format_to(std::back_inserter(os), "\"");
   if (t_text->text.txtwidth_px > 0)
@@ -592,12 +603,11 @@ void RendererSVGPortable::page(const Page& t_page)
         cp.id, m_unique_id, cp.rect.x, cp.rect.y, cp.rect.width, cp.rect.height);
   }
   fmt::format_to(std::back_inserter(os), "</defs>\n");
-  fmt::format_to(
-      std::back_inserter(os),
-      R""(<rect width="{:.2f}" height="{:.2f}" stroke="none" fill="#{:02X}{:02X}{:02X}"/>)""
-      "\n",
-      t_page.size.x, t_page.size.y, color::red(t_page.fill), color::green(t_page.fill),
-      color::blue(t_page.fill));
+  fmt::format_to(std::back_inserter(os),
+                 R""(<rect width="{:.2f}" height="{:.2f}" stroke="none")"", t_page.size.x,
+                 t_page.size.y);
+  att_fill_or_none(os, t_page.fill);
+  fmt::format_to(std::back_inserter(os), "/>\n");
 
   clip_id_t last_id = t_page.cps.front().id;
   fmt::format_to(std::back_inserter(os),
@@ -661,8 +671,10 @@ void RendererSVGPortable::visit(const Text* t_text)
     fmt::format_to(std::back_inserter(os), R""(text-anchor="end" )"");
   }
 
-  fmt::format_to(std::back_inserter(os), R""(font-family="{}" font-size="{:.2f}px")"",
-                 t_text->text.font_family, t_text->text.fontsize);
+  fmt::format_to(std::back_inserter(os), R""(font-family=")"");
+  write_xml_escaped(os, t_text->text.font_family);
+  fmt::format_to(std::back_inserter(os), R""(" font-size="{:.2f}px")"",
+                 t_text->text.fontsize);
 
   if (t_text->text.weight != 400)
   {
@@ -686,8 +698,9 @@ void RendererSVGPortable::visit(const Text* t_text)
   }
   if (t_text->text.features.length() > 0)
   {
-    fmt::format_to(std::back_inserter(os), R""( font-feature-settings="{}")"",
-                   t_text->text.features);
+    fmt::format_to(std::back_inserter(os), R""( font-feature-settings=")"");
+    write_xml_escaped(os, t_text->text.features);
+    fmt::format_to(std::back_inserter(os), "\"");
   }
   if (t_text->text.txtwidth_px > 0)
   {
