@@ -186,3 +186,15 @@ test_that("SVG rasters rotate about their bottom-left corner", {
     expect_match(xml2::xml_attr(img, "transform"), pivot, fixed = TRUE)
   }
 })
+
+test_that("Cairo renderers draw rasters wider than 32767 pixels", {
+  skip_if_not("png" %in% ugd_renderers()$id)
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot.new()
+  wide <- as.raster(matrix(rep(c("red", "blue"), 20000), nrow = 1))
+  rasterImage(wide, 0, 0, 1, 1, interpolate = FALSE)
+  for (as in intersect(c("png", "pdf", "tiff"), ugd_renderers()$id)) {
+    expect_gt(length(ugd_render(as = as, width = 300, height = 200)), 0)
+  }
+})

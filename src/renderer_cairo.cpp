@@ -2,6 +2,7 @@
 
 #ifndef UNIGD_NO_CAIRO
 
+#include <algorithm>
 #include <cairo-pdf.h>
 #include <cairo-ps.h>
 #include <cmath>
@@ -21,6 +22,9 @@ namespace unigd
 namespace renderers
 {
 constexpr double MATH_PI{3.14159265358979323846};
+
+// Cairo image surfaces are limited to 32767 px per side.
+constexpr int max_image_side = 32767;
 
 inline void set_color(cairo_t* cr, color_t col)
 {
@@ -356,13 +360,18 @@ void RendererCairo::visit(const Path* t_path)
 
 void RendererCairo::visit(const Raster* t_raster)
 {
-  const int img_w = t_raster->wh.x;
-  const int img_h = t_raster->wh.y;
-  if (img_w <= 0 || img_h <= 0 ||
-      t_raster->raster.size() != static_cast<std::size_t>(img_w) * img_h)
+  const int src_w = t_raster->wh.x;
+  const int src_h = t_raster->wh.y;
+  if (src_w <= 0 || src_h <= 0 ||
+      t_raster->raster.size() != static_cast<std::size_t>(src_w) * src_h)
   {
     return;
   }
+  // Cairo image surfaces are limited to 32767 px per side: larger rasters
+  // are downsampled (nearest neighbour).
+  const int img_w = std::min(src_w, max_image_side);
+  const int img_h = std::min(src_h, max_image_side);
+
   // A zero or non-finite scale puts cr into a sticky error state that blanks
   // everything drawn afterwards.
   const double sx = t_raster->rect.width / img_w;
@@ -374,41 +383,47 @@ void RendererCairo::visit(const Raster* t_raster)
     return;
   }
 
+  const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, img_w);
+  if (stride <= 0)
+  {
+    return;
+  }
+  std::vector<unsigned char> imageData(static_cast<std::size_t>(stride) * img_h);
+
+  // The R ABGR needs to be converted to a Cairo ARGB
+  // AND values need to by premultiplied by alpha
+  for (int y = 0; y < img_h; ++y)
+  {
+    const std::size_t src_row =
+        static_cast<std::size_t>(static_cast<double>(y) * src_h / img_h) * src_w;
+    unsigned char* row = imageData.data() + static_cast<std::size_t>(stride) * y;
+    for (int x = 0; x < img_w; ++x)
+    {
+      const color_t col =
+          t_raster->raster[src_row + static_cast<std::size_t>(static_cast<double>(x) *
+                                                              src_w / img_w)];
+      const color_t alpha = color::alpha(col);
+      unsigned char* px = row + static_cast<std::size_t>(x) * 4;
+      px[3] = static_cast<unsigned char>(alpha);
+      px[2] = static_cast<unsigned char>(color::red(col) * alpha / color::byte_mask);
+      px[1] = static_cast<unsigned char>(color::green(col) * alpha / color::byte_mask);
+      px[0] = static_cast<unsigned char>(color::blue(col) * alpha / color::byte_mask);
+    }
+  }
+  cairo_surface_t* image = cairo_image_surface_create_for_data(
+      imageData.data(), CAIRO_FORMAT_ARGB32, img_w, img_h, stride);
+  if (cairo_surface_status(image) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_surface_destroy(image);
+    return;
+  }
+
   cairo_save(cr);
   // R rotates about the bottom-left corner
   cairo_translate(cr, t_raster->rect.x, t_raster->rect.y + t_raster->rect.height);
   cairo_rotate(cr, -t_raster->rot * MATH_PI / 180);
   cairo_translate(cr, 0, -t_raster->rect.height);
   cairo_scale(cr, sx, sy);
-
-  std::vector<unsigned char> imageData(t_raster->raster.size() * 4);
-
-  // The R ABGR needs to be converted to a Cairo ARGB
-  // AND values need to by premultiplied by alpha
-  for (size_t i = 0; i < t_raster->raster.size(); ++i)
-  {
-    const color_t alpha = color::alpha(t_raster->raster[i]);
-    imageData[i * 4 + 3] = static_cast<unsigned char>(alpha);
-    if (alpha < color::byte_mask)
-    {
-      imageData[i * 4 + 2] = static_cast<unsigned char>(color::red(t_raster->raster[i]) *
-                                                        alpha / color::byte_mask);
-      imageData[i * 4 + 1] = static_cast<unsigned char>(
-          color::green(t_raster->raster[i]) * alpha / color::byte_mask);
-      imageData[i * 4 + 0] = static_cast<unsigned char>(color::blue(t_raster->raster[i]) *
-                                                        alpha / color::byte_mask);
-    }
-    else
-    {
-      imageData[i * 4 + 2] = static_cast<unsigned char>(color::red(t_raster->raster[i]));
-      imageData[i * 4 + 1] =
-          static_cast<unsigned char>(color::green(t_raster->raster[i]));
-      imageData[i * 4 + 0] = static_cast<unsigned char>(color::blue(t_raster->raster[i]));
-    }
-  }
-  cairo_surface_t* image = cairo_image_surface_create_for_data(
-      imageData.data(), CAIRO_FORMAT_ARGB32, t_raster->wh.x, t_raster->wh.y,
-      4 * t_raster->wh.x);
 
   cairo_set_source_surface(cr, image, 0, 0);
   if (t_raster->interpolate)
@@ -422,7 +437,7 @@ void RendererCairo::visit(const Raster* t_raster)
   }
 
   cairo_new_path(cr);
-  cairo_rectangle(cr, 0, 0, t_raster->wh.x, t_raster->wh.y);
+  cairo_rectangle(cr, 0, 0, img_w, img_h);
   cairo_clip(cr);
   cairo_paint(cr);
 
@@ -450,16 +465,13 @@ static cairo_status_t cairowrite_ucvec(void* closure, const unsigned char* data,
   return CAIRO_STATUS_SUCCESS;
 }
 
-// Cairo image surfaces are limited to 32767 px per side.
-constexpr double max_image_px = 32767;
-
 // Pixel size of an image target, false if it is not a valid image size.
 static bool image_size(const Page& t_page, double t_scale, int* t_width, int* t_height)
 {
   const double w = t_page.size.x * t_scale;
   const double h = t_page.size.y * t_scale;
-  if (!std::isfinite(w) || !std::isfinite(h) || w < 1 || h < 1 || w > max_image_px ||
-      h > max_image_px)
+  if (!std::isfinite(w) || !std::isfinite(h) || w < 1 || h < 1 || w > max_image_side ||
+      h > max_image_side)
   {
     return false;
   }
