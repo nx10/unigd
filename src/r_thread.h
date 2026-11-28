@@ -17,6 +17,9 @@ void ipc_close();
 // Whether the caller runs on the thread that called ipc_open() (R's main thread).
 bool is_r_thread();
 
+// Runs queued tasks now. R thread only (used by tests).
+void run_queued_tasks();
+
 // Queues f for the R thread. Throws std::runtime_error if IPC is unavailable.
 void r_thread_impl(function_wrapper&& f);
 

@@ -4,7 +4,7 @@
 #include <sys/select.h>
 #include <R_ext/eventloop.h>  // for addInputHandler()
 // clang-format on
-#include <atomic>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <unistd.h>
@@ -26,7 +26,10 @@ threadsafe_queue<function_wrapper> work_queue;
 int message_fd[2];
 char message_buf[UNIGD_PIPE_BUFFER_SIZE];
 InputHandler* message_input_handle{nullptr};
-std::atomic<bool> ipc_initialized{false};
+// Guards ipc_initialized and the pipe, so no task is queued or notified while
+// ipc_close() runs.
+std::mutex ipc_mutex;
+bool ipc_initialized{false};
 std::thread::id r_thread_id;
 
 inline void r_print_error(const char* message)
@@ -60,6 +63,7 @@ void input_handler(void* userData)
 
 void ipc_open()
 {
+  const std::lock_guard<std::mutex> lock(ipc_mutex);
   if (ipc_initialized)
   {
     return;
@@ -86,15 +90,25 @@ void ipc_open()
 
 void ipc_close()
 {
-  if (!ipc_initialized)
   {
-    return;
+    const std::lock_guard<std::mutex> lock(ipc_mutex);
+    if (!ipc_initialized)
+    {
+      return;
+    }
+    ipc_initialized = false;
+    removeInputHandler(&R_InputHandlers, message_input_handle);
+    message_input_handle = nullptr;
+    close(message_fd[0]);
+    close(message_fd[1]);
   }
-  ipc_initialized = false;
-  removeInputHandler(&R_InputHandlers, message_input_handle);
-  message_input_handle = nullptr;
-  close(message_fd[0]);
-  close(message_fd[1]);
+  // Drop tasks that can no longer run: their destructors report failure to
+  // waiting callers.
+  function_wrapper task;
+  while (work_queue.try_pop(task))
+  {
+    task = function_wrapper();
+  }
 }
 
 bool is_r_thread()
@@ -102,8 +116,14 @@ bool is_r_thread()
   return std::this_thread::get_id() == r_thread_id;
 }
 
+void run_queued_tasks()
+{
+  process_tasks();
+}
+
 void r_thread_impl(function_wrapper&& task)
 {
+  const std::lock_guard<std::mutex> lock(ipc_mutex);
   if (!ipc_initialized)
   {
     throw std::runtime_error("unigd IPC is not available");

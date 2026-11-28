@@ -4,8 +4,8 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -22,7 +22,10 @@ namespace
 {
 const UINT UNIGD_MESSAGE_ID = WM_USER + 217;
 threadsafe_queue<function_wrapper> work_queue;
-std::atomic<bool> ipc_initialized{false};
+// Guards ipc_initialized and the message window, so no task is queued or
+// notified while ipc_close() runs.
+std::mutex ipc_mutex;
+bool ipc_initialized{false};
 HWND message_hwind{nullptr};
 std::string window_class_name;
 std::thread::id r_thread_id;
@@ -94,6 +97,7 @@ inline HWND create_message_window()
 
 void ipc_open()
 {
+  const std::lock_guard<std::mutex> lock(ipc_mutex);
   if (ipc_initialized)
   {
     return;
@@ -119,22 +123,32 @@ void ipc_open()
 
 void ipc_close()
 {
-  if (!ipc_initialized)
   {
-    return;
-  }
-  ipc_initialized = false;
+    const std::lock_guard<std::mutex> lock(ipc_mutex);
+    if (!ipc_initialized)
+    {
+      return;
+    }
+    ipc_initialized = false;
 
-  if (DestroyWindow(message_hwind) == 0)
-  {
-    r_print_error("unigd: Failed to destroy message window.");
-  }
-  message_hwind = nullptr;
+    if (DestroyWindow(message_hwind) == 0)
+    {
+      r_print_error("unigd: Failed to destroy message window.");
+    }
+    message_hwind = nullptr;
 
-  // Window classes registered by a DLL are not removed when it unloads.
-  if (UnregisterClassA(window_class_name.c_str(), this_module()) == 0)
+    // Window classes registered by a DLL are not removed when it unloads.
+    if (UnregisterClassA(window_class_name.c_str(), this_module()) == 0)
+    {
+      r_print_error("unigd: Failed to unregister window class.");
+    }
+  }
+  // Drop tasks that can no longer run: their destructors report failure to
+  // waiting callers.
+  function_wrapper task;
+  while (work_queue.try_pop(task))
   {
-    r_print_error("unigd: Failed to unregister window class.");
+    task = function_wrapper();
   }
 }
 
@@ -143,8 +157,14 @@ bool is_r_thread()
   return std::this_thread::get_id() == r_thread_id;
 }
 
+void run_queued_tasks()
+{
+  process_tasks();
+}
+
 void r_thread_impl(function_wrapper&& task)
 {
+  const std::lock_guard<std::mutex> lock(ipc_mutex);
   if (!ipc_initialized)
   {
     throw std::runtime_error("unigd IPC is not available");
