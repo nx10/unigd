@@ -125,7 +125,11 @@ rasterize_tikz <- function(f, out, w, h, dpi, tools) {
 
 # Headless Chrome: SVG shown through <img>, as in httpgd's web client.
 chrome_new <- function() {
-  b <- chromote::ChromoteSession$new()
+  # parallel workers start Chrome at the same time; the default 10 s can be
+  # too short on small CI machines
+  options(chromote.timeout = max(60, getOption("chromote.timeout", 0)))
+  b <- tryCatch(chromote::ChromoteSession$new(),
+                error = function(e) chromote::ChromoteSession$new())
   b$Emulation$setDefaultBackgroundColorOverride(
     color = list(r = 0, g = 0, b = 0, a = 0))
   b
