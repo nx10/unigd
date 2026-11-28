@@ -1405,7 +1405,8 @@ bool unigd_device::plt_prerender(int index, double width, double height)
       end_failed_replay(dd, record);
     }
     // The device is at the new size and drew what was replayed: keep it. An
-    // interrupted page is replayed again before it is rendered.
+    // interrupted page is replayed again before it is rendered, unless drawing
+    // continues on it.
     rewrite.commit(static_cast<bool>(interrupt));
   }
   bool restore_ok = true;
@@ -1414,10 +1415,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   {
     // Recreate the state of the open page; its drawing is dropped.
     m_target.set_void();
-    resize_device_to_page(dd);
     std::exception_ptr restore_interrupt;
     try
     {
+      resize_device_to_page(dd);
       restore_ok = m_history.play(m_target.get_newest_index(), dd, &restore_error);
     }
     catch (const cpp11::unwind_exception&)
@@ -1541,9 +1542,10 @@ bool unigd_device::plt_remove(int index)
       {
         m_target.set_void();
       }
-      // The display list holds the removed plot until a snapshot replaces
-      // it: without one, the remaining plot keeps its stored drawing.
-      m_newest_replayable = static_cast<bool>(rewrite);
+      // The display list holds the removed plot until a replayed snapshot
+      // replaces it (below): until then, and without one, the remaining plot
+      // keeps its stored drawing.
+      m_newest_replayable = false;
     }
     else if (index < newest && !m_target.is_void() && m_target.get_index() > index)
     {
@@ -1572,6 +1574,10 @@ bool unigd_device::plt_remove(int index)
       if (!ok || interrupt)
       {
         end_failed_replay(dd, record);
+      }
+      else
+      {
+        m_newest_replayable = true;
       }
       rewrite->commit(static_cast<bool>(interrupt));
       select.restore();

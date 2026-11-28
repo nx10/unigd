@@ -330,7 +330,8 @@ class Page
   page_id_t id;
   gvertex<double> size;
   color_t fill;
-  // A replay was interrupted: replay again before rendering it.
+  // A replay was interrupted: replay again before rendering it. Drawing on
+  // the page resets it (as R, which does not replay again by itself).
   bool incomplete{false};
 
   // Immutable once stored, so copies of a page can share them.
