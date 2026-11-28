@@ -7,16 +7,22 @@ on:
 
 name: visual-tests
 
-permissions: read-all
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   visual:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Fix script permissions
         run: chmod +x configure cleanup
@@ -30,18 +36,10 @@ jobs:
         with:
           use-public-rspm: true
 
+      # suite packages come from Config/Needs/visual in DESCRIPTION
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: |
-            any::ragg
-            any::rsvg
-            any::png
-            any::tiff
-            any::jsonlite
-            any::chromote
-            any::pdftools
-            any::textshaping
-            local::.
+          extra-packages: local::.
           needs: visual
 
       - uses: r-lib/actions/setup-tinytex@v2
@@ -49,8 +47,9 @@ jobs:
       - name: Install LaTeX packages
         run: tlmgr install pgf standalone luatex85 xcolor luatex luaotfload fontspec lm
 
+      # per case: 300 s; Ghostscript, LaTeX and Chrome calls: 60 s each
       - name: Run visual suite
-        run: Rscript tests/visual/run.R --out=visual-report
+        run: Rscript tests/visual/run.R --out=visual-report --timeout=300
 
       - name: Upload report
         if: always()

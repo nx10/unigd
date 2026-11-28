@@ -31,19 +31,24 @@ environment_info <- function(tools, scale) {
   )
 }
 
-status_order <- c("ok", "minor", "diff", "warn", "fail", "unsupported", "error", "skipped")
+status_order <- c("ok", "minor", "diff", "size", "warn", "fail", "unsupported", "error",
+                  "skipped", "missing")
+bad_status <- c("minor", "diff", "size", "warn", "fail", "error", "missing")
 
 known_rows <- function(res) {
   k <- res[nzchar(res$known), ]
   if (!nrow(k)) return(k)
-  k$confirmed <- k$status %in% c("minor", "diff", "warn", "fail", "error")
+  # judged on the content, so a size mismatch does not count as a sighting
+  k$confirmed <- k$content %in% bad_status |
+    (k$status == "size" & grepl(tikz_units_bug, k$known, fixed = TRUE))
   k
 }
 
-# Non-ok results that no known bug explains: candidates for new bugs.
+# Results to look at: non-ok ones no known bug explains, and every result
+# that got worse than its baseline (a known bug explains only its baseline).
 unexplained_rows <- function(res) {
-  res[res$status %in% c("minor", "diff", "warn", "fail", "error") &
-        !nzchar(res$known) & res$expect == "supported", ]
+  res[(res$status %in% bad_status & !nzchar(res$known) & res$expect == "supported") |
+        res$change == "regressed", ]
 }
 
 fmt_score <- function(s) ifelse(is.na(s), "", sprintf("%.2f%%", s))
@@ -64,8 +69,10 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
   add('<p class="lede">Every case is drawn by the reference device (ragg) and by each unigd renderer. ',
       'Vector output is rasterized, both images are blurred slightly and compared; the score is the ',
       sprintf('percentage of pixels that still differ (ok &le; %.1f%%, minor &le; %.1f%%). ', tol_ok, tol_minor),
-      'A solid block of differing pixels makes a result at least minor, even when the score is low.',
-      ' Red pixels in the diff images mark differences.</p>')
+      'A solid block of differing pixels, or a thin feature that is missing or added (blue in the ',
+      'diff images, found without blurring), makes a result at least minor. Red pixels mark ',
+      'blurred differences. <b>size</b> means the output size differs from the reference by more ',
+      'than one pixel; the content status is shown next to it.</p>')
   add('<dl class="env">')
   for (n in names(env)) add('<div><dt>', html_escape(n), '</dt><dd>', html_escape(env[[n]]), '</dd></div>')
   add('</dl></header><main>')
@@ -133,7 +140,11 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
         add('<tr id="', case$name, if (p > 1) paste0("-p", p), '"><th class="case"><code>', case$name, '</code>',
             if (max(rc$page) > 1) paste0(' <span class="muted">page ', p, '</span>'),
             if (case$expect == "unsupported") ' <span class="badge s-unsupported">engine feature</span>',
-            '<p>', html_escape(case$desc), '</p></th>')
+            '<p>', html_escape(case$desc), '</p>',
+            if (nzchar(rp$case_warnings[1] %||% "")) {
+              paste0('<p class="warn">warnings: ', html_escape(rp$case_warnings[1]), '</p>')
+            },
+            '</th>')
         add('<td class="ref">', if (!is.na(ref)) img_tag(ref, "reference") else "", '</td>')
         for (cid in col_ids) {
           r <- rp[rp$column == cid, ]
@@ -144,12 +155,17 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
           cls <- paste0("cell s-", r$status, if (r$status == "ok") " is-ok")
           add('<td class="', cls, '" title="', html_escape(r$note), '">')
           add('<div class="head"><span class="badge s-', r$status, '">', r$status, '</span> ',
+              if (r$status == "size") paste0('<span class="badge s-', r$content, '">', r$content, '</span> '),
               fmt_score(r$score),
-              if (nzchar(r$change)) paste0(' <span class="badge ch-', r$change, '">', r$change, '</span>'),
+              if (nzchar(r$change)) {
+                paste0(' <span class="badge ch-', r$change, '" title="baseline: ',
+                       r$baseline_status, ' ', fmt_score(r$baseline_score), '">', r$change, '</span>')
+              },
               '</div>')
           if (!is.na(r$output)) add(img_tag(r$output, "output"), img_tag(r$diff, "diff"))
           if (nzchar(r$known)) add('<div class="known">known: ', html_escape(r$known), '</div>')
           if (nzchar(r$note)) add('<div class="note">', html_escape(r$note), '</div>')
+          if (nzchar(r$warnings)) add('<div class="warn">warnings: ', html_escape(r$warnings), '</div>')
           if (!is.na(r$raw)) add('<div class="raw"><a href="', r$raw, '">raw</a></div>')
           add('</td>')
         }
@@ -171,14 +187,14 @@ summary_markdown <- function(res, env) {
   m <- c("## unigd visual regression", "",
          paste0("unigd ", env[["unigd"]], ", ", env[["Platform"]], ", Ghostscript: ",
                 env[["Ghostscript"]], ", LaTeX: ", env[["LaTeX"]]), "",
-         "| column | ok | minor | diff | unsupported | error | skipped | warn/fail |",
-         "|---|---|---|---|---|---|---|---|")
+         "| column | ok | minor | diff | size | unsupported | error | skipped | warn/fail | missing |",
+         "|---|---|---|---|---|---|---|---|---|---|")
   for (cid in unique(res$column)) {
     r <- res[res$column == cid, ]
     n <- function(s) sum(r$status %in% s)
-    m <- c(m, sprintf("| %s | %d | %d | %d | %d | %d | %d | %d |", cid, n("ok"), n("minor"),
-                      n("diff"), n("unsupported"), n("error"), n("skipped"),
-                      n(c("warn", "fail"))))
+    m <- c(m, sprintf("| %s | %d | %d | %d | %d | %d | %d | %d | %d | %d |", cid, n("ok"),
+                      n("minor"), n("diff"), n("size"), n("unsupported"), n("error"),
+                      n("skipped"), n(c("warn", "fail")), n("missing")))
   }
   k <- known_rows(res)
   if (nrow(k)) {
@@ -210,7 +226,16 @@ summary_markdown <- function(res, env) {
   reg <- res[res$change == "regressed", ]
   if (nrow(reg)) {
     m <- c(m, "", sprintf("### Regressions against baseline: %d", nrow(reg)), "",
-           sprintf("- %s / %s: %.2f%% (baseline %.2f%%)", reg$case, reg$column, reg$score, reg$baseline))
+           sprintf("- %s / %s p%d: %s %s (baseline %s %s)", reg$case, reg$column, reg$page,
+                   reg$status, fmt_score(reg$score), reg$baseline_status,
+                   fmt_score(reg$baseline_score)))
+  }
+  w <- unique(res[nzchar(res$case_warnings), c("case", "case_warnings")])
+  cw <- unique(res[nzchar(res$warnings), c("case", "column", "warnings")])
+  if (nrow(w) || nrow(cw)) {
+    m <- c(m, "", "### Warnings", "",
+           if (nrow(w)) sprintf("- %s: %s", w$case, w$case_warnings),
+           if (nrow(cw)) sprintf("- %s / %s: %s", cw$case, cw$column, cw$warnings))
   }
   m
 }
@@ -241,10 +266,13 @@ table.summary td { text-align:right; font-variant-numeric: tabular-nums; }
   color:#fff; background:var(--skip); }
 .s-ok { --c: var(--ok); } .s-minor, .s-warn { --c: var(--minor); } .s-diff, .s-fail { --c: var(--diff); }
 .s-unsupported { --c: var(--unsup); } .s-error { --c: var(--err); } .s-skipped { --c: var(--skip); }
+.s-size { --c: var(--diff); } .s-missing { --c: var(--err); }
 .badge[class*="s-"] { background: var(--c); }
 td.cell { border-top: 3px solid var(--c, transparent); }
 .ch-regressed { background: var(--diff); } .ch-improved { background: var(--ok); }
 .known { color: var(--minor); margin-top: 4px; max-width: 150px; }
+.warn { color: var(--err); margin-top: 4px; max-width: 150px; word-break: break-word; }
+th.case p.warn { max-width: none; }
 .note, .raw { color: var(--muted); margin-top: 4px; max-width: 150px; word-break: break-word; }
 .muted { color: var(--muted); } a { color: inherit; }
 .toggle { display:inline-block; margin: 4px 0 8px; }

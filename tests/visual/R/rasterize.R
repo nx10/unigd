@@ -1,6 +1,9 @@
 # Rasterizers: turn renderer output into PNG files comparable to the
 # reference. Each returns list(file, note) or stops on failure.
 
+# Seconds an external tool (Ghostscript, LaTeX, one Chrome call) may take.
+tool_timeout <- 60
+
 find_tool <- function(names, env = NULL) {
   if (!is.null(env) && nzchar(Sys.getenv(env))) return(Sys.getenv(env))
   for (n in names) {
@@ -70,8 +73,13 @@ run_gs <- function(gs, f, out, dpi, media = NULL) {
               c(sprintf("-dDEVICEWIDTHPOINTS=%g", media[1]),
                 sprintf("-dDEVICEHEIGHTPOINTS=%g", media[2]), "-dFIXEDMEDIA")
             },
-            paste0("-sOutputFile=", out), shQuote(f))
-  log <- suppressWarnings(system2(gs, args, stdout = TRUE, stderr = TRUE))
+            paste0("-sOutputFile=", out),
+            # no fill adjust: Ghostscript widens hairlines to whole pixels
+            # by default, which no other rasterizer here does
+            "-c", shQuote("0 0 .setfilladjust2"), "-f", shQuote(f))
+  log <- suppressWarnings(system2(gs, args, stdout = TRUE, stderr = TRUE,
+                                  timeout = tool_timeout))
+  if (identical(attr(log, "status"), 124L)) stop("ghostscript timed out")
   if (!file.exists(out)) {
     stop("ghostscript failed: ", paste(utils::tail(log, 3), collapse = " "))
   }
@@ -107,8 +115,9 @@ rasterize_tikz <- function(f, out, w, h, dpi, tools) {
   writeLines(enc2utf8(doc), file.path(wd, "doc.tex"), useBytes = TRUE)
   old <- setwd(wd)
   on.exit(setwd(old), add = TRUE, after = FALSE)
-  suppressWarnings(system2(tools$latex, c("-interaction=nonstopmode", "doc.tex"),
-                           stdout = TRUE, stderr = TRUE))
+  res <- suppressWarnings(system2(tools$latex, c("-interaction=nonstopmode", "doc.tex"),
+                                  stdout = TRUE, stderr = TRUE, timeout = tool_timeout))
+  if (identical(attr(res, "status"), 124L)) stop("LaTeX timed out")
   log <- if (file.exists("doc.log")) readLines("doc.log", warn = FALSE) else ""
   errs <- grep("^! ", log, value = TRUE)
   if (!file.exists("doc.pdf")) {
@@ -144,10 +153,10 @@ rasterize_chrome <- function(b, f, out, w, h, scale) {
   b$Emulation$setDeviceMetricsOverride(width = ceiling(w), height = ceiling(h),
                                        deviceScaleFactor = scale, mobile = FALSE)
   url <- utils::URLencode(paste0("file:///", normalizePath(html, winslash = "/")))
-  p <- b$Page$loadEventFired(wait_ = FALSE)
+  p <- b$Page$loadEventFired(wait_ = FALSE, timeout_ = tool_timeout)
   b$Page$navigate(url, wait_ = FALSE)
   b$wait_for(p)
-  shot <- b$Page$captureScreenshot(format = "png")
+  shot <- b$Page$captureScreenshot(format = "png", timeout_ = tool_timeout)
   writeBin(jsonlite::base64_dec(shot$data), out)
   unlink(html)
   list(file = out, note = "")
