@@ -223,7 +223,7 @@ tp_fonts <- function() {
 tp_rotation <- function() {
   tp_cross(0.3, 0.6)
   for (angle in c(-90, -45, 0, 45, 90, 135, 180)) {
-    graphics::text(0.3, 0.6, paste0("   ", angle, "°"), srt = angle,
+    graphics::text(0.3, 0.6, paste0("   ", angle, "\u00B0"), srt = angle,
                    cex = 0.75, adj = c(0, 0.5))
   }
   graphics::abline(v = 0.75, col = "red", lwd = 0.5)
@@ -259,8 +259,8 @@ tp_math_unicode <- function() {
   graphics::text(0.5, 0.82, expression(bar(x) == sum(frac(x[i], n), i == 1, n)),
                  cex = 0.9)
   graphics::text(0.5, 0.55, expression(integral(f(x) * dx, a, b)), cex = 0.9)
-  graphics::text(0.5, 0.32, "éè øØ åÅ æÆ")
-  graphics::text(0.5, 0.15, "αβγ δεζ πΣΩ")
+  graphics::text(0.5, 0.32, "\u00E9\u00E8 \u00F8\u00D8 \u00E5\u00C5 \u00E6\u00C6")
+  graphics::text(0.5, 0.15, "\u03B1\u03B2\u03B3 \u03B4\u03B5\u03B6 \u03C0\u03A3\u03A9")
 }
 
 tp_clipping <- function() {

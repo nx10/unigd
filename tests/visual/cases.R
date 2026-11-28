@@ -339,10 +339,10 @@ visual_cases <- list(
 
   vcase("text_unicode", "text", function() {
     canvas()
-    s <- c("éèê øØ åÅ ß Ł",
-           "αβγ ΣΩ ∑∞≈",
-           "←→↑ ★♥ €£¥",
-           "日本語 한국어",
+    s <- c("\u00E9\u00E8\u00EA \u00F8\u00D8 \u00E5\u00C5 \u00DF \u0141",
+           "\u03B1\u03B2\u03B3 \u03A3\u03A9 \u2211\u221E\u2248",
+           "\u2190\u2192\u2191 \u2605\u2665 \u20AC\u00A3\u00A5",
+           "\u65E5\u672C\u8A9E \uD55C\uAD6D\uC5B4",
            "emoji \U0001F600\U0001F680")
     for (i in seq_along(s)) text(0.5, 1 - i / 6, s[i], cex = 1.3)
   }, desc = "Accented Latin, Greek, math symbols, arrows, CJK and emoji (font coverage differs by platform)."),
