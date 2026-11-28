@@ -247,7 +247,7 @@ page_store::rewrite_scope::rewrite_scope(page_store& t_store, ex::plot_relative_
   m_store.m_staged = staged_page{pos, std::move(page)};
 }
 
-void page_store::rewrite_scope::commit()
+void page_store::rewrite_scope::commit(bool t_incomplete)
 {
   if (m_done)
   {
@@ -257,6 +257,7 @@ void page_store::rewrite_scope::commit()
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store.m_store_mutex);
   if (m_store.m_staged)
   {
+    m_store.m_staged->page->incomplete = t_incomplete;
     m_store.m_pages[m_store.m_staged->pos] = std::move(m_store.m_staged->page);
     m_store.m_staged = std::experimental::nullopt;
   }
@@ -339,7 +340,7 @@ page_store::render_status page_store::m_render_if_size(
   }
 
   // Check if replay needed
-  if (std::fabs(t_target_size.x - old_size.x) > 0.1 ||
+  if (t_page.incomplete || std::fabs(t_target_size.x - old_size.x) > 0.1 ||
       std::fabs(t_target_size.y - old_size.y) > 0.1)
   {
     return render_status::size_mismatch;

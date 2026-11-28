@@ -467,3 +467,56 @@ test_that("a plot with nothing to replay is served at its stored size", {
   expect_match(svg, 'width="400.00"', fixed = TRUE)
   expect_match(svg, "not_recorded", fixed = TRUE)
 })
+
+test_that("an interrupted replay is replayed again before it is rendered", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  text(0.5, 0.5, "interrupt_probe")
+  st <- new.env()
+  st$jump <- FALSE
+  grDevices::recordGraphics(
+    {
+      st$runs <- st$runs + 1
+      if (st$jump) invokeRestart("unigd_test_jump")
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$runs <- 0
+  st$jump <- TRUE
+  # A jump that is not an R error (like an interrupt) leaves the replay and
+  # reaches the caller.
+  res <- withRestarts(
+    ugd_render(width = 300, height = 200),
+    unigd_test_jump = function() "jumped"
+  )
+  expect_equal(res, "jumped")
+  expect_equal(st$runs, 1)
+  st$jump <- FALSE
+  # The partial page is kept, but replayed again before it is rendered.
+  svg <- ugd_render(width = 300, height = 200)
+  expect_equal(st$runs, 2)
+  expect_match(svg, 'width="300.00"', fixed = TRUE)
+  expect_match(svg, "interrupt_probe", fixed = TRUE)
+  ugd_render(width = 300, height = 200)
+  expect_equal(st$runs, 2)
+})
+
+test_that("a replay error without a message warns with a fallback text", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) stop(""),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  expect_warning(
+    ugd_render(width = 300, height = 200),
+    "^Replaying the plot failed[.]$"
+  )
+})

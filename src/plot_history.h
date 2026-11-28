@@ -21,6 +21,8 @@ class PlotHistory
   PlotHistory();
 
   void put(R_xlen_t index, SEXP snapshot);
+  // False if there is no display list to snapshot (e.g. inhibited).
+  // Interrupts propagate as cpp11::unwind_exception.
   bool put_current(R_xlen_t index, pDevDesc dd);
   void put_last(R_xlen_t index, pDevDesc dd);
   bool get(R_xlen_t index, SEXP* snapshot);

@@ -35,7 +35,8 @@ class page_store
 
   bool render(ex::plot_relative_t t_index, renderers::render_target* t_renderer,
               double t_scale);
-  // Renders only if the page already has the target size.
+  // Renders only if the page already has the target size (and is not
+  // incomplete).
   enum class render_status
   {
     rendered,
@@ -63,8 +64,9 @@ class page_store
     ~rewrite_scope();
     rewrite_scope(const rewrite_scope&) = delete;
     rewrite_scope& operator=(const rewrite_scope&) = delete;
-    // Replace the stored page. Otherwise it is kept.
-    void commit();
+    // Replace the stored page (marked incomplete if t_incomplete). Otherwise
+    // it is kept.
+    void commit(bool t_incomplete = false);
 
    private:
     page_store& m_store;

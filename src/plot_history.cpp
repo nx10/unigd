@@ -9,6 +9,7 @@
 #include <R_ext/GraphicsDevice.h>
 // clang-format on
 
+#include <cstring>
 #include <string>
 
 #include "debug_print.h"
@@ -40,18 +41,37 @@ SEXP play_body(void* t_data)
   return R_NilValue;
 }
 
-// R error handler: no C++ exception may leave it.
+// R error handler: neither R errors nor C++ exceptions may leave it, so the
+// message is read without evaluating R code.
 SEXP play_error(SEXP t_condition, void* t_data)
 {
   auto* call = static_cast<play_call*>(t_data);
   call->failed = true;
-  SEXP msg_call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), t_condition));
-  SEXP msg = PROTECT(Rf_eval(msg_call, R_BaseEnv));
-  if (TYPEOF(msg) == STRSXP && Rf_xlength(msg) > 0)
+  if (TYPEOF(t_condition) != VECSXP)
   {
-    call->error->assign(Rf_translateCharUTF8(STRING_ELT(msg, 0)));
+    return R_NilValue;
   }
-  UNPROTECT(2);
+  SEXP names = Rf_getAttrib(t_condition, R_NamesSymbol);
+  if (TYPEOF(names) != STRSXP)
+  {
+    return R_NilValue;
+  }
+  for (R_xlen_t i = 0; i < Rf_xlength(names) && i < Rf_xlength(t_condition); ++i)
+  {
+    SEXP elt = VECTOR_ELT(t_condition, i);
+    if (std::strcmp(CHAR(STRING_ELT(names, i)), "message") == 0 &&
+        TYPEOF(elt) == STRSXP && Rf_xlength(elt) > 0 && STRING_ELT(elt, 0) != NA_STRING)
+    {
+      try
+      {
+        call->error->assign(CHAR(STRING_ELT(elt, 0)));
+      }
+      catch (...)
+      {
+      }
+      break;
+    }
+  }
   return R_NilValue;
 }
 
@@ -93,6 +113,10 @@ bool PlotHistory::put_current(R_xlen_t t_index, pDevDesc dd)
     try
     {
       put(t_index, cpp11::safe[GEcreateSnapshot](gdd));
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      throw;  // an interrupt, see replay_current()
     }
     catch (...)
     {

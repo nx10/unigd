@@ -252,6 +252,25 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
+  // An R thread task caught an interrupt; run_protected() hands it back to R.
+  bool m_interrupted{false};
+
+  // Runs t_fun. An interrupt in it is recorded instead and t_interrupted
+  // returned: what t_fun did up to the interrupt is the call's result.
+  template <typename F>
+  bool catch_interrupt(F t_fun, bool t_interrupted)
+  {
+    try
+    {
+      return t_fun();
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      m_interrupted = true;
+      return t_interrupted;
+    }
+  }
+
   // A replay, remove or clear of this device is running (R thread). Calls
   // from code it runs into these fail instead of nesting.
   bool m_rewriting{false};

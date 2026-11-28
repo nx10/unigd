@@ -471,7 +471,10 @@ to start the request; a replay that R has started and the render itself come
 on top. If the replayed plotting code fails with an R error, the plot keeps
 what was drawn until then (as with R's own devices, R gets a warning); a plot
 with nothing to replay (for example with the display list inhibited) is
-rendered at its stored size. Replaying, removing or clearing from R code that
+rendered at its stored size (finding that out takes a trip to R's main
+thread). An interrupt during a replay keeps what was drawn, the render
+fails, the next request replays the plot again, and R raises the interrupt
+at its next check. Replaying, removing or clearing from R code that
 a replay runs (for example `ugd_render()` at a new size inside plotting code)
 is an error.
 
