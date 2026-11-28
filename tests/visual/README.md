@@ -51,7 +51,11 @@ packages. Point to them with `UNIGD_VISUAL_GS` and `UNIGD_VISUAL_LATEX` if they
 are not on `PATH`. Missing tools mark the affected columns as skipped.
 
 Options: `--out=DIR`, `--cases=REGEX`, `--renderers=a,b`, `--scale=N`,
-`--no-chrome`, `--update-baseline`, `--strict`.
+`--jobs=N`, `--no-chrome`, `--update-baseline`, `--strict`.
+
+Cases run in parallel worker processes (`--jobs`, default: number of cores,
+at most 8); each worker has its own devices and Chrome session. `--jobs=1`
+runs everything in the main process, which is easier to debug.
 
 ## Baselines
 

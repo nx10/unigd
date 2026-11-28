@@ -13,6 +13,7 @@
 #   --update-baseline   write current scores as this platform's baseline
 #   --strict            exit non-zero on regressions against the baseline
 #   --no-chrome         skip headless Chrome rasterization
+#   --jobs=N            cases rendered in parallel (default: cores, max 8)
 
 local({
   args <- commandArgs(trailingOnly = FALSE)
@@ -50,6 +51,7 @@ renderer_filter <- opt("renderers", NULL)
 update_baseline <- isTRUE(opt("update-baseline", FALSE))
 strict <- isTRUE(opt("strict", FALSE))
 if (isTRUE(opt("no-chrome", FALSE))) Sys.setenv(UNIGD_VISUAL_NO_CHROME = "true")
+jobs <- as.integer(opt("jobs", min(8L, parallel::detectCores(), na.rm = TRUE)))
 
 # Score thresholds in percent of differing pixels.
 tol_ok <- 0.5
@@ -173,16 +175,12 @@ rasterize <- function(col, f, out, case) {
 
 rel <- function(f) if (is.na(f)) NA_character_ else file.path(basename(dirname(f)), basename(f))
 
-results <- list()
-add_row <- function(...) {
-  results[[length(results) + 1]] <<- data.frame(..., stringsAsFactors = FALSE)
-}
-
-message(sprintf("unigd %s, %d cases, %d columns, scale %g",
-                utils::packageVersion("unigd"), length(cases), length(columns), scale))
-t_start <- Sys.time()
-
-for (case in cases) {
+# Render, rasterize and compare one case; returns its result rows.
+run_case <- function(case) {
+  results <- list()
+  add_row <- function(...) {
+    results[[length(results) + 1]] <<- data.frame(..., stringsAsFactors = FALSE)
+  }
   t0 <- Sys.time()
   ref <- render_reference(case, img_dir, scale)
   ug <- render_unigd(case, unique(vapply(columns, `[[`, "", "renderer")), raw_dir, scale)
@@ -271,10 +269,37 @@ for (case in cases) {
   }
   message(sprintf("  %-24s %d page(s) %5.1fs", case$name, n_pages,
                   as.numeric(Sys.time() - t0, units = "secs")))
+  do.call(rbind, results)
 }
-if (!is.null(chrome)) invisible(try(chrome$close(), silent = TRUE))
 
-res <- do.call(rbind, results)
+jobs <- max(1L, min(jobs, length(cases)))
+message(sprintf("unigd %s, %d cases, %d columns, scale %g, %d job(s)",
+                utils::packageVersion("unigd"), length(cases), length(columns), scale,
+                jobs))
+t_start <- Sys.time()
+
+# Largest cases first so parallel workers finish together.
+cases <- cases[order(-vapply(cases, function(c) c$width * c$height, 0))]
+if (jobs > 1) {
+  # Each worker is a fresh R process with its own devices and Chrome session.
+  cl <- parallel::makePSOCKcluster(jobs, outfile = "")
+  parallel::clusterExport(cl, ls(globalenv()), envir = globalenv())
+  invisible(parallel::clusterEvalQ(cl, suppressPackageStartupMessages({
+    library(unigd)
+    library(graphics)
+    library(grDevices)
+  })))
+  rows <- parallel::parLapplyLB(cl, cases, run_case)
+  invisible(parallel::clusterEvalQ(cl, if (!is.null(chrome)) try(chrome$close(), silent = TRUE)))
+  parallel::stopCluster(cl)
+} else {
+  rows <- lapply(cases, run_case)
+  if (!is.null(chrome)) invisible(try(chrome$close(), silent = TRUE))
+}
+res <- do.call(rbind, rows)
+# report in case definition order
+res <- res[order(match(res$case, names(visual_cases)), res$page), ]
+cases <- visual_cases[names(visual_cases) %in% names(cases)]
 res$change <- ifelse(is.na(res$baseline) | is.na(res$score), "",
   ifelse(res$score > res$baseline + pmax(0.5, 0.5 * res$baseline), "regressed",
     ifelse(res$score < res$baseline - pmax(0.5, 0.5 * res$baseline), "improved", "")))
