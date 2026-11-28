@@ -74,7 +74,7 @@ jobs:
              apt-install: 'libcairo2-dev libtiff-dev', tiff-libs: '-ltiff',
              log-grep: 'UNIGD_TIFF_LIBS, cflags from pkg-config'}
           - {name: 'Ubuntu, libpng missing (must fail)', os: ubuntu-latest, expect-fail: true,
-             apt-remove: 'libpng-dev'}
+             apt-remove: 'libpng-dev', fail-grep: 'ERROR: unigd requires libpng'}
           - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, tiff: true,
              macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
@@ -86,12 +86,9 @@ jobs:
           - {name: 'Windows', os: windows-latest, cairo: true, tiff: true}
           - {name: 'Windows, UNIGD_NO_TIFF=1', os: windows-latest, cairo: true, tiff: false,
              no-tiff: '1'}
-          - {name: 'Windows, no pkg-config (Rtools45)', os: windows-latest, cairo: true, tiff: true,
-             pkg-config: nonexistent-pkg-config, log-grep: 'built-in library list'}
+          - {name: 'Windows, no pkg-config (must fail)', os: windows-latest, expect-fail: true,
+             pkg-config: nonexistent-pkg-config, fail-grep: 'unigd: pkg-config (nonexistent-pkg-config) cannot find'}
           - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
-          # R 4.2 defaults to C++14, but unigd uses std::string_view (C++17).
-          - {name: 'Windows, R 4.2 (Rtools42)', os: windows-latest, r: '4.2', cairo: true, tiff: true,
-             cxx17: true, log-grep: 'built-in library list'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -153,13 +150,6 @@ jobs:
           done
           if command -v pkg-config; then exit 1; fi
 
-      - name: Compile as C++17
-        if: matrix.config.cxx17
-        run: |
-          f=$(cygpath -m "$HOME/Makevars.user")
-          echo 'CXX = $(CXX17) $(CXX17STD)' > "$f"
-          echo "R_MAKEVARS_USER=$f" >> "$GITHUB_ENV"
-
       - name: Show toolchain
         run: |
           R CMD config CC
@@ -173,6 +163,8 @@ jobs:
 
       - name: Install unigd from source (expected to fail)
         if: matrix.config.expect-fail
+        env:
+          FAIL_GREP: ${{ matrix.config.fail-grep }}
         run: |
           if R CMD INSTALL . > install.log 2>&1; then
             cat install.log
@@ -180,7 +172,7 @@ jobs:
             exit 1
           fi
           cat install.log
-          grep -q "ERROR: unigd requires libpng" install.log
+          grep -qF "$FAIL_GREP" install.log
 
       - name: Check install log
         if: ${{ !matrix.config.expect-fail }}

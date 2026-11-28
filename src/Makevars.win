@@ -1,6 +1,5 @@
-# Windows build. Libraries are resolved with pkg-config, which Rtools44 and
-# newer configure for static linking. Older Rtools (R 4.2, 4.3) have no
-# pkg-config and use the explicit static library lists below.
+# Windows build. Libraries are resolved with pkg-config, which Rtools 4.3
+# and newer ship and configure for static linking.
 #
 # Optional features can be forced off with environment variables:
 #   UNIGD_NO_CAIRO=1   no PNG, PDF, PS, EPS and TIFF output
@@ -19,61 +18,40 @@ ifneq ($(UNIGD_NO_CAIRO),)
   UNIGD_NO_TIFF := 1
 endif
 
-ifeq ($(call unigd_pc_has,libpng zlib),yes)
-  UNIGD_SOURCE := pkg-config
-
-  # Required: libpng, zlib
-  UNIGD_MODULES := libpng zlib
-
-  # Optional: cairo
-  ifeq ($(UNIGD_NO_CAIRO),)
-    ifeq ($(call unigd_pc_has,cairo),yes)
-      UNIGD_MODULES := cairo $(UNIGD_MODULES)
-    else
-      UNIGD_NO_CAIRO := 1
-      UNIGD_NO_TIFF := 1
-    endif
-  endif
-
-  # Optional: libtiff. libtiffxx has no .pc file.
-  UNIGD_EXTRA_LIBS :=
-  ifeq ($(UNIGD_NO_TIFF),)
-    ifeq ($(call unigd_pc_has,libtiff-4),yes)
-      UNIGD_MODULES := libtiff-4 $(UNIGD_MODULES)
-      UNIGD_EXTRA_LIBS := -ltiffxx
-    else
-      UNIGD_NO_TIFF := 1
-    endif
-  endif
-
-  UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
-  UNIGD_LIBS := $(UNIGD_EXTRA_LIBS) $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
-else
-  UNIGD_SOURCE := built-in library list (no pkg-config)
-
-  # R_TOOLS_SOFT is set by Makeconf, which is read after this file, so
-  # these use deferred expansion. Some libraries are not in all Rtools.
-  LIBDEFLATE = $(if $(wildcard $(R_TOOLS_SOFT)/lib/libdeflate.a),-ldeflate)
-  LIBLERC = $(if $(wildcard $(R_TOOLS_SOFT)/lib/liblerc.a),-llerc)
-  LIBBROTLI = $(if $(wildcard $(R_TOOLS_SOFT)/lib/libbrotlidec.a),-lbrotlidec -lbrotlicommon)
-  LIBSHARPYUV = $(if $(wildcard $(R_TOOLS_SOFT)/lib/libsharpyuv.a),-lsharpyuv)
-
-  UNIGD_TIFF_LIBS = -ltiffxx -ltiff $(LIBDEFLATE) $(LIBLERC) -ljpeg \
-    -lzstd -lwebp $(LIBSHARPYUV) -llzma
-  UNIGD_CAIRO_LIBS = -lcairo -lpixman-1 -lfontconfig \
-    -lncrypt -lksecdd -lbcrypt \
-    -lexpat -lharfbuzz_too -lfreetype_too -lharfbuzz -lfreetype \
-    $(LIBBROTLI) -lbz2 -lgdi32 -lmsimg32 -lintl -liconv
-  UNIGD_CORE_LIBS = -lpng16 -lz -luuid -lole32
-
-  UNIGD_CFLAGS = $(if $(UNIGD_NO_CAIRO),,-I$(R_TOOLS_SOFT)/include/cairo -DCAIRO_WIN32_STATIC_BUILD)
-  UNIGD_LIBS = $(if $(UNIGD_NO_TIFF),,$(UNIGD_TIFF_LIBS)) \
-    $(if $(UNIGD_NO_CAIRO),,$(UNIGD_CAIRO_LIBS)) $(UNIGD_CORE_LIBS)
+ifneq ($(call unigd_pc_has,libpng zlib),yes)
+  $(error unigd: pkg-config ($(PKG_CONFIG)) cannot find libpng and zlib. Use Rtools 4.3 or newer)
 endif
+
+# Required: libpng, zlib
+UNIGD_MODULES := libpng zlib
+
+# Optional: cairo
+ifeq ($(UNIGD_NO_CAIRO),)
+  ifeq ($(call unigd_pc_has,cairo),yes)
+    UNIGD_MODULES := cairo $(UNIGD_MODULES)
+  else
+    UNIGD_NO_CAIRO := 1
+    UNIGD_NO_TIFF := 1
+  endif
+endif
+
+# Optional: libtiff. libtiffxx has no .pc file.
+UNIGD_EXTRA_LIBS :=
+ifeq ($(UNIGD_NO_TIFF),)
+  ifeq ($(call unigd_pc_has,libtiff-4),yes)
+    UNIGD_MODULES := libtiff-4 $(UNIGD_MODULES)
+    UNIGD_EXTRA_LIBS := -ltiffxx
+  else
+    UNIGD_NO_TIFF := 1
+  endif
+endif
+
+UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
+UNIGD_LIBS := $(UNIGD_EXTRA_LIBS) $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
 
 UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),-DUNIGD_NO_TIFF)
 
-$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes) ($(UNIGD_SOURCE)))
+$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes))
 
 PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -Ilib -I../inst/include -DFMT_HEADER_ONLY
 PKG_LIBS = $(UNIGD_LIBS)

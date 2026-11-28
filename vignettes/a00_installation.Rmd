@@ -85,8 +85,8 @@ conda install -c conda-forge pkg-config libpng zlib cairo libtiff
 
 ### Windows
 
-Rtools contains all libraries. Rtools 4.4 and newer are queried with
-`pkg-config`; for older versions a built-in library list is used.
+Rtools (4.3 or newer, matching your R version) contains all libraries and
+the `pkg-config` that unigd uses to find them.
 
 ### Fonts
 

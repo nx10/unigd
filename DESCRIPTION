@@ -28,7 +28,7 @@ Description: A unified R graphics backend. Render R graphics fast and easy to ma
     Provides a thread safe 'C' interface for asynchronous rendering of R graphics.
 License: GPL (>= 2)
 Depends:
-    R (>= 4.2.0)
+    R (>= 4.3.0)
 Imports: 
     systemfonts (>= 1.0.0)
 LinkingTo: 

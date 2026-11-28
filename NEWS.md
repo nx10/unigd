@@ -1,5 +1,6 @@
 # unigd (development version)
 
+- Now requires R >= 4.3.0. unigd uses C++17 (`std::string_view`), and R 4.3 is the first release that compiles packages as C++17 by default.
 - Fixed leading, trailing and repeated spaces being dropped from text in SVG output, which made labels (e.g. from plotmath or 'latex2exp') look stretched. Text now preserves whitespace like 'svglite' (#45).
 - SVG background rectangles now use absolute sizes instead of percentages, which some renderers (e.g. Qt) do not support (#51).
 - Fixed compilation on Termux/Android, where `fd_set` was undefined (#52).
@@ -8,7 +9,7 @@
 - Optional features can be turned off with `UNIGD_NO_CAIRO=1` or `UNIGD_NO_TIFF=1`, on all platforms.
 - macOS: `configure` no longer downloads libraries at install time (autobrew). It uses the static libraries R was built with (on CRAN, `/opt/R/<arch>`) or Homebrew via pkg-config, and never links X11, so cairo-enabled builds no longer depend on XQuartz.
 - Fixed cairo being reported as found when it could not be linked, and linking with static libtiff (`-ltiffxx` now precedes `-ltiff`).
-- Windows: `Makevars.win` uses pkg-config (Rtools44 and newer), falls back to a built-in static library list on older Rtools, and supports the same `UNIGD_NO_*` switches.
+- Windows: `Makevars.win` uses pkg-config (Rtools 4.3 and newer) instead of a hand-maintained library list, and supports the same `UNIGD_NO_*` switches.
 
 # unigd 0.2.0
 
