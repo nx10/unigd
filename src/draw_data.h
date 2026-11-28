@@ -151,6 +151,8 @@ struct TextInfo
   double fontsize;
   bool italic;
   double txtwidth_px;
+  // CSS generic family to fall back on, may be empty
+  std::string font_generic;
 };
 
 // Draw calls

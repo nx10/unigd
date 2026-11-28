@@ -36,6 +36,7 @@ struct FontCacheEntry
   std::string name;
   int weight;
   std::string features_css;
+  std::string generic;
 };
 
 class DeviceTarget

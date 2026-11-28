@@ -26,19 +26,18 @@ test_that("metrics are computed for different weight/style", {
   expect_false(any(x[2:3] == x[1]))
 })
 
-test_that("symbol font family is 'Symbol'", {
+test_that("symbol font family is the font matched for symbol", {
   if (.Platform$OS.type == "windows") {
     skip_on_cran()
   }
-  symbol_font <- alias_lookup()["symbol"]
-  matched_symbol_font <- match_family(symbol_font)
+  matched_symbol_font <- match_family("symbol")
 
   x <- xmlSVG({
     plot(c(0,2), c(0,2), type = "n", axes = FALSE, xlab = "", ylab = "")
     text(1, 1, expression(symbol("\042")))
   })
   text <- xml2::xml_find_all(x, ".//d1:text")
-  expect_equal(style_attr(text, "font-family"), matched_symbol_font)
+  expect_equal(first_family(text), matched_symbol_font)
 })
 
 test_that("throw on malformed alias", {
@@ -64,7 +63,7 @@ test_that("fonts are aliased", {
       text(0.5, 0.9, "a", family = "mono")
     })
   text <- xml2::xml_find_all(x, ".//d1:text")
-  families <- style_attr(text, "font-family")
+  families <- first_family(text)
 
   expect_false(families[[1]] == "serif")
   expect_true(all(families[2:3] == c(matched, "Bitstream Vera Sans Mono")))
@@ -103,4 +102,20 @@ test_that("unicode characters in plotmath are handled", {
   x_attr <- as.double(xml2::xml_attr(text, "x"))
 
   expect_true(x_attr[2] - x_attr[1] > 0)
+})
+test_that("font family is the font the metrics come from, with a generic fallback", {
+  if (.Platform$OS.type == "windows") {
+    skip_on_cran()
+  }
+  x <- xmlSVG({
+    plot.new()
+    text(0.5, 0.1, "a", family = "sans")
+    text(0.5, 0.5, "a", family = "serif")
+    text(0.5, 0.9, "a", family = "mono")
+  })
+  text <- xml2::xml_find_all(x, ".//d1:text")
+  expected <- vapply(c("sans", "serif", "mono"), match_family, "")
+  expect_equal(first_family(text), unname(expected))
+  expect_equal(sub("^.*, ", "", style_attr(text, "font-family")),
+               c("sans-serif", "serif", "monospace"))
 })

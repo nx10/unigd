@@ -44,6 +44,24 @@ static const char* normalize_family(const char* family, int face)
   return family;
 }
 
+// CSS generic family for the R base families.
+static const char* generic_family(const char* family)
+{
+  if (std::strcmp(family, "sans") == 0)
+  {
+    return "sans-serif";
+  }
+  if (std::strcmp(family, "serif") == 0)
+  {
+    return "serif";
+  }
+  if (std::strcmp(family, "mono") == 0)
+  {
+    return "monospace";
+  }
+  return "";
+}
+
 static const char* face_key(int face)
 {
   switch (face)
@@ -193,7 +211,17 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 
   const char* norm = normalize_family(family, face);
 
-  // Resolve font file: user alias overrides systemfonts discovery
+  std::string system_alias;
+  if (system_aliases[norm] != R_NilValue)
+  {
+    cpp11::sexp sys = system_aliases[norm];
+    if (TYPEOF(sys) == STRSXP && Rf_length(sys) == 1)
+    {
+      system_alias = cpp11::as_cpp<std::string>(sys);
+    }
+  }
+
+  // Resolve font file: user alias file > system alias > family
   FontSettings font = {};
   std::string alias_file = lookup_user_alias(norm, user_aliases, face, "file");
   if (!alias_file.empty())
@@ -205,26 +233,22 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
   }
   else
   {
-    font = locate_font_with_features(norm, is_italic(face), is_bold(face));
+    font = locate_font_with_features(system_alias.empty() ? norm : system_alias.c_str(),
+                                     is_italic(face), is_bold(face));
   }
 
   FontCacheEntry entry;
   entry.file = font.file;
   entry.index = font.index;
   entry.weight = get_font_weight(font.file, font.index);
+  entry.generic = generic_family(norm);
 
-  // Resolve display name: system alias > user alias > font file metadata > family
-  if (system_aliases[norm] != R_NilValue)
+  // Output name, so viewers draw the font the metrics came from:
+  // user alias name > font file family > system alias > family
+  entry.name = lookup_user_alias(norm, user_aliases, face, "name");
+  if (entry.name == norm)
   {
-    cpp11::sexp sys = system_aliases[norm];
-    if (TYPEOF(sys) == STRSXP && Rf_length(sys) == 1)
-    {
-      entry.name = cpp11::as_cpp<std::string>(sys);
-    }
-  }
-  if (entry.name.empty())
-  {
-    entry.name = lookup_user_alias(norm, user_aliases, face, "name");
+    entry.name.clear();  // plain file alias, no explicit name
   }
   if (entry.name.empty())
   {
@@ -233,10 +257,10 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
     {
       entry.name = std::string(buf, strnlen(buf, 100));
     }
-    else
-    {
-      entry.name = norm;
-    }
+  }
+  if (entry.name.empty())
+  {
+    entry.name = system_alias.empty() ? norm : system_alias;
   }
 
   // Build CSS font-feature-settings
@@ -461,7 +485,8 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   put(std::make_unique<renderers::Text>(
       gc->col, gvertex<double>{x, y}, str, rot, hadj,
       renderers::TextInfo{font.weight, font.features_css, font.name, gc->cex * gc->ps,
-                          is_italic(gc->fontface), dev_strWidth(str, gc, dd)}));
+                          is_italic(gc->fontface), dev_strWidth(str, gc, dd),
+                          font.generic}));
 }
 
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,

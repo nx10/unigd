@@ -1,5 +1,6 @@
 #include "renderer_svg.h"
 
+#include <cctype>
 #include <cmath>
 #include <functional>
 
@@ -39,6 +40,81 @@ static inline void write_xml_escaped(fmt::memory_buffer& os, const std::string& 
         fmt::format_to(std::back_inserter(os), "{}", c);
     }
   }
+}
+
+// True if a family name can be written unquoted in CSS: space separated
+// identifiers, none of them a generic family or CSS keyword.
+static inline bool css_plain_family(const std::string& t_family)
+{
+  static const char* const keywords[] = {
+      "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math",
+      "emoji", "fangsong",   "inherit",   "initial", "unset",   "revert",    "default"};
+  std::size_t start = 0;
+  while (start <= t_family.size())
+  {
+    std::size_t end = t_family.find(' ', start);
+    if (end == std::string::npos)
+    {
+      end = t_family.size();
+    }
+    const std::string word = t_family.substr(start, end - start);
+    if (word.empty() ||
+        !(std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_'))
+    {
+      return false;
+    }
+    for (const char c : word)
+    {
+      if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'))
+      {
+        return false;
+      }
+    }
+    std::string lower = word;
+    for (char& c : lower)
+    {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    for (const char* k : keywords)
+    {
+      if (lower == k)
+      {
+        return false;
+      }
+    }
+    start = end + 1;
+  }
+  return true;
+}
+
+// CSS font-family list: the family the metrics came from, then the generic
+// family as a fallback for viewers without that font.
+static inline void write_font_family(fmt::memory_buffer& os, const TextInfo& t_text)
+{
+  std::string css;
+  if (css_plain_family(t_text.font_family))
+  {
+    css = t_text.font_family;
+  }
+  else
+  {
+    css.push_back('\'');
+    for (const char c : t_text.font_family)
+    {
+      if (c == '\'' || c == '\\')
+      {
+        css.push_back('\\');
+      }
+      css.push_back(c);
+    }
+    css.push_back('\'');
+  }
+  if (!t_text.font_generic.empty())
+  {
+    css += ", ";
+    css += t_text.font_generic;
+  }
+  write_xml_escaped(os, css);
 }
 
 static inline void css_fill_or_none(fmt::memory_buffer& os, color_t col)
@@ -291,7 +367,7 @@ void RendererSVG::visit(const Text* t_text)
 
   fmt::format_to(std::back_inserter(os), "style=\"");
   fmt::format_to(std::back_inserter(os), "font-family: ");
-  write_xml_escaped(os, t_text->text.font_family);
+  write_font_family(os, t_text->text);
   fmt::format_to(std::back_inserter(os), ";font-size: {:.2f}px;", t_text->text.fontsize);
 
   if (t_text->text.weight != 400)
@@ -672,7 +748,7 @@ void RendererSVGPortable::visit(const Text* t_text)
   }
 
   fmt::format_to(std::back_inserter(os), R""(font-family=")"");
-  write_xml_escaped(os, t_text->text.font_family);
+  write_font_family(os, t_text->text);
   fmt::format_to(std::back_inserter(os), R""(" font-size="{:.2f}px")"",
                  t_text->text.fontsize);
 
