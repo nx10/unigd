@@ -38,6 +38,10 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
   m_pages.emplace_back(unigd::renderers::Page{m_id_counter, t_size});
 
   m_id_counter = incwrap(m_id_counter);
+  if (m_id_counter == ex::plot_id_newest)
+  {
+    m_id_counter = 0;
+  }
 
   return static_cast<ex::plot_index_t>(m_pages.size() - 1);
 }
@@ -193,10 +197,27 @@ bool page_store::render_if_size(ex::plot_relative_t t_index,
   {
     return false;
   }
-  auto index = m_index_to_pos(t_index);
+  return m_render_if_size(m_index_to_pos(t_index), t_renderer, t_scale, t_target_size);
+}
 
+bool page_store::render_id_if_size(ex::plot_id_t t_id,
+                                   renderers::render_target* t_renderer, double t_scale,
+                                   gvertex<double> t_target_size)
+{
+  const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
+  const auto index = m_find_index(t_id);
+  if (!index)
+  {
+    return false;
+  }
+  return m_render_if_size(*index, t_renderer, t_scale, t_target_size);
+}
+
+bool page_store::m_render_if_size(std::size_t t_pos, renderers::render_target* t_renderer,
+                                  double t_scale, gvertex<double> t_target_size)
+{
   // get current state
-  gvertex<double> old_size = m_pages[index].size;
+  gvertex<double> old_size = m_pages[t_pos].size;
 
   if (t_target_size.x < 0.1)
   {
@@ -214,13 +235,19 @@ bool page_store::render_if_size(ex::plot_relative_t t_index,
     return false;
   }
 
-  t_renderer->render(m_pages[index], std::fabs(t_scale));
+  t_renderer->render(m_pages[t_pos], std::fabs(t_scale));
   return true;
 }
 
 std::experimental::optional<ex::plot_index_t> page_store::find_index(ex::plot_id_t t_id)
 {
   const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
+  return m_find_index(t_id);
+}
+
+std::experimental::optional<ex::plot_index_t> page_store::m_find_index(
+    ex::plot_id_t t_id) const
+{
   for (std::size_t i = 0; i != m_pages.size(); i++)
   {
     if (m_pages[i].id == t_id)

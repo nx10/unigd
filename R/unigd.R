@@ -61,9 +61,29 @@ ugd <-
     ))
   }
 
+# Name of open device number `which`, or NA if it is not open.
+device_name <- function(which) {
+  if (!is.numeric(which) || length(which) != 1 || is.na(which)) {
+    return(NA_character_)
+  }
+  devs <- dev.list()
+  i <- match(which, devs)
+  if (is.na(i)) NA_character_ else names(devs)[i]
+}
+
+is_unigd_device <- function(which) {
+  identical(device_name(which), "unigd")
+}
+
 stop_if_not_unigd_device <- function(which) {
-  if (names(which) != "unigd") {
-    stop("Device is not of type unigd. (Start a device by calling: `ugd()`)")
+  name <- device_name(which)
+  if (is.na(name)) {
+    stop("Device ", format(which), " is not open. ",
+         "(Start a device by calling: `ugd()`)", call. = FALSE)
+  }
+  if (name != "unigd") {
+    stop("Device ", format(which), " is not of type unigd. ",
+         "(Start a device by calling: `ugd()`)", call. = FALSE)
   }
 }
 
@@ -201,8 +221,6 @@ ugd_id <- function(index = 0, limit = 1, which = dev.cur(), state = FALSE) {
 
 page_id_to_index <- function(page, which) {
   if (inherits(page, "unigd_pid")) {
-    print(page)
-    print(which)
     page <- unigd_plot_find_(which, page$id) + 1
   }
   page
@@ -374,9 +392,10 @@ ugd_clear <- function(which = dev.cur()) {
 #' @param all Should all running unigd devices be closed.
 #'
 #' @return Number and name of the new active device (after the specified device
-#'   has been shut down).
+#'   has been shut down), or invisible `NULL` if `which` is not an open unigd
+#'   device.
 #'
-#' @importFrom grDevices dev.cur dev.list dev.off
+#' @importFrom grDevices dev.cur dev.list dev.off dev.set
 #' @export
 #'
 #' @examples
@@ -392,9 +411,25 @@ ugd_close <- function(which = dev.cur(), all = FALSE) {
   if (all) {
     ds <- dev.list()
     invisible(lapply(ds[names(ds) == "unigd"], dev.off))
+  } else if (is_unigd_device(which)) {
+    dev.off(which)
   } else {
-    if (which != 1 && names(which(dev.list() == which)) == "unigd") {
-      dev.off(which)
+    invisible(NULL)
+  }
+}
+
+# Open a unigd device for the inline helpers. Returns a function that closes
+# exactly this device and makes the previously current device current again.
+inline_device <- function(...) {
+  prev <- dev.cur()
+  ugd(...)
+  dev <- dev.cur()
+  function() {
+    if (is_unigd_device(dev)) {
+      dev.off(dev)
+    }
+    if (prev != 1 && prev %in% dev.list()) {
+      dev.set(prev)
     }
   }
 }
@@ -439,27 +474,22 @@ ugd_render_inline <- function(code,
                        zoom = 1,
                        as = "svg",
                        ...) {
-  ugd(
+  close_dev <- inline_device(
     width = (width / zoom),
     height = (height / zoom),
     ...
   )
-  tryCatch(code,
-    finally = {
-      tryCatch({
-        s <- ugd_render(
-          page = page,
-          width = width,
-          height = height,
-          zoom = zoom,
-          as = as
-        )
-      }, finally = {
-        dev.off()
-      })
-    }
+  dev <- dev.cur()
+  on.exit(close_dev(), add = TRUE)
+  force(code)
+  ugd_render(
+    page = page,
+    width = width,
+    height = height,
+    zoom = zoom,
+    as = as,
+    which = dev
   )
-  s
 }
 
 
@@ -502,25 +532,21 @@ ugd_save_inline <- function(code,
                        zoom = 1,
                        as = "auto",
                        ...) {
-  ugd(
+  close_dev <- inline_device(
     width = (width / zoom),
     height = (height / zoom),
     ...
   )
-  tryCatch(code,
-    finally = {
-      tryCatch({
-        ugd_save(
-          file = file,
-          page = page,
-          width = width,
-          height = height,
-          zoom = zoom,
-          as = as
-        )
-      }, finally = {
-        dev.off()
-      })
-    }
+  dev <- dev.cur()
+  on.exit(close_dev(), add = TRUE)
+  force(code)
+  ugd_save(
+    file = file,
+    page = page,
+    width = width,
+    height = height,
+    zoom = zoom,
+    as = as,
+    which = dev
   )
 }

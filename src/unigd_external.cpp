@@ -1,5 +1,8 @@
 #include "unigd_external.h"
 
+#include <atomic>
+#include <new>
+
 #include "r_thread.h"
 #include "renderers.h"
 #include "unigd_dev.h"
@@ -16,6 +19,9 @@ unigd_find_results find_results::c_repr()
   return {state, static_cast<plot_index_t>(ids.size()), ids.data()};
 }
 
+// No C++ exception may cross the C ABI: every entry point catches all
+// exceptions and reports failure through its return value.
+
 int api_test_fun()
 {
   return 7;
@@ -23,8 +29,14 @@ int api_test_fun()
 
 void api_log(const char* t_message)
 {
-  std::string msg(t_message);
-  async::r_thread([=]() { Rprintf("unigd client: %s\n", msg.c_str()); });
+  try
+  {
+    std::string msg(t_message);
+    async::r_thread([=]() { Rprintf("unigd client: %s\n", msg.c_str()); });
+  }
+  catch (...)
+  {
+  }
 }
 
 const char* api_info()
@@ -34,51 +46,93 @@ const char* api_info()
 
 UNIGD_CLIENT_ID api_register_client_id()
 {
-  static UNIGD_CLIENT_ID client_id_counter = 0;
-  return client_id_counter++;  // todo: handle overflow
+  static std::atomic<UNIGD_CLIENT_ID> client_id_counter{0};
+  return client_id_counter++;  // wraps around
 }
 
+// R thread only (reads R's device list).
 UNIGD_HANDLE api_device_attach(int devnum, unigd_graphics_client* client,
                                UNIGD_CLIENT_ID client_id, void* client_data)
 {
-  auto dev = unigd_device::from_device_number(devnum);
-  if (!dev)
+  try
   {
-    return nullptr;
+    auto dev = unigd_device::from_device_number(devnum);
+    if (!dev)
+    {
+      return nullptr;
+    }
+    auto handle = std::unique_ptr<unigd_handle_t>(new unigd_handle_t{dev});
+    if (dev->attach_client(client, client_id, client_data))
+    {
+      return handle.release();
+    }
   }
-  if (dev->attach_client(client, client_id, client_data))
+  catch (...)
   {
-    return new unigd_handle_t{dev};
   }
   return nullptr;
 }
 
+// R thread only (reads R's device list).
 void* api_device_get(int devnum, UNIGD_CLIENT_ID client_id)
 {
-  auto dev = unigd_device::from_device_number(devnum);
-  if (!dev)
+  try
   {
-    return nullptr;
-  }
-  graphics_client* client;
-  void* client_data;
-  if (!dev->get_client(&client, client_id, &client_data))
-  {
-    return nullptr;
-  }
+    auto dev = unigd_device::from_device_number(devnum);
+    if (!dev)
+    {
+      return nullptr;
+    }
+    graphics_client* client;
+    void* client_data;
+    if (!dev->get_client(&client, client_id, &client_data))
+    {
+      return nullptr;
+    }
 
-  return client_data;
+    return client_data;
+  }
+  catch (...)
+  {
+  }
+  return nullptr;
 }
 
 void api_device_destroy(UNIGD_HANDLE handle)
 {
-  delete static_cast<unigd_handle_t*>(handle);
+  auto* ugd = static_cast<unigd_handle_t*>(handle);
+  if (!ugd)
+  {
+    return;
+  }
+  // The handle may hold the last reference to the device, whose destructor
+  // releases R objects: only do that on the R thread.
+  if (async::is_r_thread())
+  {
+    delete ugd;
+    return;
+  }
+  try
+  {
+    async::r_thread([ugd]() { delete ugd; });
+  }
+  catch (...)
+  {
+    // R thread unreachable: leak rather than touch R from this thread.
+  }
 }
 
 unigd_device_state api_device_state(UNIGD_HANDLE ugd_handle)
 {
-  const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  return ugd->device->plt_state();
+  try
+  {
+    const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+    return ugd->device->plt_state();
+  }
+  catch (...)
+  {
+  }
+  return {0, 0, false};
 }
 
 bool api_plots_clear(UNIGD_HANDLE ugd_handle)
@@ -99,23 +153,27 @@ UNIGD_RENDER_HANDLE api_render_create(UNIGD_HANDLE ugd_handle,
                                       unigd_render_args render_args,
                                       unigd_render_access* render_access)
 {
-  const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  auto handle = ugd->device
-                    ->api_render(renderer_id, plot_id, render_args.width,
-                                 render_args.height, render_args.scale)
-                    .release();
-  if (handle)
+  render_access->buffer = nullptr;
+  render_access->size = 0;
+  try
   {
-    size_t buf_size;
-    handle->get_data(&render_access->buffer, &buf_size);
-    render_access->size = buf_size;
+    const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+    auto handle = ugd->device->api_render(renderer_id, plot_id, render_args.width,
+                                          render_args.height, render_args.scale);
+    if (handle)
+    {
+      size_t buf_size;
+      handle->get_data(&render_access->buffer, &buf_size);
+      render_access->size = buf_size;
+    }
+    return handle.release();
   }
-  else
+  catch (...)
   {
     render_access->buffer = nullptr;
     render_access->size = 0;
   }
-  return handle;
+  return nullptr;
 }
 
 void api_render_destroy(UNIGD_RENDER_HANDLE handle)
@@ -126,12 +184,20 @@ void api_render_destroy(UNIGD_RENDER_HANDLE handle)
 UNIGD_FIND_HANDLE api_plots_find(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_RELATIVE offset,
                                  UNIGD_PLOT_INDEX limit, unigd_find_results* results)
 {
-  const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+  try
+  {
+    const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
 
-  auto* re = new find_results{};
-  *re = ugd->device->plt_query(offset, limit);
-  *results = re->c_repr();
-  return re;
+    auto re = std::unique_ptr<find_results>(new find_results{});
+    *re = ugd->device->plt_query(offset, limit);
+    *results = re->c_repr();
+    return re.release();
+  }
+  catch (...)
+  {
+  }
+  *results = {{0, 0, false}, 0, nullptr};
+  return nullptr;
 }
 
 void api_plots_find_destroy(UNIGD_FIND_HANDLE handle)
@@ -142,7 +208,14 @@ void api_plots_find_destroy(UNIGD_FIND_HANDLE handle)
 UNIGD_RENDERERS_ENTRY_HANDLE api_renderers_find(UNIGD_RENDERER_ID id,
                                                 unigd_renderer_info* renderer)
 {
-  if (!renderers::find_info(id, renderer))
+  try
+  {
+    if (!renderers::find_info(id, renderer))
+    {
+      return nullptr;
+    }
+  }
+  catch (...)
   {
     return nullptr;
   }
@@ -158,20 +231,29 @@ void api_renderers_find_destroy(UNIGD_RENDERERS_ENTRY_HANDLE handle)
 
 UNIGD_RENDERERS_HANDLE api_renderers(unigd_renderers_list* renderer)
 {
-  const auto rs = renderers::renderers();
-
-  auto* re = new std::vector<unigd_renderer_info>;
-
-  re->reserve(rs->size());
-
-  for (auto& it : *rs)
+  try
   {
-    re->emplace_back(it.second.info);
+    const auto rs = renderers::renderers();
+
+    auto re = std::unique_ptr<std::vector<unigd_renderer_info>>(
+        new std::vector<unigd_renderer_info>);
+
+    re->reserve(rs->size());
+
+    for (auto& it : *rs)
+    {
+      re->emplace_back(it.second.info);
+    }
+
+    *renderer = {(*re).data(), re->size()};
+
+    return re.release();
   }
-
-  *renderer = {(*re).data(), re->size()};
-
-  return re;
+  catch (...)
+  {
+  }
+  *renderer = {nullptr, 0};
+  return nullptr;
 }
 
 void api_renderers_destroy(UNIGD_RENDERERS_HANDLE handle)
@@ -181,7 +263,12 @@ void api_renderers_destroy(UNIGD_RENDERERS_HANDLE handle)
 
 int api_v1_create(unigd_api_v1** api_)
 {
-  auto api = new unigd_api_v1();
+  auto api = new (std::nothrow) unigd_api_v1();
+  if (!api)
+  {
+    *api_ = nullptr;
+    return 1;
+  }
 
   api->log = api_log;
   api->info = api_info;
