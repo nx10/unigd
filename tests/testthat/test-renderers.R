@@ -198,3 +198,38 @@ test_that("Cairo renderers draw rasters wider than 32767 pixels", {
     expect_gt(length(ugd_render(as = as, width = 300, height = 200)), 0)
   }
 })
+
+test_that("glyphs a user font file has are not replaced by a fallback", {
+  skip_if_not_installed("fontquiver")
+  fonts <- fontquiver::font_families("Bitstream Vera")
+  file <- fonts$sans$plain$ttf
+  s <- "\u00E9\u00E8\u00EA\u00F1\u00FC"
+  ugd(width = 300, height = 200, user_fonts = fonts)
+  on.exit(dev.off())
+  plot.new()
+  got <- strwidth(s, units = "inches", family = "sans", cex = 2)
+  ref <- systemfonts::string_width(s, path = file, index = 0L, size = 24, res = 1e4,
+                                   include_bearing = TRUE) / 1e4
+  expect_equal(got, ref, tolerance = 1e-3)
+})
+
+test_that("text with fallback glyphs is measured as it is drawn", {
+  skip_if_not_installed("png")
+  skip_if_not("png" %in% ugd_renderers()$id)
+  s <- strrep("\u65E5", 8)
+  main <- systemfonts::font_info("sans")$path[1]
+  fb <- systemfonts::font_fallback(s, family = "sans")
+  skip_if(normalizePath(fb$path[1]) == normalizePath(main), "no fallback font")
+  ugd(width = 400, height = 100)
+  on.exit(dev.off())
+  par(mar = c(0, 0, 0, 0))
+  plot.new()
+  plot.window(c(0, 400), c(0, 100), xaxs = "i", yaxs = "i")
+  text(20, 50, s, adj = c(0, 0.5), cex = 2)
+  w <- strwidth(s, cex = 2)
+  img <- png::readPNG(ugd_render(as = "png", width = 400, height = 100))
+  alpha <- if (dim(img)[3] == 4) img[, , 4] else 1 - img[, , 1]
+  ink <- which(colSums(alpha > 0.5) > 0)
+  # ink extent within a few pixels of the measured advance width
+  expect_lt(abs(max(ink) - 20 - w), 6)
+})

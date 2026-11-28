@@ -99,3 +99,12 @@ validate_user_alias <- function(default_name, family) {
 
   zip(list(name = names, file = files))
 }
+
+# Glyph ids of single characters in a font file (0: not in the font), or NULL
+# if they cannot be looked up. Called by the device for font fallback.
+glyph_ids <- function(chars, path, index) {
+  tryCatch(
+    as.integer(systemfonts::glyph_info(chars, path = path, index = index)$index),
+    error = function(e) NULL
+  )
+}
