@@ -1,3 +1,10 @@
+# unigd (development version)
+
+- Fixed leading, trailing and repeated spaces being dropped from text in SVG output, which made labels (e.g. from plotmath or 'latex2exp') look stretched. Text now preserves whitespace like 'svglite' (#45).
+- SVG background rectangles now use absolute sizes instead of percentages, which some renderers (e.g. Qt) do not support (#51).
+- Fixed compilation on Termux/Android, where `fd_set` was undefined (#52).
+- Font resolution (font file, weight, family name and font features) is now cached per font family and face, instead of being looked up for every string metric and text draw call. This reduces overhead in text heavy plots. The vendored 'svglite' font utilities were removed.
+
 # unigd 0.2.0
 
 - Now requires R >= 4.2.0.

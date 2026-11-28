@@ -1,5 +1,9 @@
 #ifndef _WIN32
+// eventloop.h uses fd_set without including sys/select.h (breaks on Termux)
+// clang-format off
+#include <sys/select.h>
 #include <R_ext/eventloop.h>  // for addInputHandler()
+// clang-format on
 #include <thread>
 #include <unistd.h>
 
