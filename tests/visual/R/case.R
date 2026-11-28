@@ -5,8 +5,12 @@
 cairo_ids <- c("png", "png-base64", "tiff", "pdf", "ps", "eps")
 svg_ids <- c("svg", "svgp", "svgz", "svgzp")
 
-# The one size mismatch with a known cause.
+# The one size mismatch with a known cause: both dimensions scaled by
+# 72 / 72.27, give or take a pixel of rounding.
 tikz_units_bug <- "TikZ uses TeX points (1/72.27 in), not 1/72 in"
+tikz_units_size <- function(v) {
+  abs(v$out_w - v$ref_w * 72 / 72.27) <= 1 && abs(v$out_h - v$ref_h * 72 / 72.27) <= 1
+}
 
 # Severity used for baselines: a higher rank is worse.
 status_rank <- c(ok = 0, minor = 1, warn = 1, unsupported = 1, diff = 2, fail = 2,
@@ -177,6 +181,8 @@ run_case <- function(case, cfg) {
         if (!is.null(r$error)) {
           row$status <- "error"
           row$note <- paste("rasterize failed:", first_line(r$error))
+          # a broken or timed out Chrome session is replaced on next use
+          if (col$via == "chrome") close_chrome()
         } else if (!is.null(cmp$error)) {
           row$status <- "error"
           row$note <- paste("compare failed:", first_line(cmp$error))
@@ -186,7 +192,7 @@ run_case <- function(case, cfg) {
             v[c("score", "bad_px", "mean", "blob", "sharp")]
           row$content <- content_status(case, v, cfg)
           row$status <- if (v$size_ok) row$content else "size"
-          if (!v$size_ok && col$renderer == "tikz" && abs(v$size_ratio - 72 / 72.27) < 0.002) {
+          if (!v$size_ok && col$renderer == "tikz" && tikz_units_size(v)) {
             row$known <- add_known(row$known, tikz_units_bug)
           }
           row$note <- join(c(r$value$note, v$note))
@@ -211,6 +217,14 @@ run_case <- function(case, cfg) {
 # Never fails: errors become error rows.
 run_case_safe <- function(case, cfg) {
   r <- capture(run_case(case, cfg))
-  if (!is.null(r$error)) return(error_rows(case, cfg, paste("case crashed:", first_line(r$error))))
-  r$value
+  rows <- if (is.null(r$error)) r$value else {
+    error_rows(case, cfg, paste("case crashed:", first_line(r$error)))
+  }
+  # warnings outside the captured steps belong to the case
+  if (length(r$warnings)) {
+    rows$case_warnings <- vapply(rows$case_warnings, function(w) {
+      join(c(w, paste("harness:", r$warnings)))
+    }, "", USE.NAMES = FALSE)
+  }
+  rows
 }

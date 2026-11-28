@@ -11,7 +11,9 @@ selftest_draw <- function(file, scale, draw, width = 300, height = 225) {
   file
 }
 
-compare_selftest <- function(scale, tol_ok, dir = tempfile("selftest")) {
+# Judged with the suite's own content_status().
+compare_selftest <- function(cfg, dir = tempfile("selftest")) {
+  scale <- cfg$scale
   dir.create(dir, showWarnings = FALSE)
   px <- 1 / scale  # one device pixel in bigpts
   hline <- function(y, ...) {
@@ -40,7 +42,7 @@ compare_selftest <- function(scale, tol_ok, dir = tempfile("selftest")) {
   )
   rows <- lapply(cases, function(k) {
     cmp <- compare_images(ref, k$out, file.path(dir, "diff.png"), scale)
-    ok <- !(cmp$score > tol_ok || cmp$blob > 0 || cmp$sharp > sharp_min(scale))
+    ok <- content_status(list(expect = "supported"), cmp, cfg) == "ok"
     pass <- (is.na(k$expect_ok) || ok == k$expect_ok) && cmp$size_ok == k$size_ok
     data.frame(check = k$name, score = round(cmp$score, 3), blob = cmp$blob,
                sharp = cmp$sharp, ok = ok, size_ok = cmp$size_ok, pass = pass)

@@ -61,7 +61,7 @@ case_timeout <- as.integer(opt("timeout", 300))
 tol_ok <- 0.5
 tol_minor <- 2
 
-st <- compare_selftest(scale, tol_ok)
+st <- compare_selftest(list(scale = scale, tol_ok = tol_ok, tol_minor = tol_minor))
 if (!all(st$pass) || isTRUE(opt("selftest", FALSE))) print(st)
 if (!all(st$pass)) stop("comparison self-test failed")
 if (isTRUE(opt("selftest", FALSE))) quit(status = 0)
@@ -107,6 +107,8 @@ if (!is.null(renderer_filter)) {
 
 cases <- visual_cases
 if (!is.null(case_filter)) cases <- cases[grepl(case_filter, names(cases))]
+if (!length(cases)) stop("--cases=", case_filter, " matches no case", call. = FALSE)
+if (!length(columns)) stop("--renderers=", renderer_filter, " matches no column", call. = FALSE)
 
 tools <- tools_available()
 cfg <- list(

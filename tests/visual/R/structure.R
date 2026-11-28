@@ -63,11 +63,17 @@ check_json <- function(f, expected) {
 check_meta <- function(f, json_file) {
   p <- parse_json_file(f)
   if (!is.null(p$error)) {
+    # The known defect is bare `clips:` / `draw_calls:` keys. Attribute the
+    # failure to it only when quoting those keys makes the text valid JSON.
     txt <- rawToChar(readBin(f, "raw", file.size(f)))
-    # the known defect: bare `clips:` / `draw_calls:` keys
-    unquoted <- grepl("(^|[{,])[[:space:]]*(clips|draw_calls)[[:space:]]*:", txt)
+    fixed <- gsub("([{,][[:space:]]*)(clips|draw_calls)([[:space:]]*:)", "\\1\"\\2\"\\3", txt)
+    repaired <- !identical(fixed, txt) &&
+      tryCatch({
+        jsonlite::fromJSON(fixed, simplifyVector = FALSE)
+        TRUE
+      }, error = function(e) FALSE)
     return(list(status = "fail", note = paste("invalid JSON:", first_line(p$error)),
-                known = if (unquoted) "invalid JSON (unquoted keys)" else ""))
+                known = if (repaired) "invalid JSON (unquoted keys)" else ""))
   }
   miss <- setdiff(c("id", "w", "h", "scale", "clips", "draw_calls"), names(p$doc))
   if (length(miss)) return(list(status = "fail", note = paste("lacks", toString(miss))))

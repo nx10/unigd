@@ -122,8 +122,8 @@ compare_images <- function(ref_file, out_file, diff_file, scale, pixel_tol = 0.2
   blob <- sum(box_blur(bad * 1, 2 * scale) > 0.999)
   write_diff(ref, d, bad, sharp, diff_file)
   list(score = 100 * mean(bad), bad_px = sum(bad), mean = 100 * mean(d), blob = blob,
-       sharp = sum(sharp), size_ok = size_ok, size_ratio = dim(out0)[2] / w,
-       note = size_note)
+       sharp = sum(sharp), size_ok = size_ok, out_w = dim(out0)[2], out_h = dim(out0)[1],
+       ref_w = w, ref_h = h, note = size_note)
 }
 
 # Faded grey reference with differing pixels in red, unblurred (sharp)

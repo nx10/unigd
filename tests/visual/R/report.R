@@ -46,9 +46,14 @@ known_rows <- function(res) {
 
 # Results to look at: non-ok ones no known bug explains, and every result
 # that got worse than its baseline (a known bug explains only its baseline).
+# A tag that only explains the size (the TikZ unit bug) leaves a bad content
+# status unexplained.
 unexplained_rows <- function(res) {
-  res[(res$status %in% bad_status & !nzchar(res$known) & res$expect == "supported") |
-        res$change == "regressed", ]
+  supported <- res$expect == "supported"
+  untagged <- res$status %in% bad_status & !nzchar(res$known)
+  size_only <- res$status == "size" & res$known == tikz_units_bug &
+    res$content %in% bad_status
+  res[((untagged | size_only) & supported) | res$change %in% "regressed", ]
 }
 
 fmt_score <- function(s) ifelse(is.na(s), "", sprintf("%.2f%%", s))

@@ -68,8 +68,11 @@ Options: `--out=DIR`, `--cases=REGEX`, `--renderers=a,b`, `--scale=N`,
 Cases run in callr worker processes (`--jobs`, default: number of cores, at
 most 8); each worker has its own devices and Chrome session. A worker that
 crashes or exceeds `--timeout` (default 300 s per case) costs only its case,
-which is reported as `error`, and is replaced. Ghostscript, LaTeX and each
-Chrome call have their own 60 s limit. `--jobs=0`, or a missing callr, runs
+which is reported as `error`; the worker is killed with its child processes
+(Ghostscript, LaTeX, Chrome), the case's partial outputs are removed and the
+worker is replaced. If no worker can be started, the remaining cases are
+reported as errors. Ghostscript, LaTeX and each Chrome call have their own
+60 s limit, and a failed Chrome call restarts that worker's Chrome session. `--jobs=0`, or a missing callr, runs
 everything in the main process: easier to debug, but a crash ends the run.
 Every listed column is reported; a renderer missing from `ugd_renderers()`
 (for example a build without Cairo) gives `error` cells.
@@ -78,13 +81,17 @@ Every listed column is reported; a renderer missing from `ugd_renderers()`
 
 Scores depend on fonts and library versions, so baselines are per platform
 (`baselines/<sysname>.csv`, produced by `--update-baseline`). They store the
-status and the number of differing pixels of every result, including the
-structural checks. A result regressed when its status got worse (ok, then
-minor/warn/unsupported, then diff/fail/size, then error/skipped/missing) or
-its differing pixels grew by more than max(one blob, 10% of the baseline
-count); improvements use the same margins. One blob, (4 * scale + 1)^2 px, is
-the smallest defect the comparison is designed to report; the 10% absorbs
-proportional drift when a tool update moves every differing pixel a little.
+status, content status, differing pixels, unblurred (sharp) pixels and blob
+centers of every result, including the structural checks. A result regressed
+when its status or content status got worse (ok, then
+minor/warn/unsupported, then diff/fail/size, then error/skipped/missing), or
+when a measure grew beyond its margin: differing pixels by max(one blob, 10%),
+sharp pixels by max(two blobs, 10%), blob centers by max(4 * scale + 1, 10%).
+One blob, (4 * scale + 1)^2 px, is the smallest defect the comparison is
+designed to report; the 10% absorbs proportional drift when a tool update
+moves every differing pixel a little. Tracking the measures separately means
+a new small defect in a cell that is already minor or diff still regresses.
+Improvements use the same margins.
 A known bug explains a result only up to its baseline: a tagged result that
 got worse is listed with the unexplained ones. `--strict` exits non-zero on
 regressions; CI does not use it yet, so the workflow only fails when the
