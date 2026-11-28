@@ -5,12 +5,17 @@
 # Data generation and (for ggplot2) ggplot_build/gtable are done once, outside
 # the timed region, so only device-facing work is measured.
 
-CASES <- c("scatter_pch1", "scatter_pch16", "ggplot_point", "lines", "text", "heatmap")
+CASES <- c("scatter_pch1", "scatter_pch16", "ggplot_point", "lines", "text", "heatmap",
+           "matplot", "ggplot_line")
 
 case_sizes <- function(case) {
   switch(case,
     text = c(1e3, 1e4, 1e5, 1e6),
     heatmap = c(1e4, 1e5, 1e6),
+    # 50 series of 2000, 2500 and 20000 points: polylines of 32 KiB, 40 KiB
+    # and 320 KiB
+    matplot = ,
+    ggplot_line = c(1e5, 1.25e5, 1e6),
     c(1e4, 1e5, 1e6, 1e7)
   )
 }
@@ -63,6 +68,24 @@ make_case <- function(case, n) {
         plot.new()
         plot.window(xlim = c(0, 1), ylim = c(0, 1))
         text(x, y, labels = lab, cex = 0.7)
+      }
+    },
+    matplot = {
+      m <- apply(matrix(rnorm(n), ncol = 50), 2, cumsum)
+      function() graphics::matplot(m, type = "l")
+    },
+    ggplot_line = {
+      k <- n %/% 50
+      df <- data.frame(x = rep(seq_len(k), 50), y = cumsum(rnorm(50 * k)),
+                       g = rep(seq_len(50), each = k))
+      grDevices::pdf(NULL)
+      g <- ggplot2::ggplotGrob(ggplot2::ggplot(df, ggplot2::aes(x, y, group = g)) +
+                                 ggplot2::geom_line(linewidth = 0.3))
+      grDevices::dev.off()
+      rm(df)
+      function() {
+        grid::grid.newpage()
+        grid::grid.draw(g)
       }
     },
     heatmap = {

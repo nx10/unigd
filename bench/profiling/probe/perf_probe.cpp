@@ -77,7 +77,31 @@ Page& last_page(int devnum)
   {
     cpp11::stop("no pages");
   }
-  return pages.back();
+  return *pages.back();
+}
+
+using DcList = std::vector<std::unique_ptr<DrawCall>>;
+
+// Copies of the page's draw calls, for the probes that index them. The
+// copies view the page's stream, so they are valid while the page lives.
+struct Collect : draw_call_visitor
+{
+  DcList out;
+  void visit(const Rect* t) override { out.emplace_back(new Rect(*t)); }
+  void visit(const Text* t) override { out.emplace_back(new Text(*t)); }
+  void visit(const Circle* t) override { out.emplace_back(new Circle(*t)); }
+  void visit(const Line* t) override { out.emplace_back(new Line(*t)); }
+  void visit(const Polyline* t) override { out.emplace_back(new Polyline(*t)); }
+  void visit(const Polygon* t) override { out.emplace_back(new Polygon(*t)); }
+  void visit(const Path* t) override { out.emplace_back(new Path(*t)); }
+  void visit(const Raster* t) override { out.emplace_back(new Raster(*t)); }
+};
+
+DcList draw_calls(const Page& page)
+{
+  Collect c;
+  for_each_draw_call(page.dcs, [&](const DrawCall& dc) { dc.visit(&c); });
+  return std::move(c.out);
 }
 
 bool same_line(const LineInfo& a, const LineInfo& b)
@@ -127,7 +151,7 @@ void svg_style(fmt::memory_buffer& os, const Circle* c)
 template <class EmitRun>
 void svg_variant(const Page& page, fmt::memory_buffer& os, EmitRun emit_run)
 {
-  RendererSVG helper(std::experimental::nullopt);
+  RendererSVG helper(nullptr);
   helper.m_scale = 1.0;
   // Reuse the exact header/defs of the current renderer by rendering an
   // empty copy of the page and stripping the closing tags.
@@ -135,14 +159,14 @@ void svg_variant(const Page& page, fmt::memory_buffer& os, EmitRun emit_run)
     Page empty(page.id, page.size);
     empty.fill = page.fill;
     empty.cps = page.cps;
-    RendererSVG hdr(std::experimental::nullopt);
+    RendererSVG hdr(nullptr);
     hdr.render(empty, 1.0);
     std::string h(hdr.os.data(), hdr.os.size());
     h.resize(h.size() - std::string("</g>\n</svg>").size());
     os.append(h.data(), h.data() + h.size());
   }
   clip_id_t last_id = page.cps.front().id;
-  const auto& dcs = page.dcs;
+  const DcList dcs = draw_calls(page);
   std::size_t i = 0;
   while (i < dcs.size())
   {
@@ -346,7 +370,7 @@ struct NoopVisitor : public draw_call_visitor
   if (!find(renderer_id, &ren)) cpp11::stop("unknown renderer");
 
   auto t0 = clk::now();
-  auto r = ren.generator();
+  auto r = ren.generator(nullptr);
   auto t1 = clk::now();
   r->render(page, 1.0);
   auto t2 = clk::now();
@@ -390,18 +414,19 @@ struct NoopVisitor : public draw_call_visitor
   Page& page = last_page(devnum);
   NoopVisitor v;
   auto t0 = clk::now();
-  for (const auto& dc : page.dcs) dc->visit(&v);
+  for_each_draw_call(page.dcs, [&](const DrawCall& dc) { dc.visit(&v); });
   auto t1 = clk::now();
   std::vector<float> xy;
   xy.reserve(page.dcs.size() * 2);
-  for (const auto& dc : page.dcs)
-  {
-    if (const Circle* c = as_circle(dc.get()))
-    {
-      xy.push_back(static_cast<float>(c->pos.x));
-      xy.push_back(static_cast<float>(c->pos.y));
-    }
-  }
+  for_each_draw_call(page.dcs,
+                     [&](const DrawCall& dc)
+                     {
+                       if (const Circle* c = as_circle(&dc))
+                       {
+                         xy.push_back(static_cast<float>(c->pos.x));
+                         xy.push_back(static_cast<float>(c->pos.y));
+                       }
+                     });
   auto t2 = clk::now();
   double acc = 0;
   for (float f : xy) acc += f;
@@ -415,7 +440,7 @@ struct NoopVisitor : public draw_call_visitor
 }
 
 // Synthetic: build and destroy n circles with the current representation
-// (unique_ptr per primitive, buffer then page insert as in dev_mode) versus a
+// (draw stream buffer, then moved to the page as in dev_mode) versus a
 // structure-of-arrays batch (float x/y, one shared style).
 [[cpp11::register]] cpp11::writable::doubles perf_alloc_(int n)
 {
@@ -432,17 +457,15 @@ struct NoopVisitor : public draw_call_visitor
 
   auto t0 = clk::now();
   {
-    std::vector<std::unique_ptr<DrawCall>> buf;
+    DrawStream buf;
     for (int i = 0; i < n; ++i)
     {
-      buf.emplace_back(std::make_unique<Circle>(LineInfo(li), 0, gvertex<double>{x[i], y[i]},
-                                                2.7));
+      buf.circle(li, 0, {x[i], y[i]}, 2.7);
     }
     Page page(0, {720, 576});
     page.put(std::move(buf));
     auto t1 = clk::now();
     page.dcs.clear();
-    page.dcs.shrink_to_fit();
     auto t2 = clk::now();
 
     struct Batch
@@ -496,7 +519,7 @@ struct NoopVisitor : public draw_call_visitor
 
   {
     auto t0 = clk::now();
-    RendererSVG r(std::experimental::nullopt);
+    RendererSVG r(nullptr);
     r.render(page, 1.0);
     auto t1 = clk::now();
     record("current", secs(t0, t1), r.os, NA_REAL);
@@ -605,7 +628,7 @@ struct NoopVisitor : public draw_call_visitor
   {
     p.background(page);
     clip_id_t last = -1;
-    const auto& dcs = page.dcs;
+    const DcList dcs = draw_calls(page);
     std::size_t i = 0;
     while (i < dcs.size())
     {

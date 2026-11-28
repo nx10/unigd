@@ -16,8 +16,12 @@ pkg_dir <- normalizePath(args[[1]])
 build_dir <- args[[2]]
 lib <- args[[3]]
 probe <- if (length(args) == 4) args[[4]] else "perf_probe.cpp"
-probe_src <- file.path(dirname(normalizePath(sub("^--file=", "",
-  grep("^--file=", commandArgs(FALSE), value = TRUE)))), probe)
+# The probe sits next to this script (it may be newer than pkg_dir's copy).
+script <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+probe_dir <- if (length(script) == 1) dirname(normalizePath(script)) else
+  file.path(pkg_dir, "bench", "profiling", "probe")
+probe_src <- file.path(probe_dir, probe)
+stopifnot(file.exists(probe_src))
 
 dst <- file.path(build_dir, "unigd")
 unlink(dst, recursive = TRUE)
