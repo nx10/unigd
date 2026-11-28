@@ -11,7 +11,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -164,12 +163,12 @@ class unigd_device : public generic_dev<unigd_device>
   // Asynchronous access (any thread)
 
   // Without t_wait, calls that need the R thread wait for it indefinitely
-  // (requests deferred by drawing give up after 10 s). With t_wait, they wait
-  // at most that long for R to start them (once started they run to
-  // completion); if R does not, the status is UNIGD_CALL_BUSY, the queued task
-  // is skipped when R gets to it, and the client is notified once R runs tasks
-  // again. A busy render then returns the stored page at its stored size. A
-  // t_wait of 0 queues no task: it only reports UNIGD_CALL_BUSY.
+  // (requests deferred by drawing give up 10 s after the first deferral). With
+  // t_wait, they wait at most that long overall for R to start them (once started they
+  // run to completion); if R does not, the status is UNIGD_CALL_BUSY, the queued task is
+  // skipped when R gets to it, and the client is notified once R runs tasks again. A busy
+  // render then returns the stored page at its stored size. A t_wait of 0 queues no task:
+  // it only reports UNIGD_CALL_BUSY.
   std::unique_ptr<ex::render_data> api_render(
       ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
       double t_height, double t_scale,
@@ -249,12 +248,6 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
-  // Held exclusively by the R thread while it rewrites stored pages (replay,
-  // remove, clear), shared by renders from the page store on other threads,
-  // so they never see a page mid-replay.
-  std::shared_timed_mutex m_rewrite_mutex;
-  int m_rewrite_depth{0};  // R thread only
-
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
   // recordGraphics was FALSE at top level: left over from an error caught
@@ -282,10 +275,19 @@ class unigd_device : public generic_dev<unigd_device>
   // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
   // can not run now; the call is then queued again shortly. With t_wait, if
   // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
+  // Bounded wait of a *_wait call: until t_deadline; t_queue false (a wait of
+  // 0) queues no task at all.
+  struct r_wait
+  {
+    std::chrono::steady_clock::time_point deadline;
+    bool queue;
+  };
+
   template <typename T, typename F>
-  T run_on_r_thread(F t_fun, T t_fail,
-                    std::experimental::optional<std::chrono::milliseconds> t_wait,
+  T run_on_r_thread(F t_fun, T t_fail, std::experimental::optional<r_wait> t_wait,
                     bool* t_busy);
+  static std::experimental::optional<r_wait> to_r_wait(
+      std::experimental::optional<std::chrono::milliseconds> t_wait);
   // R runs tasks: send a pending notification unless R is drawing.
   void notify_if_idle();
 

@@ -242,21 +242,14 @@ class unigd_device::scoped_select
 // Marks a replay, remove or clear in progress, so R thread tasks that arrive
 // meanwhile (R may process events while it replays) are deferred instead of
 // running nested. Restores `replaying` and, unless committed, the draw target
-// on any exit. With t_rewrite, holds m_rewrite_mutex exclusively.
+// on any exit.
 class unigd_device::busy_scope
 {
  public:
-  explicit busy_scope(unigd_device* t_dev, bool t_rewrite = false)
-      : m_dev(t_dev)
-      , m_replaying(t_dev->replaying)
-      , m_target(t_dev->m_target)
-      , m_rewrite(t_rewrite)
+  explicit busy_scope(unigd_device* t_dev)
+      : m_dev(t_dev), m_replaying(t_dev->replaying), m_target(t_dev->m_target)
   {
     s_busy_depth++;
-    if (m_rewrite && m_dev->m_rewrite_depth++ == 0)
-    {
-      m_dev->m_rewrite_mutex.lock();
-    }
   }
 
   ~busy_scope()
@@ -267,10 +260,6 @@ class unigd_device::busy_scope
       m_dev->m_target = m_target;
     }
     s_busy_depth--;
-    if (m_rewrite && --m_dev->m_rewrite_depth == 0)
-    {
-      m_dev->m_rewrite_mutex.unlock();
-    }
   }
 
   void commit() { m_committed = true; }
@@ -282,7 +271,6 @@ class unigd_device::busy_scope
   unigd_device* m_dev;
   bool m_replaying;
   DeviceTarget m_target;
-  bool m_rewrite;
   bool m_committed{false};
 };
 
@@ -1261,7 +1249,7 @@ void unigd_device::plt_prerender(int index, double width, double height)
   {
     return;
   }
-  busy_scope busy(this, true);
+  busy_scope busy(this);
   scoped_select select(this);
 
   // Pending calls belong to the current target, not to the replayed page.
@@ -1273,7 +1261,8 @@ void unigd_device::plt_prerender(int index, double width, double height)
   debug_print("[render_page] index=%i\n", index);
 
   replaying = true;
-  m_data_store->resize(index, {width, height});  // this also clears
+  // Draws into a new page at the new size; renders see the old one meanwhile.
+  page_store::rewrite_scope rewrite(*m_data_store, index, {width, height});
   if (index == m_target.get_newest_index())
   {
     m_target.set_index(index);
@@ -1295,6 +1284,7 @@ void unigd_device::plt_prerender(int index, double width, double height)
     m_target.set_index(
         m_target.get_newest_index());  // set target to open page for new draw calls
   }
+  rewrite.commit();
   busy.commit();
   select.restore();
 }
@@ -1303,7 +1293,7 @@ bool unigd_device::plt_clear()
 {
   bool r = false;
   {
-    busy_scope busy(this, true);
+    busy_scope busy(this);
 
     // Pending calls belong to a page that is gone.
     m_dc_buffer.clear();
@@ -1346,7 +1336,7 @@ bool unigd_device::plt_remove(int index)
   index = *index_norm;
 
   {
-    busy_scope busy(this, true);
+    busy_scope busy(this);
 
     // remove from store
     if (!m_data_store->remove(index, false))
@@ -1387,8 +1377,11 @@ bool unigd_device::plt_remove(int index)
       debug_print("   -> last removed replay new last\n");
       scoped_select select(this);
       replaying = true;
+      page_store::rewrite_scope rewrite(*m_data_store, newest - 1,
+                                        m_data_store->size(newest - 1));
       resize_device_to_page(dd);
       m_history.play(newest - 1, dd);  // recreate state of the element before last
+      rewrite.commit();
       select.restore();
     }
   }
@@ -1585,12 +1578,16 @@ std::experimental::optional<T> unigd_device::run_protected(F& t_fun, T t_fail)
 }
 
 template <typename T, typename F>
-T unigd_device::run_on_r_thread(
-    F t_fun, T t_fail, std::experimental::optional<std::chrono::milliseconds> t_wait,
-    bool* t_busy)
+T unigd_device::run_on_r_thread(F t_fun, T t_fail,
+                                std::experimental::optional<r_wait> t_wait, bool* t_busy)
 {
   if (m_closing)
   {
+    return t_fail;
+  }
+  if (t_wait && !t_wait->queue)
+  {
+    *t_busy = true;
     return t_fail;
   }
   if (async::is_r_thread())
@@ -1600,14 +1597,13 @@ T unigd_device::run_on_r_thread(
     if (!result)
     {
       *t_busy = true;
+      if (t_wait)
+      {
+        m_notify_pending = true;
+      }
       return t_fail;
     }
     return *result;
-  }
-  if (t_wait && t_wait->count() <= 0)
-  {
-    *t_busy = true;
-    return t_fail;
   }
 
   // With t_wait, only the wait for an attempt to start is bounded: R may not
@@ -1615,10 +1611,13 @@ T unigd_device::run_on_r_thread(
   // does not run input handlers, like Rserve's). A started call runs to
   // completion; giving up on it would waste the work, and the client would
   // ask again.
-  const auto now = std::chrono::steady_clock::now();
-  const auto start_deadline = now + (t_wait ? *t_wait : std::chrono::milliseconds(0));
-  // Calls that stay deferred (e.g. a long drawing loop) give up.
-  const auto defer_deadline = t_wait ? start_deadline : now + std::chrono::seconds(10);
+  // Calls that stay deferred (e.g. a long drawing loop) give up: with t_wait
+  // at its deadline, without 10 s after the first deferral.
+  std::experimental::optional<std::chrono::steady_clock::time_point> defer_deadline;
+  if (t_wait)
+  {
+    defer_deadline = t_wait->deadline;
+  }
   const auto give_up = [&]()
   {
     m_notify_pending = true;
@@ -1673,7 +1672,7 @@ T unigd_device::run_on_r_thread(
     };
     if (t_wait)
     {
-      if (!m_waits->cv.wait_until(lock, start_deadline, started))
+      if (!m_waits->cv.wait_until(lock, t_wait->deadline, started))
       {
         result->cancelled = true;
         return give_up();
@@ -1690,12 +1689,16 @@ T unigd_device::run_on_r_thread(
     }
     // R can not run the call now (replay or drawing in progress): queue it
     // again shortly.
+    if (!defer_deadline)
+    {
+      defer_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    }
     if (m_waits->cv.wait_for(lock, std::chrono::milliseconds(20),
                              [&] { return m_closing.load(); }))
     {
       return t_fail;
     }
-    if (std::chrono::steady_clock::now() >= defer_deadline)
+    if (std::chrono::steady_clock::now() >= *defer_deadline)
     {
       return give_up();
     }
@@ -1709,6 +1712,16 @@ UNIGD_CALL_STATUS call_status(bool t_ok, bool t_busy)
   return t_busy ? UNIGD_CALL_BUSY : (t_ok ? UNIGD_CALL_OK : UNIGD_CALL_FAILED);
 }
 }  // namespace
+
+std::experimental::optional<unigd_device::r_wait> unigd_device::to_r_wait(
+    std::experimental::optional<std::chrono::milliseconds> t_wait)
+{
+  if (!t_wait)
+  {
+    return std::experimental::nullopt;
+  }
+  return r_wait{std::chrono::steady_clock::now() + *t_wait, t_wait->count() > 0};
+}
 
 UNIGD_CALL_STATUS unigd_device::api_remove(
     ex::plot_id_t t_id, std::experimental::optional<std::chrono::milliseconds> t_wait)
@@ -1726,7 +1739,7 @@ UNIGD_CALL_STATUS unigd_device::api_remove(
           const auto index = dev->resolve_plot_id(t_id);
           return index && dev->plt_remove(*index);
         },
-        false, t_wait, &busy);
+        false, to_r_wait(t_wait), &busy);
     return call_status(ok, busy);
   }
   catch (...)
@@ -1750,7 +1763,7 @@ UNIGD_CALL_STATUS unigd_device::api_clear(
           }
           return dev->plt_clear();
         },
-        false, t_wait, &busy);
+        false, to_r_wait(t_wait), &busy);
     return call_status(ok, busy);
   }
   catch (...)
@@ -1768,6 +1781,8 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
   *t_status = UNIGD_CALL_FAILED;
   try
   {
+    // The deadline covers the whole call.
+    const auto wait = to_r_wait(t_wait);
     if (m_closing)
     {
       return nullptr;
@@ -1783,46 +1798,17 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
     auto renderer =
         std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
 
-    const bool r_thread = async::is_r_thread();
-    const auto wait_deadline = std::chrono::steady_clock::now() +
-                               (t_wait ? *t_wait : std::chrono::milliseconds(0));
-    // Renders the stored page if it has t_size (0: its stored size). Never
-    // while this device rewrites pages: nullopt if that does not end before
-    // t_deadline.
-    const auto render_stored = [&](gvertex<double> t_size,
-                                   std::chrono::steady_clock::time_point t_deadline)
-        -> std::experimental::optional<page_store::render_status>
+    // Renders the last complete stored page if it has t_size (0: its stored
+    // size). Never waits for R: a replay in progress builds a new page.
+    const auto render_stored = [&](gvertex<double> t_size)
     {
-      std::shared_lock<std::shared_timed_mutex> lock(m_rewrite_mutex, std::defer_lock);
-      if (r_thread)
-      {
-        // Only the R thread rewrites pages.
-        if (m_rewrite_depth > 0)
-        {
-          return std::experimental::nullopt;
-        }
-      }
-      else if (!t_wait)
-      {
-        lock.lock();
-      }
-      else if (!lock.try_lock_until(t_deadline))
-      {
-        return std::experimental::nullopt;
-      }
       return (t_plot_id == ex::plot_id_newest)
                  ? m_data_store->render_if_size(-1, renderer->get(), t_scale, t_size)
                  : m_data_store->render_id_if_size(t_plot_id, renderer->get(), t_scale,
                                                    t_size);
     };
 
-    const auto status = render_stored({t_width, t_height}, wait_deadline);
-    if (!status)
-    {
-      *t_status = UNIGD_CALL_BUSY;
-      return nullptr;
-    }
-    switch (*status)
+    switch (render_stored({t_width, t_height}))
     {
       case page_store::render_status::rendered:
         *t_status = UNIGD_CALL_OK;
@@ -1860,29 +1846,18 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
           }
           return dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
         },
-        false, t_wait, &busy);
-    if (m_closing)
-    {
-      return nullptr;
-    }
+        false, wait, &busy);
     if (busy)
     {
       *t_status = UNIGD_CALL_BUSY;
-      if (!t_wait || t_wait->count() <= 0 || r_thread)
+      // A wait of 0 only asks; the calls without a wait never fall back.
+      if (!wait || !wait->queue || m_closing)
       {
         return nullptr;
       }
       // The task was cancelled before it started, so it never touches the
-      // renderer. A replay of this device in progress gets a little longer
-      // to end.
-      const auto stored = render_stored(
-          {0, 0}, std::max(wait_deadline, std::chrono::steady_clock::now()) +
-                      std::chrono::milliseconds(250));
-      if (!stored)
-      {
-        return nullptr;
-      }
-      if (*stored != page_store::render_status::rendered)
+      // renderer.
+      if (render_stored({0, 0}) != page_store::render_status::rendered)
       {
         *t_status = UNIGD_CALL_FAILED;
         return nullptr;
@@ -1893,7 +1868,8 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
     {
       return nullptr;
     }
-    // The task has finished with the renderer.
+    // The task has finished with the renderer. Kept even if the device has
+    // started closing meanwhile.
     *t_status = UNIGD_CALL_OK;
     return std::move(*renderer);
   }

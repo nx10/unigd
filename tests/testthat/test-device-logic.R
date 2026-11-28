@@ -368,20 +368,20 @@ test_that("calls without a wait keep waiting for R", {
   expect_match(res$output, 'width="333.00"', fixed = TRUE)
 })
 
-test_that("renders from the page store wait for a replay of the device", {
+test_that("renders from the page store see the last complete page during a replay", {
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
   on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
   plot.new()
-  text(0.5, 0.5, "replay_lock")
+  text(0.5, 0.5, "replay_snapshot")
   st <- new.env()
   st$armed <- FALSE
   grDevices::recordGraphics(
     if (st$armed) {
       st$armed <- FALSE
-      # The stored page is being rewritten: a stored-size render must not
-      # see it now.
+      # The page is being rebuilt at 300 x 200 now: a stored-size render
+      # gets the previous, complete page without waiting for the replay.
       unigd_test_call_start_wait_(d, "render", 400, 300, 200, 0)
       Sys.sleep(0.6)
     },
@@ -389,10 +389,12 @@ test_that("renders from the page store wait for a replay of the device", {
     getNamespace("unigd")
   )
   st$armed <- TRUE
-  expect_match(ugd_render(width = 300, height = 200), "replay_lock", fixed = TRUE)
+  expect_match(ugd_render(width = 300, height = 200), 'width="300.00"', fixed = TRUE)
   res <- unigd_test_call_finish_()
-  expect_equal(res$status, "busy")
-  expect_false(res$ok)
+  expect_equal(res$status, "ok")
+  expect_lt(res$seconds, 0.5)
+  expect_match(res$output, "replay_snapshot", fixed = TRUE)
+  expect_match(res$output, 'width="400.00"', fixed = TRUE)
 })
 
 test_that("the API revision is read from info()", {

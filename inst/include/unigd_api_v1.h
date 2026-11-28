@@ -170,7 +170,8 @@ extern "C"
 
         // Render a plot. A re-render at a new size needs R's main thread. When
         // busy (wait_ms > 0), the handle holds the stored page at its stored
-        // size, or is NULL if that is not available in time.
+        // size, or is NULL if there is none. The whole call stays within
+        // wait_ms (plus the time the render itself takes).
         UNIGD_RENDER_HANDLE(*device_render_create_wait)
         (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *,
          uint32_t wait_ms, UNIGD_CALL_STATUS *status);

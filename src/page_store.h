@@ -4,6 +4,7 @@
 #include <atomic>
 #include <compat/optional.hpp>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <stdint.h>
@@ -50,6 +51,25 @@ class page_store
                                   renderers::render_target* t_renderer, double t_scale,
                                   gvertex<double> t_target_size);
 
+  // A replay rewrites a page into a new page that replaces the stored one
+  // when it is complete, so renders never see it half rebuilt. Writes to that
+  // page go to the new page meanwhile. R thread only, one at a time.
+  class rewrite_scope
+  {
+   public:
+    rewrite_scope(page_store& t_store, ex::plot_relative_t t_index,
+                  gvertex<double> t_size);
+    ~rewrite_scope();
+    rewrite_scope(const rewrite_scope&) = delete;
+    rewrite_scope& operator=(const rewrite_scope&) = delete;
+    // Replace the stored page. Otherwise it is kept.
+    void commit();
+
+   private:
+    page_store& m_store;
+    bool m_done{false};
+  };
+
   ex::plot_index_t append(gvertex<double> t_size);
   void clear(ex::plot_relative_t t_index, bool t_silent);
   bool remove(ex::plot_relative_t t_index, bool t_silent);
@@ -77,7 +97,17 @@ class page_store
   std::shared_timed_mutex m_store_mutex;
 
   ex::plot_id_t m_id_counter = 0;
-  std::vector<renderers::Page> m_pages{};
+  // Renders take a reference to a page and render it without the lock. A
+  // write to a page that a render still holds copies it first.
+  std::vector<std::shared_ptr<renderers::Page>> m_pages{};
+
+  struct staged_page
+  {
+    std::size_t pos;
+    std::shared_ptr<renderers::Page> page;
+  };
+
+  std::experimental::optional<staged_page> m_staged{};
   int m_upid = 0;
   bool m_device_active = true;
 
@@ -88,8 +118,11 @@ class page_store
   inline bool m_valid_index(ex::plot_relative_t t_index);
   inline size_t m_index_to_pos(ex::plot_relative_t t_index);
   std::experimental::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
-  render_status m_render_if_size(size_t t_pos, renderers::render_target* t_renderer,
-                                 double t_scale, gvertex<double> t_target_size);
+  // The page writes go to. Lock held.
+  renderers::Page& m_writable(std::size_t t_pos);
+  static render_status m_render_if_size(const renderers::Page& t_page,
+                                        renderers::render_target* t_renderer,
+                                        double t_scale, gvertex<double> t_target_size);
 };
 
 }  // namespace unigd

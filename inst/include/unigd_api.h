@@ -35,6 +35,9 @@ static inline int unigd_api_v1_destroy(unigd_api_v1 *api)
 // Revision of the API struct of the installed unigd: which appended members
 // it has (see unigd_api_v1.h). Read from info(), which every unigd has, so it
 // is safe with any unigd version. Revision 1: unigd >= 0.2.0.9002.
+// Contract: every unigd that reports a version >= 0.2.0.9002 has the
+// revision 1 members (no release above that version without them, including
+// backports); later revisions name their first version here.
 static inline int unigd_api_v1_revision(unigd_api_v1 *api)
 {
     static const long rev1[4] = {0, 2, 0, 9002};

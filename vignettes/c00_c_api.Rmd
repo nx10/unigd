@@ -371,7 +371,7 @@ status: `UNIGD_CALL_OK`, `UNIGD_CALL_FAILED` (unknown or missing plot, unknown
 renderer, rendering failed, device closing), or `UNIGD_CALL_BUSY` when a
 re-render at the requested size needed R's main thread and R could not run it
 within `wait_ms`. A busy render still returns a handle with the stored plot at
-its stored size (`NULL` if that is not available in time), so a viewer can show
+its stored size (`NULL` if there is none), so a viewer can show
 something. `device_plots_remove_wait` and `device_plots_clear_wait` return the
 same statuses. See [Thread safety](#thread-safety).
 
@@ -464,10 +464,10 @@ evaluates code, this can be as late as the next drawing. A `wait_ms` of 0 queues
 nothing: it reports `UNIGD_CALL_BUSY` right away if R would be needed, and no
 `state_change` follows, so clients can try without waiting.
 
-Renders from the plot store never run while R rewrites stored plots of the
-device (a replay at a new size, a remove or a clear): they wait for it to end,
-the `_wait` variants at most until the wait is over (a busy render then gets a
-little longer before it returns `NULL`).
+A replay at a new size builds a new plot that replaces the stored one when it
+is complete. Renders from the plot store never wait for it: they render the
+last complete plot. The `_wait` variants stay within `wait_ms` overall (the
+time a render takes comes on top).
 
 Once the device starts closing (before the client's `close` callback runs)
 these calls return `NULL` or `false` immediately, calls that are already
@@ -480,8 +480,8 @@ queued again shortly instead of running nested. A remove or clear that arrives
 while R is drawing waits until the drawing has finished, and a render returns
 the stored plot at its current size, as replaying in the middle of drawing
 code would break it; the client then receives a `state_change` once R has
-finished, so it can ask again. Calls that are still deferred after 10 seconds
-(when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays, and
+finished, so it can ask again. Calls that are still deferred 10 seconds after
+the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays, and
 clients may call the API from it on R's main thread.
 
 `device_destroy` may be called from any thread. If the handle holds the last
