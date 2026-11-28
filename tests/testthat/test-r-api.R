@@ -15,7 +15,9 @@ test_that("ugd_save() writes the rendered bytes", {
   plot(1:3, main = "ä")
   tf <- tempfile()
   on.exit(unlink(tf), add = TRUE)
-  for (as in c("svg", "json", "png")) {
+  # png needs cairo (not built with UNIGD_NO_CAIRO)
+  formats <- intersect(c("svg", "json", "png"), ugd_renderers()$id)
+  for (as in formats) {
     ugd_save(tf, as = as)
     expected <- ugd_render(as = as)
     if (is.character(expected)) {
@@ -47,6 +49,7 @@ test_that("ugd_save() writes to connections", {
   close(con)
   expect_identical(paste(readLines(tf), collapse = "\n"), ugd_render(as = "svg"))
 
+  skip_if_not("png" %in% ugd_renderers()$id, "png needs cairo")
   con <- file(tf, "wb")
   ugd_save(con, as = "png")
   close(con)
