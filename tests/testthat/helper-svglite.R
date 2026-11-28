@@ -6,8 +6,17 @@ xmlSVG <- function(code, ...) {
 # Helper
 # https://github.com/r-lib/svglite/blob/master/tests/testthat/helper-style.R
 
+# Shapes in a run of equal styles carry no style themselves: they inherit it
+# from their style group (<g style>).
 style_attr <- function(nodes, attr) {
   style <- xml2::xml_attr(nodes, "style")
+  parent_style <- function(node) xml2::xml_attr(xml2::xml_parent(node), "style")
+  group <- if (inherits(nodes, "xml_nodeset")) {
+    vapply(nodes, parent_style, "")
+  } else {
+    parent_style(nodes)
+  }
+  style <- ifelse(is.na(style), group, style)
   ifelse(
     grepl(sprintf("%s: [^;]*;", attr), style),
     gsub(sprintf(".*%s: ([^;]*);.*", attr), "\\1", style),
