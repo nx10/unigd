@@ -1,7 +1,9 @@
 #ifndef __UNIGD_UNIGD_DEV_H__
 #define __UNIGD_UNIGD_DEV_H__
 
+#include <atomic>
 #include <compat/optional.hpp>
+#include <condition_variable>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -64,6 +66,10 @@ class unigd_device : public generic_dev<unigd_device>
 
   unigd_device(const device_params& t_params);
 
+  // Capture par() for reset_par. Call right after create(), while this device
+  // is current.
+  void capture_reset_par();
+
   unigd_device(const unigd_device&) = delete;
   unigd_device& operator=(unigd_device&) = delete;
   unigd_device& operator=(const unigd_device&) = delete;
@@ -90,15 +96,26 @@ class unigd_device : public generic_dev<unigd_device>
 
   ex::device_state plt_state();
   ex::find_results plt_query(int offset, int limit);
-  int plt_index(int32_t id);
+  int plt_index(ex::plot_id_t id);
 
-  // Asynchronous access
+  // Asynchronous access (any thread)
 
   std::unique_ptr<ex::render_data> api_render(ex::renderer_id_t t_renderer_id,
-                                              int32_t t_plot_id, double t_width,
+                                              ex::plot_id_t t_plot_id, double t_width,
                                               double t_height, double t_scale);
-  bool api_remove(int32_t t_id);
+  bool api_remove(ex::plot_id_t t_id);
   bool api_clear();
+
+  // R thread tasks must not run now: a replay, remove or clear of any unigd
+  // device is in progress.
+  static bool replay_in_progress();
+  // R code of a recorded graphics operation (e.g. grid.draw()) or a drawing
+  // primitive is in progress on this device. Replaying now would reset
+  // graphics state under the running code.
+  bool drawing_in_progress();
+
+  // Called after each top-level R task (task callback registered in .onLoad).
+  void on_toplevel();
 
  protected:
   // Device callbacks
@@ -128,6 +145,7 @@ class unigd_device : public generic_dev<unigd_device>
   void dev_raster(unsigned int* raster, int w, int h, double x, double y, double width,
                   double height, double rot, Rboolean interpolate, pGEcontext gc,
                   pDevDesc dd) override;
+  void dev_onExit(pDevDesc dd) override;
 
  private:
   PlotHistory m_history;
@@ -142,7 +160,54 @@ class unigd_device : public generic_dev<unigd_device>
 
   bool m_initialized{false};
 
+  // Set on the R thread when the device starts closing. API calls fail once
+  // it is set, queued tasks skip their work, and waiting callers are released.
+  std::atomic<bool> m_closing{false};
+
+  // Guards task completion and m_closing changes, so waiting callers can not
+  // miss either. Shared with queued tasks, which signal through it even when
+  // they are dropped without running.
+  struct wait_set
+  {
+    std::mutex mutex;
+    std::condition_variable cv;
+  };
+
+  std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
+
+  // Between mode(1) and mode(0).
+  bool m_in_mode{false};
+  // recordGraphics was FALSE at top level: left over from an error caught
+  // inside a recorded operation (GEonExit() only runs on jumps to top level).
+  bool m_record_stale{false};
+  // A client got a stale-size render or a failed request while R was busy;
+  // notify it once R is done.
+  std::atomic<bool> m_notify_pending{false};
+  void notify_if_pending();
+
+  // > 0 while any unigd device is temporarily made current (scoped_select).
+  static int s_select_depth;
+  // > 0 while any unigd device replays, removes or clears (busy_scope).
+  static int s_busy_depth;
+  class scoped_select;
+  class busy_scope;
+
   void put(std::unique_ptr<renderers::DrawCall>&& t_dc);
+  void flush_dc_buffer(bool t_silent);
+
+  // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
+  std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
+
+  // Run t_fun(device) on the R thread and wait for the result, or return
+  // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
+  // can not run now; the call is then queued again shortly.
+  template <typename T, typename F>
+  T run_on_r_thread(F t_fun, T t_fail);
+
+  // Run t_fun(this) in a top-level R context (R_ToplevelExec), so R errors end
+  // there instead of crossing C++ frames or being dropped mid-unwind.
+  template <typename T, typename F>
+  std::experimental::optional<T> run_protected(F& t_fun, T t_fail);
 
   const FontCacheEntry& resolve_font(const char* family, int face);
 

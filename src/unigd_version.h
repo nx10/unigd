@@ -1,3 +1,3 @@
 #ifndef UNIGD_VERSION
-#define UNIGD_VERSION "0.2.0"
+#define UNIGD_VERSION "0.2.0.9001"
 #endif

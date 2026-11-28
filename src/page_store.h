@@ -45,6 +45,10 @@ class page_store
   render_status render_if_size(ex::plot_relative_t t_index,
                                renderers::render_target* t_renderer, double t_scale,
                                gvertex<double> t_target_size);
+  // Like render_if_size, but looks up the plot ID under the same lock.
+  render_status render_id_if_size(ex::plot_id_t t_id,
+                                  renderers::render_target* t_renderer, double t_scale,
+                                  gvertex<double> t_target_size);
 
   ex::plot_index_t append(gvertex<double> t_size);
   void clear(ex::plot_relative_t t_index, bool t_silent);
@@ -81,6 +85,9 @@ class page_store
 
   inline bool m_valid_index(ex::plot_relative_t t_index);
   inline size_t m_index_to_pos(ex::plot_relative_t t_index);
+  std::experimental::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
+  render_status m_render_if_size(size_t t_pos, renderers::render_target* t_renderer,
+                                 double t_scale, gvertex<double> t_target_size);
 };
 
 }  // namespace unigd

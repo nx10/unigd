@@ -13,7 +13,8 @@ ugd_close(which = dev.cur(), all = FALSE)
 }
 \value{
 Number and name of the new active device (after the specified device
-has been shut down).
+has been shut down), or invisible \code{NULL} if \code{which} is not an open unigd
+device.
 }
 \description{
 This achieves the same effect as \code{\link[grDevices:dev]{grDevices::dev.off()}},

@@ -42,7 +42,14 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   const unigd::device_params dparams{ibg, width, height, pointsize, aliases, reset_par};
 
-  return std::make_shared<unigd::unigd_device>(dparams)->create("unigd");
+  auto dev = std::make_shared<unigd::unigd_device>(dparams);
+  const int devnum = dev->create("unigd");
+  if (reset_par)
+  {
+    // The new device is current now, so par() reads its parameters.
+    dev->capture_reset_par();
+  }
+  return devnum;
 }
 
 [[cpp11::register]] cpp11::list unigd_state_(int devnum)
@@ -51,7 +58,7 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   const auto state = dev->plt_state();
 
-  SEXP client_info;
+  cpp11::sexp client_info;
   unigd::ex::graphics_client* client;
   void* client_data;
   if (dev->get_client_anonymous(&client, &client_data))
@@ -207,6 +214,21 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 {
   auto dev = validate_unigddev(devnum);
   return dev->plt_clear();
+}
+
+// Called by a top-level task callback (see .onLoad()).
+[[cpp11::register]] void unigd_toplevel_()
+{
+  // R device numbers are 1-based (1 is the null device) and R allows 64 slots
+  // (GE indices 0 to 63), so unigd devices use numbers 2 to 64.
+  for (int devnum = 2; devnum <= 64; ++devnum)
+  {
+    const auto dev = unigd::unigd_device::from_device_number(devnum);
+    if (dev)
+    {
+      dev->on_toplevel();
+    }
+  }
 }
 
 [[cpp11::register]] void unigd_ipc_open_()

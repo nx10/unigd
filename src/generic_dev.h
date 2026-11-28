@@ -80,6 +80,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       }
       container.release();  // R now owns via dd->deviceSpecific
 
+      m_dd = dd;
       pGEDevDesc gdd = GEcreateDevDesc(dd);
       GEaddDevice2(gdd, t_device_name);
       GEinitDisplayList(gdd);
@@ -100,8 +101,8 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   }
 
   // Look up a device by its 1-based R device number (as returned by create()).
-  // Returns nullptr if the number is out of range or the device is gone.
-  // Caller must ensure the device at that number is actually a generic_dev<T>.
+  // Returns nullptr if the number is out of range, the device is gone, or the
+  // device was not created by this generic_dev<T> (in this DLL instance).
   static inline std::shared_ptr<generic_dev<T>> generic_from_device_number(int devnum)
   {
     if (devnum < 1 || devnum > 64)  // R_MaxDevices
@@ -114,7 +115,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       return nullptr;
     }
     const pDevDesc dd = gdd->dev;
-    if (!dd)
+    if (!dd || dd->close != &close_callback)
     {
       return nullptr;
     }
@@ -136,22 +137,9 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
   static int make_device(const char* t_device_name, generic_dev* t_dev);
 
-  // Get the DevDesc of whichever device R currently considers active.
-  // Prefer from_device_number() when you know the device number.
-  static pDevDesc get_active_pDevDesc()
-  {
-    pGEDevDesc gdd = GEcurrentDevice();
-    if (gdd == nullptr)
-    {
-      cpp11::stop("Current device not found");
-    }
-    pDevDesc dd = gdd->dev;
-    if (dd == nullptr)
-    {
-      cpp11::stop("Current device not found");
-    }
-    return dd;
-  }
+  // This device's own DevDesc, or nullptr before create() and after close.
+  // R thread only.
+  pDevDesc own_pDevDesc() const { return m_dd; }
 
   // =========================================================================
   //  DEVICE CALLBACKS
@@ -400,6 +388,17 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   const int m_initial_col = R_RGB(0, 0, 0);
 
  private:
+  pDevDesc m_dd{nullptr};
+
+  // Also serves as the type tag checked by generic_from_device_number().
+  static void close_callback(pDevDesc dd)
+  {
+    auto* container = static_cast<device_container*>(dd->deviceSpecific);
+    container->device->dev_close(dd);
+    container->device->m_dd = nullptr;
+    delete container;
+  }
+
   // Allocate and populate a DevDesc, wiring all callbacks to this object's
   // virtual methods. Called once from create(). The DevDesc is calloc'd so
   // all fields start at zero/NULL; only non-zero values need explicit
@@ -431,12 +430,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     {
       from_dd(dd)->dev_deactivate(dd);
     };
-    dd->close = [](pDevDesc dd)
-    {
-      auto* container = static_cast<device_container*>(dd->deviceSpecific);
-      container->device->dev_close(dd);
-      delete container;
-    };
+    dd->close = &close_callback;
     dd->clip = [](double x0, double x1, double y0, double y1, pDevDesc dd)
     {
       from_dd(dd)->dev_clip(x0, x1, y0, y1, dd);

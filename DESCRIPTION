@@ -1,7 +1,7 @@
 Package: unigd
 Type: Package
 Title: Universal Graphics Device
-Version: 0.2.0.9000
+Version: 0.2.0.9001
 Authors@R: 
     c(
       person(given = "Florian", family = "Rupprecht", email = "floruppr@gmail.com", role = c("aut", "cre"), comment = c(ORCID = "0000-0002-1795-8624")),
@@ -30,9 +30,9 @@ License: GPL (>= 2)
 Depends:
     R (>= 4.3.0)
 Imports: 
-    systemfonts (>= 1.0.0)
+    systemfonts (>= 1.3.0)
 LinkingTo: 
-    cpp11 (>= 0.2.4),
+    cpp11 (>= 0.5.4),
     systemfonts
 Encoding: UTF-8
 SystemRequirements:
