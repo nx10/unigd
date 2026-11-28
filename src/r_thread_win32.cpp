@@ -4,6 +4,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <stdexcept>
@@ -21,7 +24,10 @@ namespace async
 namespace
 {
 const UINT UNIGD_MESSAGE_ID = WM_USER + 217;
+const UINT_PTR UNIGD_TIMER_ID = 217;
 threadsafe_queue<function_wrapper> work_queue;
+// A message or timer will run the queue: producers post no message.
+std::atomic<bool> notified{false};
 // Guards ipc_initialized and the message window, so no task is queued or
 // notified while ipc_close() runs.
 std::mutex ipc_mutex;
@@ -35,12 +41,53 @@ inline void r_print_error(const char* message)
   REprintf("Error (unigd IPC): %s\n", message);
 }
 
+// Wakes the R thread for the tasks left after a batch, after at least
+// t_delay. Falls back to a message if the timer can not be set.
+inline void wake_later(UINT t_delay)
+{
+  // Not after ipc_close(): SetTimer() without a window makes a thread timer.
+  if (!message_hwind || (SetTimer(message_hwind, UNIGD_TIMER_ID, t_delay, nullptr) == 0 &&
+                         PostMessage(message_hwind, UNIGD_MESSAGE_ID, 0, 0) == 0))
+  {
+    notified = false;  // the next task posts again
+  }
+}
+
+// Runs the tasks queued so far. R's event loop dispatches messages until none
+// are left, so tasks queued meanwhile post nothing (notified) and wait for
+// the timer: WM_TIMER comes only once no other message is pending, at the
+// earliest after as long as the batch took (up to 500 ms), so R keeps about
+// half of its thread while clients keep queuing tasks. WM_TIMER has the
+// lowest priority: constant other traffic (e.g. a Tcl/Tk window that repaints
+// nonstop) delays these tasks. Tasks do not jump (they run R code under
+// R_ToplevelExec and std::packaged_task catches exceptions), and none of our
+// wakeups is pending while they run, so this is not re-entered from R's event
+// processing.
 inline void process_tasks()
 {
+  notified = true;
+  const auto start = std::chrono::steady_clock::now();
   function_wrapper task;
-  while (work_queue.try_pop(task))
+  for (auto n = work_queue.size(); n > 0 && work_queue.try_pop(task); --n)
   {
     task.call();
+  }
+  const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+  // At most 500 ms, so a long batch does not hold up the rest while R is idle.
+  const auto delay = static_cast<UINT>(
+      std::min<long long>(std::max<long long>(USER_TIMER_MINIMUM, took), 500));
+  if (!work_queue.empty())
+  {
+    wake_later(delay);
+    return;
+  }
+  notified = false;
+  // A task queued right before the store above posted nothing.
+  if (!work_queue.empty() && !notified.exchange(true))
+  {
+    wake_later(delay);
   }
 }
 
@@ -49,6 +96,14 @@ LRESULT CALLBACK window_callback(HWND hWnd, UINT message, WPARAM wParam, LPARAM 
   switch (message)
   {
     case UNIGD_MESSAGE_ID:
+      process_tasks();
+      return 0;
+    case WM_TIMER:
+      if (wParam != UNIGD_TIMER_ID)
+      {
+        return DefWindowProc(hWnd, message, wParam, lParam);
+      }
+      KillTimer(hWnd, UNIGD_TIMER_ID);
       process_tasks();
       return 0;
     default:
@@ -118,6 +173,7 @@ void ipc_open()
     UnregisterClassA(window_class_name.c_str(), this_module());
     return;
   }
+  notified = false;
   ipc_initialized = true;
 }
 
@@ -131,6 +187,7 @@ void ipc_close()
     }
     ipc_initialized = false;
 
+    // Also destroys its timer.
     if (DestroyWindow(message_hwind) == 0)
     {
       r_print_error("unigd: Failed to destroy message window.");
@@ -170,8 +227,9 @@ void r_thread_impl(function_wrapper&& task)
     throw std::runtime_error("unigd IPC is not available");
   }
   work_queue.push(std::move(task));
-  if (PostMessage(message_hwind, UNIGD_MESSAGE_ID, 0, 0) == 0)
+  if (!notified.exchange(true) && PostMessage(message_hwind, UNIGD_MESSAGE_ID, 0, 0) == 0)
   {
+    notified = false;
     throw std::runtime_error("unigd IPC: failed to notify the R thread");
   }
 }
