@@ -98,6 +98,28 @@ extern "C" SEXP _unigd_unigd_test_close_while_pending_(SEXP devnum) {
     return cpp11::as_sexp(unigd_test_close_while_pending_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum)));
   END_CPP11
 }
+// unigd_test.cpp
+void unigd_test_call_start_(int devnum, std::string op, double width, double height);
+extern "C" SEXP _unigd_unigd_test_call_start_(SEXP devnum, SEXP op, SEXP width, SEXP height) {
+  BEGIN_CPP11
+    unigd_test_call_start_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum), cpp11::as_cpp<cpp11::decay_t<std::string>>(op), cpp11::as_cpp<cpp11::decay_t<double>>(width), cpp11::as_cpp<cpp11::decay_t<double>>(height));
+    return R_NilValue;
+  END_CPP11
+}
+// unigd_test.cpp
+bool unigd_test_call_poll_(double ms);
+extern "C" SEXP _unigd_unigd_test_call_poll_(SEXP ms) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_call_poll_(cpp11::as_cpp<cpp11::decay_t<double>>(ms)));
+  END_CPP11
+}
+// unigd_test.cpp
+cpp11::list unigd_test_call_finish_();
+extern "C" SEXP _unigd_unigd_test_call_finish_() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_call_finish_());
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -112,6 +134,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_render_",                   (DL_FUNC) &_unigd_unigd_render_,                   6},
     {"_unigd_unigd_renderers_",                (DL_FUNC) &_unigd_unigd_renderers_,                0},
     {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
+    {"_unigd_unigd_test_call_finish_",         (DL_FUNC) &_unigd_unigd_test_call_finish_,         0},
+    {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
+    {"_unigd_unigd_test_call_start_",          (DL_FUNC) &_unigd_unigd_test_call_start_,          4},
     {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
     {"_unigd_unigd_ugd_",                      (DL_FUNC) &_unigd_unigd_ugd_,                      6},
     {NULL, NULL, 0}

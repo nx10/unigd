@@ -51,3 +51,15 @@ unigd_ipc_close_ <- function() {
 unigd_test_close_while_pending_ <- function(devnum) {
   .Call(`_unigd_unigd_test_close_while_pending_`, devnum)
 }
+
+unigd_test_call_start_ <- function(devnum, op, width, height) {
+  invisible(.Call(`_unigd_unigd_test_call_start_`, devnum, op, width, height))
+}
+
+unigd_test_call_poll_ <- function(ms) {
+  .Call(`_unigd_unigd_test_call_poll_`, ms)
+}
+
+unigd_test_call_finish_ <- function() {
+  .Call(`_unigd_unigd_test_call_finish_`)
+}

@@ -435,6 +435,12 @@ already waiting are released with the same result, and requests still queued
 for R's main thread are skipped when they run. A `close` callback may therefore
 join threads that are inside API calls.
 
+Requests that arrive while R is replaying, removing or clearing plots are
+queued again shortly instead of running nested. A remove or clear that arrives
+while R is drawing waits until the drawing has finished, and a render returns
+the stored plot at its current size, as replaying in the middle of drawing
+code would break it.
+
 `device_destroy` may be called from any thread. If the handle holds the last
 reference to the device, the device is released on R's main thread.
 

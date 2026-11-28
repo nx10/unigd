@@ -1,6 +1,7 @@
 
 #include "unigd_dev.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -139,20 +140,32 @@ void unigd_device::capture_reset_par()
   m_reset_par = r_graphics_par_get();
 }
 
+int unigd_device::s_select_depth = 0;
+int unigd_device::s_busy_depth = 0;
+
 // Makes this device current for the guard's lifetime and restores the
 // previously current device afterwards. par() and display list replay act on
-// the current device. (De)activation callbacks are ignored meanwhile.
+// the current device. (De)activation callbacks of all unigd devices are
+// ignored meanwhile.
 class unigd_device::scoped_select
 {
  public:
-  explicit scoped_select(unigd_device* t_dev) : m_dev(t_dev)
+  explicit scoped_select(unigd_device* t_dev)
   {
-    m_dev->m_select_depth++;
-    const int self = GEdeviceNumber(desc2GEDesc(m_dev->own_pDevDesc()));
+    const int self = GEdeviceNumber(desc2GEDesc(t_dev->own_pDevDesc()));
     m_prev = curDevice();
+    s_select_depth++;
     if (self != 0 && m_prev != self)
     {
-      selectDevice(self);
+      try
+      {
+        cpp11::safe[selectDevice](self);
+      }
+      catch (...)
+      {
+        s_select_depth--;
+        throw;
+      }
       m_switched = true;
     }
   }
@@ -161,19 +174,86 @@ class unigd_device::scoped_select
   {
     if (m_switched)
     {
-      selectDevice(m_prev);
+      try
+      {
+        cpp11::safe[selectDevice](m_prev);
+      }
+      catch (...)
+      {
+        // Never throw or longjmp from a destructor.
+      }
     }
-    m_dev->m_select_depth--;
+    s_select_depth--;
   }
 
   scoped_select(const scoped_select&) = delete;
   scoped_select& operator=(const scoped_select&) = delete;
 
  private:
-  unigd_device* m_dev;
   int m_prev{0};
   bool m_switched{false};
 };
+
+// Marks a replay, remove or clear in progress, so R thread tasks that arrive
+// meanwhile (R may process events while it replays) are deferred instead of
+// running nested. Restores `replaying` and, unless committed, the draw target
+// on any exit.
+class unigd_device::busy_scope
+{
+ public:
+  explicit busy_scope(unigd_device* t_dev)
+      : m_dev(t_dev), m_replaying(t_dev->replaying), m_target(t_dev->m_target)
+  {
+    s_busy_depth++;
+  }
+
+  ~busy_scope()
+  {
+    m_dev->replaying = m_replaying;
+    if (!m_committed)
+    {
+      m_dev->m_target = m_target;
+    }
+    s_busy_depth--;
+  }
+
+  void commit() { m_committed = true; }
+
+  busy_scope(const busy_scope&) = delete;
+  busy_scope& operator=(const busy_scope&) = delete;
+
+ private:
+  unigd_device* m_dev;
+  bool m_replaying;
+  DeviceTarget m_target;
+  bool m_committed{false};
+};
+
+bool unigd_device::replay_in_progress()
+{
+  return s_busy_depth > 0;
+}
+
+bool unigd_device::drawing_in_progress()
+{
+  if (m_in_mode)
+  {
+    return true;
+  }
+  pDevDesc dd = own_pDevDesc();
+  if (dd != nullptr && !desc2GEDesc(dd)->recordGraphics)
+  {
+    return true;
+  }
+  // Do not switch the current device under code drawing on it.
+  const int current_num = curDevice();
+  if (current_num == 0)  // null device
+  {
+    return false;
+  }
+  const pGEDevDesc current = GEgetDevice(current_num);
+  return current != nullptr && !current->recordGraphics;
+}
 
 bool unigd_device::attach_client(ex::graphics_client* t_client,
                                  UNIGD_CLIENT_ID t_client_id, void* t_client_data)
@@ -295,7 +375,7 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 
 void unigd_device::dev_activate(pDevDesc dd)
 {
-  if (!m_initialized || m_select_depth > 0)
+  if (!m_initialized || s_select_depth > 0)
   {
     return;
   }
@@ -309,7 +389,7 @@ void unigd_device::dev_activate(pDevDesc dd)
 
 void unigd_device::dev_deactivate(pDevDesc dd)
 {
-  if (!m_initialized || m_select_depth > 0)
+  if (!m_initialized || s_select_depth > 0)
   {
     return;
   }
@@ -323,7 +403,7 @@ void unigd_device::dev_deactivate(pDevDesc dd)
 
 void unigd_device::dev_mode(int mode, pDevDesc dd)
 {
-  // debug_println("MODE %i", mode);
+  m_in_mode = (mode == 1);
   if (m_target.is_void() || mode == 1)
   {
     return;
@@ -341,12 +421,12 @@ void unigd_device::dev_close(pDevDesc dd)
 {
   debug_println("CLOSE");
   {
-    const std::lock_guard<std::mutex> lock(m_wait_mutex);
+    const std::lock_guard<std::mutex> lock(m_waits->mutex);
     m_closing = true;
   }
   // Release API callers waiting for R thread tasks before the client is closed
   // (which may join their threads).
-  m_wait_cv.notify_all();
+  m_waits->cv.notify_all();
   m_initialized = false;
 
   // stop accepting draw calls
@@ -358,6 +438,12 @@ void unigd_device::dev_close(pDevDesc dd)
 
   // cleanup r session data
   m_history.clear();
+}
+
+void unigd_device::dev_onExit(pDevDesc dd)
+{
+  // An error interrupted drawing, mode(0) may not follow.
+  m_in_mode = false;
 }
 
 void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* descent,
@@ -605,7 +691,14 @@ void unigd_device::plt_prerender(int index, double width, double height)
   {
     return;
   }
+  busy_scope busy(this);
   scoped_select select(this);
+
+  // Pending calls belong to the current target, not to the replayed page.
+  if (!m_dc_buffer.empty() && !m_target.is_void())
+  {
+    flush_dc_buffer(true);
+  }
 
   debug_print("[render_page] index=%i\n", index);
 
@@ -632,11 +725,16 @@ void unigd_device::plt_prerender(int index, double width, double height)
     m_target.set_index(
         m_target.get_newest_index());  // set target to open page for new draw calls
   }
-  replaying = false;
+  busy.commit();
 }
 
 bool unigd_device::plt_clear()
 {
+  busy_scope busy(this);
+
+  // Pending calls belong to a page that is gone.
+  m_dc_buffer.clear();
+
   // clear store
   bool r = m_data_store->remove_all();
 
@@ -644,6 +742,7 @@ bool unigd_device::plt_clear()
   m_history.clear();
   m_target.set_void();
   m_target.set_newest_index(-1);
+  busy.commit();
 
   if (m_reset_par.size() != 0 && own_pDevDesc() != nullptr)
   {
@@ -670,6 +769,8 @@ bool unigd_device::plt_remove(int index)
   }
   index = *index_norm;
 
+  busy_scope busy(this);
+
   // remove from store
   if (!m_data_store->remove(index, false))
   {
@@ -680,18 +781,16 @@ bool unigd_device::plt_remove(int index)
   debug_print("[hist_remove] index = %i\n", index);
   m_history.remove(index);
 
+  // Set the final target first, so it holds even if the replay below fails.
   const int newest = m_target.get_newest_index();
+  const bool replay = (index == newest && index > 0);
   if (index == newest)
   {
-    if (index > 0)
+    // Pending calls belong to the removed page.
+    m_dc_buffer.clear();
+    if (replay)
     {
-      debug_print("   -> last removed replay new last\n");
-      scoped_select select(this);
-      replaying = true;
       m_target.set_index(newest - 1);
-      resize_device_to_page(dd);
-      m_history.play(newest - 1, dd);  // recreate state of the element before last
-      replaying = false;
     }
     else
     {
@@ -704,6 +803,16 @@ bool unigd_device::plt_remove(int index)
     m_target.set_index(m_target.get_index() - 1);
   }
   m_target.set_newest_index(newest - 1);
+  busy.commit();
+
+  if (replay)
+  {
+    debug_print("   -> last removed replay new last\n");
+    scoped_select select(this);
+    replaying = true;
+    resize_device_to_page(dd);
+    m_history.play(newest - 1, dd);  // recreate state of the element before last
+  }
 
   if (m_client)
   {
@@ -766,6 +875,68 @@ std::experimental::optional<int> unigd_device::resolve_plot_id(ex::plot_id_t t_i
   return static_cast<int>(*index);
 }
 
+namespace
+{
+template <typename T>
+struct task_result
+{
+  explicit task_result(T t_value) : value(t_value) {}
+
+  bool done{false};
+  bool retry{false};
+  T value;
+};
+
+// Completes a task_result exactly once: explicitly when the task ran, or with
+// failure when the task is destroyed without running (e.g. dropped by
+// ipc_close()).
+template <typename T, typename WaitSet>
+class task_completion
+{
+ public:
+  task_completion(std::shared_ptr<WaitSet> t_waits,
+                  std::shared_ptr<task_result<T>> t_result, T t_fail)
+      : m_waits(std::move(t_waits)), m_result(std::move(t_result)), m_fail(t_fail)
+  {
+  }
+
+  task_completion(task_completion&& t_other) noexcept
+      : m_waits(std::move(t_other.m_waits))
+      , m_result(std::move(t_other.m_result))
+      , m_fail(t_other.m_fail)
+  {
+  }
+
+  task_completion(const task_completion&) = delete;
+  task_completion& operator=(const task_completion&) = delete;
+  task_completion& operator=(task_completion&&) = delete;
+
+  ~task_completion() { finish(m_fail, false); }
+
+  void finish(T t_value, bool t_retry)
+  {
+    if (!m_result)
+    {
+      return;
+    }
+    {
+      const std::lock_guard<std::mutex> lock(m_waits->mutex);
+      m_result->value = t_value;
+      m_result->retry = t_retry;
+      m_result->done = true;
+    }
+    m_waits->cv.notify_all();
+    m_result.reset();
+    m_waits.reset();
+  }
+
+ private:
+  std::shared_ptr<WaitSet> m_waits;
+  std::shared_ptr<task_result<T>> m_result;
+  T m_fail;
+};
+}  // namespace
+
 template <typename T, typename F>
 T unigd_device::run_on_r_thread(F t_fun, T t_fail)
 {
@@ -775,52 +946,67 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
   }
   if (async::is_r_thread())
   {
-    return t_fun(this);
+    // Can not wait for ourselves: fail if the task can not run now.
+    const auto result = t_fun(this);
+    return result ? *result : t_fail;
   }
 
-  struct call_state
+  for (;;)
   {
-    explicit call_state(T t_value) : value(t_value) {}
-
-    bool done{false};
-    T value;
-  };
-
-  auto state = std::make_shared<call_state>(t_fail);
-  auto self = std::static_pointer_cast<unigd_device>(this->shared_from_this());
-
-  async::r_thread(
-      [self, state, t_fun, t_fail]() mutable
-      {
-        // Release the reference here, so the device is never destroyed off the
-        // R thread.
-        const auto dev = std::move(self);
-        T result = t_fail;
-        // A task that runs after the device started closing does nothing.
-        if (!dev->m_closing)
+    auto result = std::make_shared<task_result<T>>(t_fail);
+    auto self = std::static_pointer_cast<unigd_device>(this->shared_from_this());
+    async::r_thread(
+        [self = std::move(self),
+         completion = task_completion<T, wait_set>(m_waits, result, t_fail), t_fun,
+         t_fail]() mutable
         {
+          // Release the reference here, so the device is never destroyed off the
+          // R thread.
+          const auto dev = std::move(self);
+          // A task that runs after the device started closing does nothing.
+          if (dev->m_closing)
+          {
+            completion.finish(t_fail, false);
+            return;
+          }
+          std::experimental::optional<T> value;
           try
           {
-            result = t_fun(dev.get());
+            value = t_fun(dev.get());
           }
           catch (...)
           {
-            result = t_fail;
+            value = t_fail;
           }
-        }
-        {
-          const std::lock_guard<std::mutex> lock(dev->m_wait_mutex);
-          state->value = result;
-          state->done = true;
-        }
-        dev->m_wait_cv.notify_all();
-      });
+          if (value)
+          {
+            completion.finish(*value, false);
+          }
+          else
+          {
+            completion.finish(t_fail, true);
+          }
+        });
 
-  // dev_close() wakes this up, so dev.off() can join this thread even while the
-  // task is still queued.
-  std::unique_lock<std::mutex> lock(m_wait_mutex);
-  m_wait_cv.wait(lock, [&] { return state->done || m_closing.load(); });
-  return state->done ? state->value : t_fail;
+    // dev_close() wakes this up, so dev.off() can join this thread even while
+    // the task is still queued.
+    std::unique_lock<std::mutex> lock(m_waits->mutex);
+    m_waits->cv.wait(lock, [&] { return result->done || m_closing.load(); });
+    if (!result->done)
+    {
+      return t_fail;
+    }
+    if (!result->retry)
+    {
+      return result->value;
+    }
+    // The R thread was busy: queue the call again shortly.
+    if (m_waits->cv.wait_for(lock, std::chrono::milliseconds(20),
+                             [&] { return m_closing.load(); }))
+    {
+      return t_fail;
+    }
+  }
 }
 
 bool unigd_device::api_remove(ex::plot_id_t t_id)
@@ -828,8 +1014,12 @@ bool unigd_device::api_remove(ex::plot_id_t t_id)
   try
   {
     return run_on_r_thread(
-        [t_id](unigd_device* dev)
+        [t_id](unigd_device* dev) -> std::experimental::optional<bool>
         {
+          if (replay_in_progress() || dev->drawing_in_progress())
+          {
+            return std::experimental::nullopt;
+          }
           const auto index = dev->resolve_plot_id(t_id);
           return index && dev->plt_remove(*index);
         },
@@ -845,7 +1035,16 @@ bool unigd_device::api_clear()
 {
   try
   {
-    return run_on_r_thread([](unigd_device* dev) { return dev->plt_clear(); }, false);
+    return run_on_r_thread(
+        [](unigd_device* dev) -> std::experimental::optional<bool>
+        {
+          if (replay_in_progress() || dev->drawing_in_progress())
+          {
+            return std::experimental::nullopt;
+          }
+          return dev->plt_clear();
+        },
+        false);
   }
   catch (...)
   {
@@ -883,11 +1082,27 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
                                               {t_width, t_height});
     if (!cached &&
         !run_on_r_thread(
-            [renderer, t_plot_id, t_width, t_height, t_scale](unigd_device* dev)
+            [renderer, t_plot_id, t_width, t_height,
+             t_scale](unigd_device* dev) -> std::experimental::optional<bool>
             {
+              if (replay_in_progress())
+              {
+                return std::experimental::nullopt;
+              }
               const auto index = dev->resolve_plot_id(t_plot_id);
-              return index &&
-                     dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
+              if (!index)
+              {
+                return false;
+              }
+              if (dev->drawing_in_progress())
+              {
+                // Replaying now would reset graphics state (e.g. grid's
+                // viewport tree) under the running code. Serve the stored page
+                // at its current size instead; clients ask again after the
+                // drawing has finished.
+                return dev->m_data_store->render(*index, renderer->get(), t_scale);
+              }
+              return dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
             },
             false))
     {

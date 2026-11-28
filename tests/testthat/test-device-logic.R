@@ -145,3 +145,64 @@ test_that("removing a page by a stale plot ID fails", {
   expect_error(ugd_render(page = first), "Not a valid plot ID")
   expect_equal(ugd_state()$hsize, 1)
 })
+
+test_that("a re-render requested while grid draws is served without a replay", {
+  # httpgd issue 184: a replay in the middle of grid.draw() reset grid's
+  # viewport tree, and the running code then failed in upViewport()/depth().
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  grid::grid.newpage()
+  grid::grid.rect()
+  st <- new.env()
+  st$armed <- TRUE
+  served <- grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      grid::pushViewport(grid::viewport(name = "probe"))
+      unigd_test_call_start_(d, "render", 333, 222)
+      done <- unigd_test_call_poll_(2000)
+      grid::upViewport()
+      done
+    },
+    list(st = st, d = d),
+    getNamespace("unigd")
+  )
+  res <- unigd_test_call_finish_()
+  expect_true(served)
+  expect_true(res$finished)
+  expect_true(res$ok)
+  expect_match(ugd_render(width = 333, height = 222), 'width="333.00"', fixed = TRUE)
+})
+
+test_that("C API calls that arrive during a replay are deferred, not nested", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "replay_probe")
+  st <- new.env()
+  st$armed <- FALSE
+  st$done <- NA
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      unigd_test_call_start_(d, "remove", 0, 0)
+      st$done <- unigd_test_call_poll_(200)
+    },
+    list(st = st, d = d),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  svg <- ugd_render(width = 300, height = 200) # replays the display list
+  expect_false(st$done)
+  expect_match(svg, "replay_probe", fixed = TRUE)
+
+  # The deferred remove runs once the replay is over.
+  res <- unigd_test_call_finish_()
+  expect_true(res$finished)
+  expect_true(res$ok)
+  expect_equal(ugd_state()$hsize, 0)
+})
