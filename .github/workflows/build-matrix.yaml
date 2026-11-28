@@ -50,6 +50,8 @@ jobs:
              apt-remove: 'libpng-dev'}
           - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, tiff: true,
              macos-libs: cran}
+          - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
+             cairo: true, tiff: true, macos-libs: cran}
           - {name: 'macOS, Homebrew', os: macos-latest, cairo: true, tiff: true,
              macos-libs: homebrew}
           - {name: 'Windows', os: windows-latest, cairo: true, tiff: true}
@@ -72,7 +74,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r@v2
         with:
-          r-version: release
+          r-version: ${{ matrix.config.r || 'release' }}
           use-public-rspm: true
 
       - uses: r-lib/actions/setup-r-dependencies@v2
@@ -99,7 +101,12 @@ jobs:
       - name: Install CRAN static libraries (macOS)
         if: matrix.config.macos-libs == 'cran'
         run: |
-          sudo "$(command -v Rscript)" -e 'source("https://mac.R-project.org/bin/install.R"); install.libs(c("pkgconfig", "cairo", "tiff", "libpng"))'
+          # Same recipe tree CRAN uses for this R build, e.g. darwin20/arm64.
+          sudo "$(command -v Rscript)" -e '
+            source("https://mac.R-project.org/bin/install.R")
+            os <- regmatches(R.version$platform, regexpr("darwin[0-9]+", R.version$platform))
+            arch <- if (R.version$arch == "aarch64") "arm64" else R.version$arch
+            install.libs(c("pkgconfig", "cairo", "tiff", "libpng"), os.arch = paste0(os, "/", arch))'
           echo "/opt/R/$(uname -m)/bin" >> "$GITHUB_PATH"
 
       - name: Install Homebrew libraries (macOS)
@@ -162,22 +169,6 @@ jobs:
               exit 1
             fi
           fi
-
-      - name: Inspect published unigd 0.2.0 binaries (macOS)
-        if: matrix.config.macos-libs == 'cran'
-        continue-on-error: true
-        run: |
-          mkdir -p published && cd published
-          for url in \
-            https://cran.r-project.org/bin/macosx/big-sur-arm64/contrib/4.5/unigd_0.2.0.tgz \
-            https://cran.r-project.org/bin/macosx/sonoma-arm64/contrib/4.6/unigd_0.2.0.tgz \
-            https://packagemanager.posit.co/cran/latest/bin/macosx/sonoma-arm64/contrib/4.6/unigd_0.2.0.tgz; do
-            echo "== $url"
-            rm -rf x && mkdir x
-            curl -fsSL "$url" | tar -xzf - -C x
-            grep Built x/unigd/DESCRIPTION
-            otool -L x/unigd/libs/unigd.so
-          done
 
       - name: Run tests
         if: ${{ !matrix.config.expect-fail }}
