@@ -4,12 +4,15 @@
 #include <atomic>
 #include <compat/optional.hpp>
 #include <condition_variable>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <cpp11/list.hpp>
 
@@ -39,6 +42,32 @@ struct FontCacheEntry
   int weight;
   std::string features_css;
   std::string generic;
+  std::string key;  // file and index, for per-font caches
+};
+
+// Font that draws a character the main font lacks.
+struct GlyphFont
+{
+  std::string family;
+  std::string file;
+  unsigned int index{0};
+};
+
+// Byte range of a text string drawn with a fallback font.
+struct FallbackRun
+{
+  std::size_t begin;
+  std::size_t end;
+  GlyphFont font;
+};
+
+// Glyph coverage and fallback fonts of one font, by code point.
+struct GlyphCoverage
+{
+  std::unordered_map<uint32_t, bool> covered;
+  std::unordered_map<uint32_t, GlyphFont> fallback;
+  // by UTF-8 sequence: ASCII base with attached characters (keycaps)
+  std::unordered_map<std::string, GlyphFont> sequences;
 };
 
 class DeviceTarget
@@ -210,6 +239,12 @@ class unigd_device : public generic_dev<unigd_device>
   std::experimental::optional<T> run_protected(F& t_fun, T t_fail);
 
   const FontCacheEntry& resolve_font(const char* family, int face);
+  // Font fallback (UTF-8 input must be valid, see sanitize_utf8()).
+  GlyphFont glyph_font(const FontCacheEntry& t_font, uint32_t t_cp);
+  std::vector<FallbackRun> fallback_runs(const FontCacheEntry& t_font,
+                                         const std::string& t_str);
+  double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
+                   const std::vector<FallbackRun>& t_runs);
 
   // set device size
   void resize_device_to_page(pDevDesc dd);
@@ -218,6 +253,8 @@ class unigd_device : public generic_dev<unigd_device>
   cpp11::list m_reset_par;
 
   std::map<std::pair<std::string, int>, FontCacheEntry> m_font_cache;
+  std::unordered_map<std::string, GlyphCoverage> m_glyph_cache;  // by FontCacheEntry::key
+  void m_lookup_coverage(const FontCacheEntry& t_font, uint32_t t_cp);
 
   std::vector<std::unique_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
 };

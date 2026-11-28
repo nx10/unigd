@@ -233,3 +233,26 @@ test_that("text with fallback glyphs is measured as it is drawn", {
   # ink extent within a few pixels of the measured advance width
   expect_lt(abs(max(ink) - 20 - w), 6)
 })
+
+test_that("invalid UTF-8 becomes U+FFFD and latin1 text is converted", {
+  skip_if_not_installed("jsonlite")
+  bad <- "caf\xe9 ok"
+  Encoding(bad) <- "bytes"
+  bad <- rawToChar(charToRaw(bad))  # unmarked, invalid in UTF-8
+  lat <- "caf\xe9"
+  Encoding(lat) <- "latin1"
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot.new()
+  text(0.5, 0.6, bad)
+  text(0.5, 0.3, lat)
+  strs <- strsplit(ugd_render(as = "strings"), "\n", fixed = TRUE)[[1]]
+  Encoding(strs) <- "UTF-8"
+  expect_true("caf\uFFFD ok" %in% strs)
+  expect_true("caf\u00E9" %in% strs)
+  expect_s3_class(xml2::read_xml(ugd_render(as = "svg")), "xml_document")
+  expect_type(jsonlite::fromJSON(ugd_render(as = "json")), "list")
+  if ("png" %in% ugd_renderers()$id) {
+    expect_gt(length(ugd_render(as = "png")), 0)
+  }
+})
