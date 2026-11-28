@@ -1,0 +1,4 @@
+results/*/*.csv
+results/*/log_*.txt
+results/*/svg/
+results/*/cairo_*

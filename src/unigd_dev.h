@@ -5,6 +5,7 @@
 #include <compat/optional.hpp>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -59,6 +60,37 @@ struct FallbackRun
   std::size_t begin;
   std::size_t end;
   GlyphFont font;
+};
+
+// Glyph metrics in points.
+struct GlyphMetrics
+{
+  double ascent;
+  double descent;
+  double width;
+};
+
+struct GlyphMetricsKey
+{
+  const FontCacheEntry* font;  // m_font_cache entries are never erased
+  double size;
+  int c;
+
+  bool operator==(const GlyphMetricsKey& t_other) const
+  {
+    return font == t_other.font && size == t_other.size && c == t_other.c;
+  }
+};
+
+struct GlyphMetricsKeyHash
+{
+  std::size_t operator()(const GlyphMetricsKey& t_key) const
+  {
+    std::size_t h = std::hash<const void*>()(t_key.font);
+    h ^= std::hash<double>()(t_key.size) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>()(t_key.c) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    return h;
+  }
 };
 
 // Glyph coverage and fallback fonts of one font, by code point.
@@ -245,6 +277,9 @@ class unigd_device : public generic_dev<unigd_device>
                                          const std::string& t_str);
   double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
                    const std::vector<FallbackRun>& t_runs);
+  // Width of the string dev_strWidth() measured last, if t_str is that one.
+  bool last_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
+                  const std::vector<FallbackRun>& t_runs, double* t_width) const;
 
   // set device size
   void resize_device_to_page(pDevDesc dd);
@@ -255,6 +290,26 @@ class unigd_device : public generic_dev<unigd_device>
   std::map<std::pair<std::string, int>, FontCacheEntry> m_font_cache;
   std::unordered_map<std::string, GlyphCoverage> m_glyph_cache;  // by FontCacheEntry::key
   void m_lookup_coverage(const FontCacheEntry& t_font, uint32_t t_cp);
+
+  // Last resolve_font() lookup.
+  std::string m_last_family;
+  int m_last_face{-1};
+  const FontCacheEntry* m_last_font{nullptr};
+
+  std::unordered_map<GlyphMetricsKey, GlyphMetrics, GlyphMetricsKeyHash> m_metrics_cache;
+
+  // Last string measured by dev_strWidth(): the graphics engine measures a
+  // string right before drawing it, and dev_text() needs its width too.
+  struct LastWidth
+  {
+    const FontCacheEntry* font;
+    double size;
+    std::string str;
+    std::vector<FallbackRun> runs;
+    double width;
+  };
+
+  LastWidth m_last_width{nullptr, 0, {}, {}, 0};
 
   std::vector<std::unique_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
 };

@@ -6,18 +6,65 @@ namespace unigd
 {
 namespace renderers
 {
+// Formatted in place, without temporary strings.
+struct jcol
+{
+  color_t col;
+};
+
+struct jline
+{
+  const LineInfo& line;
+};
+}  // namespace renderers
+}  // namespace unigd
 
 // "#RRGGBB" if opaque, else "#RRGGBBAA".
-static inline std::string hexcol(color_t t_color)
+template <>
+struct fmt::formatter<unigd::renderers::jcol>
 {
-  const auto alpha = color::alpha(t_color);
-  if (alpha == color::byte_mask)
+  constexpr auto parse(fmt::format_parse_context& t_ctx) { return t_ctx.begin(); }
+
+  auto format(unigd::renderers::jcol t_c, fmt::format_context& t_ctx) const
   {
-    return fmt::format("#{:02X}{:02X}{:02X}", color::red(t_color), color::green(t_color),
-                       color::blue(t_color));
+    namespace color = unigd::renderers::color;
+    const auto alpha = color::alpha(t_c.col);
+    if (alpha == color::byte_mask)
+    {
+      return fmt::format_to(t_ctx.out(), "#{:02X}{:02X}{:02X}", color::red(t_c.col),
+                            color::green(t_c.col), color::blue(t_c.col));
+    }
+    return fmt::format_to(t_ctx.out(), "#{:02X}{:02X}{:02X}{:02X}", color::red(t_c.col),
+                          color::green(t_c.col), color::blue(t_c.col), alpha);
   }
-  return fmt::format("#{:02X}{:02X}{:02X}{:02X}", color::red(t_color),
-                     color::green(t_color), color::blue(t_color), alpha);
+};
+
+template <>
+struct fmt::formatter<unigd::renderers::jline>
+{
+  constexpr auto parse(fmt::format_parse_context& t_ctx) { return t_ctx.begin(); }
+
+  auto format(unigd::renderers::jline t_l, fmt::format_context& t_ctx) const
+  {
+    using unigd::renderers::jcol;
+    using unigd::renderers::num;
+    const auto& line = t_l.line;
+    return fmt::format_to(
+        t_ctx.out(),
+        R""({{ "col": "{}", "lwd": {:.2f}, "lty": {}, "lend": {}, "ljoin": {}, "lmitre": {:.2f} }})"",
+        jcol{line.col}, num(line.lwd), line.lty, static_cast<int>(line.lend),
+        static_cast<int>(line.ljoin), num(line.lmitre));
+  }
+};
+
+namespace unigd
+{
+namespace renderers
+{
+
+static inline jcol hexcol(color_t t_color)
+{
+  return {t_color};
 }
 
 // Quoted JSON string.
@@ -64,12 +111,9 @@ static inline void json_string(fmt::memory_buffer& os, const std::string& t_str)
   os.push_back('"');
 }
 
-static inline std::string json_lineinfo(const LineInfo& t_line)
+static inline jline json_lineinfo(const LineInfo& t_line)
 {
-  return fmt::format(
-      R""({{ "col": "{}", "lwd": {:.2f}, "lty": {}, "lend": {}, "ljoin": {}, "lmitre": {:.2f} }})"",
-      hexcol(t_line.col), num(t_line.lwd), t_line.lty, static_cast<int>(t_line.lend),
-      static_cast<int>(t_line.ljoin), num(t_line.lmitre));
+  return {t_line};
 }
 
 static inline void json_verts(fmt::memory_buffer& os,
@@ -101,6 +145,7 @@ void RendererJSON::get_data(const uint8_t** t_buf, size_t* t_size) const
 
 void RendererJSON::page(const Page& t_page)
 {
+  os.reserve((t_page.dcs.size() + t_page.cps.size()) * 160 + 512);
   fmt::format_to(
       std::back_inserter(os),
       "{{\n "

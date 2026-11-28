@@ -1,6 +1,7 @@
 #include "draw_data.h"
 
 #include <iterator>
+#include <utility>
 
 namespace unigd
 {
@@ -9,7 +10,12 @@ namespace renderers
 
 Text::Text(color_t t_col, gvertex<double> t_pos, std::string&& t_str, double t_rot,
            double t_hadj, TextInfo&& t_text)
-    : col(t_col), pos(t_pos), rot(t_rot), hadj(t_hadj), str(t_str), text(t_text)
+    : col(t_col)
+    , pos(t_pos)
+    , rot(t_rot)
+    , hadj(t_hadj)
+    , str(std::move(t_str))
+    , text(std::move(t_text))
 {
 }
 
@@ -29,25 +35,33 @@ Rect::Rect(LineInfo&& t_line, color_t t_fill, grect<double> t_rect)
 }
 
 Polyline::Polyline(LineInfo&& t_line, std::vector<gvertex<double>>&& t_points)
-    : line(t_line), points(t_points)
+    : line(t_line), points(std::move(t_points))
 {
 }
 
 Polygon::Polygon(LineInfo&& t_line, color_t t_fill,
                  std::vector<gvertex<double>>&& t_points)
-    : line(t_line), fill(t_fill), points(t_points)
+    : line(t_line), fill(t_fill), points(std::move(t_points))
 {
 }
 
 Path::Path(LineInfo&& t_line, color_t t_fill, std::vector<gvertex<double>>&& t_points,
            std::vector<int>&& t_nper, bool t_winding)
-    : line(t_line), fill(t_fill), points(t_points), nper(t_nper), winding(t_winding)
+    : line(t_line)
+    , fill(t_fill)
+    , points(std::move(t_points))
+    , nper(std::move(t_nper))
+    , winding(t_winding)
 {
 }
 
 Raster::Raster(std::vector<unsigned int>&& t_raster, gvertex<int> t_wh,
                grect<double> t_rect, double t_rot, bool t_interpolate)
-    : raster(t_raster), wh(t_wh), rect(t_rect), rot(t_rot), interpolate(t_interpolate)
+    : raster(std::move(t_raster))
+    , wh(t_wh)
+    , rect(t_rect)
+    , rot(t_rot)
+    , interpolate(t_interpolate)
 {
 }
 
@@ -107,6 +121,11 @@ void Page::put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs)
   for (auto& cp : t_dcs)
   {
     cp->clip_id = cps.back().id;
+  }
+  if (dcs.empty())
+  {
+    dcs = std::move(t_dcs);
+    return;
   }
   dcs.insert(dcs.end(), std::make_move_iterator(t_dcs.begin()),
              std::make_move_iterator(t_dcs.end()));
