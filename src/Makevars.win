@@ -1,31 +1,57 @@
-# Makevars.ucrt - for R >= 4.2 with UCRT toolchain (Rtools42+)
+# Windows build. Libraries are resolved with pkg-config, which Rtools 4.3
+# and newer ship and configure for static linking.
 #
-# Rtools44+ includes a working pkg-config that automatically uses --static.
-# For Rtools42/43 we fall back to explicit library lists.
+# Optional features can be forced off with environment variables:
+#   UNIGD_NO_CAIRO=1   no PNG, PDF, PS, EPS and TIFF output
+#   UNIGD_NO_TIFF=1    no TIFF output
 
-PKG_CPPFLAGS = -Ilib -I../inst/include -DFMT_HEADER_ONLY
-
-# Try pkg-config first (Rtools44+), fall back to explicit libs (Rtools42/43)
-ifeq (,$(shell pkg-config --version 2>/dev/null))
-  # No pkg-config: explicit library list
-  # Conditionally link libraries that may not be present in all Rtools versions
-  LIBDEFLATE = $(or $(and $(wildcard $(R_TOOLS_SOFT)/lib/libdeflate.a),-ldeflate),)
-  LIBLERC = $(or $(and $(wildcard $(R_TOOLS_SOFT)/lib/liblerc.a),-llerc),)
-  LIBBROTLI = $(or $(and $(wildcard $(R_TOOLS_SOFT)/lib/libbrotlidec.a),-lbrotlidec -lbrotlicommon),)
-  LIBSHARPYUV = $(or $(and $(wildcard $(R_TOOLS_SOFT)/lib/libsharpyuv.a),-lsharpyuv),)
-
-  PKG_CPPFLAGS += -I$(R_TOOLS_SOFT)/include/cairo -DCAIRO_WIN32_STATIC_BUILD
-  PKG_LIBS = \
-    -lcairo -lpixman-1 -lfontconfig \
-    -lncrypt -lksecdd -lbcrypt \
-    -lexpat -lharfbuzz_too -lfreetype_too -lharfbuzz -lfreetype \
-    $(LIBBROTLI) -lpng16 -lpng -lbz2 \
-    -lgdi32 -lintl -liconv -lz \
-    -ltiff -ltiffxx $(LIBDEFLATE) $(LIBLERC) -ljpeg \
-    -lzstd -lwebp $(LIBSHARPYUV) -llzma \
-    -luuid -lole32
-else
-  # pkg-config available (Rtools44+): let it resolve the full dependency chain
-  PKG_CPPFLAGS += $(shell pkg-config --cflags cairo libtiff-4 libpng zlib)
-  PKG_LIBS = -ltiffxx $(shell pkg-config --libs cairo libtiff-4 libpng zlib)
+ifeq ($(strip $(PKG_CONFIG)),)
+  PKG_CONFIG := pkg-config
 endif
+unigd_pc_has = $(shell $(PKG_CONFIG) --exists $(1) 2>/dev/null && echo yes)
+
+UNIGD_NO_CAIRO := $(filter-out 0,$(UNIGD_NO_CAIRO))
+UNIGD_NO_TIFF := $(filter-out 0,$(UNIGD_NO_TIFF))
+
+# libtiff needs cairo.
+ifneq ($(UNIGD_NO_CAIRO),)
+  UNIGD_NO_TIFF := 1
+endif
+
+ifneq ($(call unigd_pc_has,libpng zlib),yes)
+  $(error unigd: pkg-config ($(PKG_CONFIG)) cannot find libpng and zlib. Use Rtools 4.3 or newer)
+endif
+
+# Required: libpng, zlib
+UNIGD_MODULES := libpng zlib
+
+# Optional: cairo
+ifeq ($(UNIGD_NO_CAIRO),)
+  ifeq ($(call unigd_pc_has,cairo),yes)
+    UNIGD_MODULES := cairo $(UNIGD_MODULES)
+  else
+    UNIGD_NO_CAIRO := 1
+    UNIGD_NO_TIFF := 1
+  endif
+endif
+
+# Optional: libtiff. libtiffxx has no .pc file.
+UNIGD_EXTRA_LIBS :=
+ifeq ($(UNIGD_NO_TIFF),)
+  ifeq ($(call unigd_pc_has,libtiff-4),yes)
+    UNIGD_MODULES := libtiff-4 $(UNIGD_MODULES)
+    UNIGD_EXTRA_LIBS := -ltiffxx
+  else
+    UNIGD_NO_TIFF := 1
+  endif
+endif
+
+UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
+UNIGD_LIBS := $(UNIGD_EXTRA_LIBS) $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
+
+UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),-DUNIGD_NO_TIFF)
+
+$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes))
+
+PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -Ilib -I../inst/include -DFMT_HEADER_ONLY
+PKG_LIBS = $(UNIGD_LIBS)

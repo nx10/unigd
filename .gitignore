@@ -15,3 +15,6 @@ tools
 CLAUDE.md
 .clangd
 .claude
+configure.log
+conftest.dir
+src/Makevars
