@@ -1,6 +1,7 @@
 #include "unigd_external.h"
 
 #include <atomic>
+#include <chrono>
 #include <new>
 
 #include "r_thread.h"
@@ -135,31 +136,61 @@ unigd_device_state api_device_state(UNIGD_HANDLE ugd_handle)
   return {0, 0, false};
 }
 
+// Wait of the entry points without wait_ms. Busy R on Windows still runs
+// tasks, but only every so often (measured: ~0.5 s in Sys.sleep(), ~1 s in a
+// curl download); short enough for a viewer to fall back to the stored plot
+// quickly.
+constexpr std::chrono::milliseconds default_r_wait{1500};
+
+UNIGD_CALL_STATUS call_status(bool t_ok, bool t_busy)
+{
+  return t_busy ? UNIGD_CALL_BUSY : (t_ok ? UNIGD_CALL_OK : UNIGD_CALL_FAILED);
+}
+
+UNIGD_CALL_STATUS api_plots_clear_wait(UNIGD_HANDLE ugd_handle, uint32_t wait_ms)
+{
+  const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+  bool busy = false;
+  const bool ok = ugd->device->api_clear(std::chrono::milliseconds(wait_ms), &busy);
+  return call_status(ok, busy);
+}
+
 bool api_plots_clear(UNIGD_HANDLE ugd_handle)
 {
   const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  return ugd->device->api_clear();
+  bool busy = false;
+  return ugd->device->api_clear(default_r_wait, &busy);
+}
+
+UNIGD_CALL_STATUS api_plots_remove_wait(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id,
+                                        uint32_t wait_ms)
+{
+  const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+  bool busy = false;
+  const bool ok = ugd->device->api_remove(id, std::chrono::milliseconds(wait_ms), &busy);
+  return call_status(ok, busy);
 }
 
 bool api_plots_remove(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id)
 {
   const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  return ugd->device->api_remove(id);
+  bool busy = false;
+  return ugd->device->api_remove(id, default_r_wait, &busy);
 }
 
-UNIGD_RENDER_HANDLE api_render_create(UNIGD_HANDLE ugd_handle,
-                                      UNIGD_RENDERER_ID renderer_id,
-                                      UNIGD_PLOT_ID plot_id,
-                                      unigd_render_args render_args,
-                                      unigd_render_access* render_access)
+UNIGD_RENDER_HANDLE render_create(UNIGD_HANDLE ugd_handle, UNIGD_RENDERER_ID renderer_id,
+                                  UNIGD_PLOT_ID plot_id, unigd_render_args render_args,
+                                  unigd_render_access* render_access,
+                                  std::chrono::milliseconds wait, bool* busy)
 {
   render_access->buffer = nullptr;
   render_access->size = 0;
   try
   {
     const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-    auto handle = ugd->device->api_render(renderer_id, plot_id, render_args.width,
-                                          render_args.height, render_args.scale);
+    auto handle =
+        ugd->device->api_render(renderer_id, plot_id, render_args.width,
+                                render_args.height, render_args.scale, wait, busy);
     if (handle)
     {
       size_t buf_size;
@@ -174,6 +205,34 @@ UNIGD_RENDER_HANDLE api_render_create(UNIGD_HANDLE ugd_handle,
     render_access->size = 0;
   }
   return nullptr;
+}
+
+UNIGD_RENDER_HANDLE api_render_create(UNIGD_HANDLE ugd_handle,
+                                      UNIGD_RENDERER_ID renderer_id,
+                                      UNIGD_PLOT_ID plot_id,
+                                      unigd_render_args render_args,
+                                      unigd_render_access* render_access)
+{
+  bool busy = false;
+  return render_create(ugd_handle, renderer_id, plot_id, render_args, render_access,
+                       default_r_wait, &busy);
+}
+
+UNIGD_RENDER_HANDLE api_render_create_wait(UNIGD_HANDLE ugd_handle,
+                                           UNIGD_RENDERER_ID renderer_id,
+                                           UNIGD_PLOT_ID plot_id,
+                                           unigd_render_args render_args,
+                                           unigd_render_access* render_access,
+                                           uint32_t wait_ms, UNIGD_CALL_STATUS* status)
+{
+  bool busy = false;
+  auto handle = render_create(ugd_handle, renderer_id, plot_id, render_args,
+                              render_access, std::chrono::milliseconds(wait_ms), &busy);
+  if (status)
+  {
+    *status = call_status(handle != nullptr, busy);
+  }
+  return handle;
 }
 
 void api_render_destroy(UNIGD_RENDER_HANDLE handle)
@@ -294,6 +353,10 @@ int api_v1_create(unigd_api_v1** api_)
   api->renderers_destroy = api_renderers_destroy;
   api->renderers_find = api_renderers_find;
   api->renderers_find_destroy = api_renderers_find_destroy;
+
+  api->device_render_create_wait = api_render_create_wait;
+  api->device_plots_remove_wait = api_plots_remove_wait;
+  api->device_plots_clear_wait = api_plots_clear_wait;
 
   *api_ = api;
   return 0;

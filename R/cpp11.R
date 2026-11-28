@@ -60,6 +60,10 @@ unigd_test_call_start_ <- function(devnum, op, width, height) {
   invisible(.Call(`_unigd_unigd_test_call_start_`, devnum, op, width, height))
 }
 
+unigd_test_call_start_wait_ <- function(devnum, op, width, height, wait_ms, block_ms) {
+  .Call(`_unigd_unigd_test_call_start_wait_`, devnum, op, width, height, wait_ms, block_ms)
+}
+
 unigd_test_call_poll_ <- function(ms) {
   .Call(`_unigd_unigd_test_call_poll_`, ms)
 }

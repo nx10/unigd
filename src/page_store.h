@@ -66,6 +66,8 @@ class page_store
 
   ex::device_state state();
   void set_device_active(bool t_active);
+  // Changes the update ID, so clients refetch.
+  void touch();
 
   ex::find_results query(ex::plot_relative_t t_offset, ex::plot_index_t t_limit);
 

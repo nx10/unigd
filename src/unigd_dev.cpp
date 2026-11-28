@@ -250,6 +250,8 @@ class unigd_device::busy_scope
       : m_dev(t_dev), m_replaying(t_dev->replaying), m_target(t_dev->m_target)
   {
     s_busy_depth++;
+    const std::lock_guard<std::mutex> lock(m_dev->m_waits->mutex);
+    m_dev->m_busy_scopes++;
   }
 
   ~busy_scope()
@@ -260,6 +262,15 @@ class unigd_device::busy_scope
       m_dev->m_target = m_target;
     }
     s_busy_depth--;
+    bool idle;
+    {
+      const std::lock_guard<std::mutex> lock(m_dev->m_waits->mutex);
+      idle = --m_dev->m_busy_scopes == 0;
+    }
+    if (idle)
+    {
+      m_dev->m_waits->cv.notify_all();
+    }
   }
 
   void commit() { m_committed = true; }
@@ -318,7 +329,17 @@ void unigd_device::notify_if_pending()
 {
   if (m_notify_pending.exchange(false) && m_client)
   {
+    // Clients refetch plots when the update ID changes.
+    m_data_store->touch();
     m_client->state_change(m_client_data);
+  }
+}
+
+void unigd_device::on_skipped_task()
+{
+  if (!replay_in_progress() && !drawing_in_progress())
+  {
+    notify_if_pending();
   }
 }
 
@@ -1403,6 +1424,8 @@ struct task_result
 {
   explicit task_result(T t_value) : value(t_value) {}
 
+  bool started{false};    // the task began running t_fun
+  bool cancelled{false};  // the caller gave up before it started
   bool done{false};
   bool retry{false};
   T value;
@@ -1433,6 +1456,21 @@ class task_completion
   task_completion& operator=(task_completion&&) = delete;
 
   ~task_completion() { finish(m_fail, false); }
+
+  // Marks the task started, unless the caller has given up on it.
+  bool start()
+  {
+    {
+      const std::lock_guard<std::mutex> lock(m_waits->mutex);
+      if (m_result->cancelled)
+      {
+        return false;
+      }
+      m_result->started = true;
+    }
+    m_waits->cv.notify_all();
+    return true;
+  }
 
   void finish(T t_value, bool t_retry)
   {
@@ -1470,7 +1508,8 @@ std::experimental::optional<T> unigd_device::run_protected(F& t_fun, T t_fail)
 }
 
 template <typename T, typename F>
-T unigd_device::run_on_r_thread(F t_fun, T t_fail)
+T unigd_device::run_on_r_thread(F t_fun, T t_fail, std::chrono::milliseconds t_wait,
+                                bool* t_busy)
 {
   if (m_closing)
   {
@@ -1483,8 +1522,17 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
     return result ? *result : t_fail;
   }
 
-  // Give up on calls that stay deferred (e.g. a long drawing loop).
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  // Only the wait for an attempt to start is bounded: R may not process
+  // events for a long time (a long computation, or an event loop that does not
+  // run input handlers, like Rserve's). A started call runs to completion;
+  // giving up on it would waste the work, and the client would ask again.
+  const auto deadline = std::chrono::steady_clock::now() + t_wait;
+  const auto give_up = [&]()
+  {
+    m_notify_pending = true;
+    *t_busy = true;
+    return t_fail;
+  };
   for (;;)
   {
     auto result = std::make_shared<task_result<T>>(t_fail);
@@ -1503,6 +1551,12 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
             completion.finish(t_fail, false);
             return;
           }
+          if (!completion.start())
+          {
+            // The caller gave up because R was busy; R runs tasks again now.
+            dev->on_skipped_task();
+            return;
+          }
           const auto value = dev->run_protected(t_fun, t_fail);
           if (value)
           {
@@ -1515,8 +1569,14 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
         });
 
     // dev_close() wakes this up, so dev.off() can join this thread even while
-    // the task is still queued.
+    // the task is still queued or running.
     std::unique_lock<std::mutex> lock(m_waits->mutex);
+    if (!m_waits->cv.wait_until(
+            lock, deadline, [&] { return result->started || result->done || m_closing; }))
+    {
+      result->cancelled = true;
+      return give_up();
+    }
     m_waits->cv.wait(lock, [&] { return result->done || m_closing.load(); });
     if (!result->done)
     {
@@ -1526,7 +1586,8 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
     {
       return result->value;
     }
-    // The R thread was busy: queue the call again shortly.
+    // R can not run the call now (replay or drawing in progress): queue it
+    // again shortly.
     if (m_waits->cv.wait_for(lock, std::chrono::milliseconds(20),
                              [&] { return m_closing.load(); }))
     {
@@ -1534,13 +1595,13 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail)
     }
     if (std::chrono::steady_clock::now() >= deadline)
     {
-      m_notify_pending = true;
-      return t_fail;
+      return give_up();
     }
   }
 }
 
-bool unigd_device::api_remove(ex::plot_id_t t_id)
+bool unigd_device::api_remove(ex::plot_id_t t_id, std::chrono::milliseconds t_wait,
+                              bool* t_busy)
 {
   try
   {
@@ -1554,7 +1615,7 @@ bool unigd_device::api_remove(ex::plot_id_t t_id)
           const auto index = dev->resolve_plot_id(t_id);
           return index && dev->plt_remove(*index);
         },
-        false);
+        false, t_wait, t_busy);
   }
   catch (...)
   {
@@ -1562,7 +1623,7 @@ bool unigd_device::api_remove(ex::plot_id_t t_id)
   return false;
 }
 
-bool unigd_device::api_clear()
+bool unigd_device::api_clear(std::chrono::milliseconds t_wait, bool* t_busy)
 {
   try
   {
@@ -1575,7 +1636,7 @@ bool unigd_device::api_clear()
           }
           return dev->plt_clear();
         },
-        false);
+        false, t_wait, t_busy);
   }
   catch (...)
   {
@@ -1583,10 +1644,9 @@ bool unigd_device::api_clear()
   return false;
 }
 
-std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_renderer_id,
-                                                          ex::plot_id_t t_plot_id,
-                                                          double t_width, double t_height,
-                                                          double t_scale)
+std::unique_ptr<ex::render_data> unigd_device::api_render(
+    ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
+    double t_height, double t_scale, std::chrono::milliseconds t_wait, bool* t_busy)
 {
   try
   {
@@ -1605,47 +1665,71 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
     auto renderer =
         std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
 
-    const auto status =
-        (t_plot_id == ex::plot_id_newest)
-            ? m_data_store->render_if_size(-1, renderer->get(), t_scale,
-                                           {t_width, t_height})
-            : m_data_store->render_id_if_size(t_plot_id, renderer->get(), t_scale,
-                                              {t_width, t_height});
+    // A size of 0 renders the stored page at its stored size.
+    const auto render_stored = [&](gvertex<double> t_size)
+    {
+      return (t_plot_id == ex::plot_id_newest)
+                 ? m_data_store->render_if_size(-1, renderer->get(), t_scale, t_size)
+                 : m_data_store->render_id_if_size(t_plot_id, renderer->get(), t_scale,
+                                                   t_size);
+    };
+    const auto status = render_stored({t_width, t_height});
     // A failed render is not retried: a replay would fail the same way.
     if (status == page_store::render_status::failed)
     {
       return nullptr;
     }
-    if (status != page_store::render_status::rendered &&
-        !run_on_r_thread(
-            [renderer, t_plot_id, t_width, t_height,
-             t_scale](unigd_device* dev) -> std::experimental::optional<bool>
-            {
-              if (replay_in_progress())
-              {
-                return std::experimental::nullopt;
-              }
-              const auto index = dev->resolve_plot_id(t_plot_id);
-              if (!index)
-              {
-                return false;
-              }
-              if (dev->drawing_in_progress())
-              {
-                // Replaying now would reset graphics state (e.g. grid's
-                // viewport tree) under the running code. Serve the stored page
-                // at its current size and notify the client when the drawing
-                // has finished, so it asks again.
-                dev->m_notify_pending = true;
-                return dev->m_data_store->render(*index, renderer->get(), t_scale);
-              }
-              return dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
-            },
-            false))
+    if (status == page_store::render_status::rendered)
+    {
+      return std::move(*renderer);
+    }
+    bool busy = false;
+    const bool ok = run_on_r_thread(
+        [renderer, t_plot_id, t_width, t_height,
+         t_scale](unigd_device* dev) -> std::experimental::optional<bool>
+        {
+          if (replay_in_progress())
+          {
+            return std::experimental::nullopt;
+          }
+          const auto index = dev->resolve_plot_id(t_plot_id);
+          if (!index)
+          {
+            return false;
+          }
+          if (dev->drawing_in_progress())
+          {
+            // Replaying now would reset graphics state (e.g. grid's
+            // viewport tree) under the running code. Serve the stored page
+            // at its current size and notify the client when the drawing
+            // has finished, so it asks again.
+            dev->m_notify_pending = true;
+            return dev->m_data_store->render(*index, renderer->get(), t_scale);
+          }
+          return dev->plt_render(*index, t_width, t_height, renderer->get(), t_scale);
+        },
+        false, t_wait, &busy);
+    if (busy)
+    {
+      // Cancelled before it started, so the task never touches the renderer.
+      // A replay of this device in progress rewrites the stored page: wait for
+      // it to end, so the page is complete.
+      *t_busy = true;
+      {
+        std::unique_lock<std::mutex> lock(m_waits->mutex);
+        m_waits->cv.wait(lock, [&] { return m_busy_scopes == 0 || m_closing.load(); });
+      }
+      if (m_closing || render_stored({0, 0}) != page_store::render_status::rendered)
+      {
+        return nullptr;
+      }
+      return std::move(*renderer);
+    }
+    if (!ok)
     {
       return nullptr;
     }
-    // The task (if any) has finished with the renderer.
+    // The task has finished with the renderer.
     return std::move(*renderer);
   }
   catch (...)

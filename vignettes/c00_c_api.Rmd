@@ -13,7 +13,10 @@ viewers, web servers, or IDE integrations on top of `unigd`.
 
 The API has `extern "C"` linkage, so it can be used from both C and C++ client
 code. It is a versioned vtable (struct of function pointers) obtained at runtime
-through R's `R_GetCCallable` mechanism. All functions are thread-safe, so
+through R's `R_GetCCallable` mechanism. New functions are only ever appended to
+the struct, marked with the unigd version that added them. A client that uses
+them must require that version, e.g. `Imports: unigd (>= 0.2.0.9002)`, as the
+struct of an older unigd ends before them. All functions are thread-safe, so
 clients can call into `unigd` from background threads.
 
 The examples in this document use C++ for brevity, but the API itself is plain C.
@@ -361,6 +364,14 @@ Pass `(UNIGD_PLOT_ID)-1` as the plot ID to render the newest plot.
 `device_render_create` returns `NULL` if the plot ID does not exist, the
 renderer is unknown, rendering fails, or the device is closing.
 
+`device_render_create_wait` (unigd >= 0.2.0.9002) also reports why through a
+status: `UNIGD_CALL_OK`, `UNIGD_CALL_FAILED`, or `UNIGD_CALL_BUSY` when a
+re-render at the requested size needed R's main thread and R did not start it
+within `wait_ms`. A busy render still returns a handle with the stored plot at
+its stored size (`NULL` if there is none), so a viewer can show something.
+`device_plots_remove_wait` and `device_plots_clear_wait` return the same
+statuses. See [Thread safety](#thread-safety).
+
 The buffer holds the renderer's output format. For the `"json"` renderer,
 colors are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise, and
 non-finite numbers are `null` (see the `"json"` entry in the guide vignette).
@@ -434,21 +445,33 @@ error or C++ exception inside unigd is printed to the R console instead.
 Internally, `unigd` uses a shared mutex to synchronize access to the plot store.
 
 Rendering at a new size, removing and clearing plots need R's main thread. The
-calling thread waits until R processes the request (when R is idle or
-processes events). Once the device starts closing (before the client's `close`
-callback runs) these calls return `NULL` or `false` immediately, calls that are
-already waiting are released with the same result, and requests still queued
-for R's main thread are skipped when they run. A `close` callback may therefore
-join threads that are inside API calls.
+calling thread waits until R starts the request (when R is idle or processes
+events), then until it has finished. Only the first wait is bounded: R may not
+process events for a long time, for example during a long computation or in an
+event loop that runs no input handlers (such as Rserve's). If R has not started
+the request within the wait (1.5 seconds for `device_render_create`,
+`device_plots_remove` and `device_plots_clear`, `wait_ms` for their `_wait`
+variants), the call gives up: a render returns the stored plot at its stored
+size, a remove or clear fails, the `_wait` variants report `UNIGD_CALL_BUSY`,
+and the queued request is skipped when R gets to it. The client then receives a
+`state_change` with a new `upid` once R runs tasks again (or after the current
+top-level call), so it can ask again. A request that R has started always runs
+to completion, however long it takes.
+
+Once the device starts closing (before the client's `close` callback runs)
+these calls return `NULL` or `false` immediately, calls that are already
+waiting are released with the same result, and requests still queued for R's
+main thread are skipped when they run. A `close` callback may therefore join
+threads that are inside API calls.
 
 Requests that arrive while R is replaying, removing or clearing plots are
 queued again shortly instead of running nested. A remove or clear that arrives
 while R is drawing waits until the drawing has finished, and a render returns
 the stored plot at its current size, as replaying in the middle of drawing
 code would break it; the client then receives a `state_change` once R has
-finished, so it can ask again. Calls that are still deferred after 10 seconds
-fail. `state_change` is not called during replays, and clients may call the API
-from it on R's main thread.
+finished, so it can ask again. Calls that are still deferred when the wait is
+over give up as above. `state_change` is not called during replays, and
+clients may call the API from it on R's main thread.
 
 `device_destroy` may be called from any thread. If the handle holds the last
 reference to the device, the device is released on R's main thread.
@@ -489,12 +512,15 @@ threads, use appropriate synchronization.
 | `device_plots_find_destroy` | `void (UNIGD_FIND_HANDLE)` | Free find results |
 | `device_plots_remove` | `bool (UNIGD_HANDLE, UNIGD_PLOT_ID)` | Remove a plot |
 | `device_plots_clear` | `bool (UNIGD_HANDLE)` | Clear all plots |
+| `device_plots_remove_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, UNIGD_PLOT_ID, uint32_t wait_ms)` | Remove a plot, waiting at most `wait_ms` for R to start (unigd >= 0.2.0.9002) |
+| `device_plots_clear_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, uint32_t wait_ms)` | Clear all plots, waiting at most `wait_ms` for R to start (unigd >= 0.2.0.9002) |
 
 ### Rendering
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `device_render_create` | `UNIGD_RENDER_HANDLE (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *)` | Render a plot |
+| `device_render_create_wait` | `UNIGD_RENDER_HANDLE (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *, uint32_t wait_ms, UNIGD_CALL_STATUS *)` | Render a plot, waiting at most `wait_ms` for R to start a re-render (unigd >= 0.2.0.9002) |
 | `device_render_destroy` | `void (UNIGD_RENDER_HANDLE)` | Free render data |
 
 ### Renderers

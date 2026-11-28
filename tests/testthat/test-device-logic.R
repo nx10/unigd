@@ -258,3 +258,73 @@ test_that("C API calls that arrive during a replay are deferred, not nested", {
   expect_true(res$ok)
   expect_equal(ugd_state()$hsize, 0)
 })
+
+test_that("a render that R does not start in time returns the stored plot", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "busy_probe")
+  upid <- ugd_state()$upid
+
+  # R's main thread is busy in C code that processes no events (like a long
+  # computation) while the request waits.
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 300, 5000)
+  expect_true(blk$finished)
+  expect_gte(blk$seconds, 0.25)
+  expect_lt(blk$seconds, 2)
+
+  # The queued task is skipped once R runs it (on Windows R may already have
+  # done so), and the client is notified.
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "busy")
+  expect_true(res$ok)
+  expect_match(res$output, "busy_probe", fixed = TRUE)
+  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_equal(unigd_test_state_changes_(), blk$state_changes + 1)
+  expect_gt(ugd_state()$upid, upid)
+  expect_match(ugd_render(), 'width="400.00"', fixed = TRUE)
+  expect_match(ugd_render(width = 333, height = 222), 'width="333.00"', fixed = TRUE)
+})
+
+test_that("remove and clear that R does not start in time are not done", {
+  on.exit(unigd_test_call_finish_())
+  for (op in c("remove", "clear")) {
+    ugd()
+    d <- dev.cur()
+    plot.new()
+    plot.new()
+    blk <- unigd_test_call_start_wait_(d, op, 0, 0, 200, 5000)
+    expect_true(blk$finished)
+    expect_lt(blk$seconds, 2)
+    res <- unigd_test_call_finish_()
+    expect_equal(res$status, "busy")
+    expect_false(res$ok)
+    expect_equal(ugd_state()$hsize, 2)
+    dev.off(d)
+  }
+})
+
+test_that("a started call is waited for past the wait", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "slow_replay")
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) Sys.sleep(0.5),
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  unigd_test_call_start_wait_(d, "render", 333, 222, 100, 0)
+  expect_true(unigd_test_call_poll_(5000))
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "ok")
+  expect_gte(res$seconds, 0.5)
+  expect_match(res$output, 'width="333.00"', fixed = TRUE)
+})

@@ -73,6 +73,16 @@ extern "C"
         UNIGD_PLOT_ID *ids;
     };
 
+    // Result of the *_wait calls (unigd >= 0.2.0.9002).
+    typedef int32_t UNIGD_CALL_STATUS;
+    // Done.
+#define UNIGD_CALL_OK 0
+    // Failed (unknown plot or renderer, rendering failed, device closing).
+#define UNIGD_CALL_FAILED 1
+    // R's main thread did not start the call within the wait, so it was not
+    // done. The client gets a state_change once R runs tasks again.
+#define UNIGD_CALL_BUSY 2
+
     // unigd API access version 1
     struct unigd_api_v1
     {
@@ -141,6 +151,27 @@ extern "C"
 
         // Free memory of renderer lookup.
         void (*renderers_find_destroy)(UNIGD_RENDERERS_ENTRY_HANDLE);
+
+        // Members above: unigd 0.2.0. Members below: unigd >= 0.2.0.9002;
+        // clients must require that version (DESCRIPTION Imports) before
+        // using them. New members are only ever appended.
+
+        // Render a plot. A re-render at a new size needs R's main thread: wait
+        // at most wait_ms for it to start the call (a started call runs to
+        // completion). If it does not start in time, *status is
+        // UNIGD_CALL_BUSY and the handle holds the stored page at its stored
+        // size (NULL if there is none).
+        UNIGD_RENDER_HANDLE(*device_render_create_wait)
+        (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *,
+         uint32_t wait_ms, UNIGD_CALL_STATUS *status);
+
+        // Remove a plot from history. Waits at most wait_ms for R's main
+        // thread to start the call.
+        UNIGD_CALL_STATUS (*device_plots_remove_wait)(UNIGD_HANDLE, UNIGD_PLOT_ID, uint32_t wait_ms);
+
+        // Clear plot history. Waits at most wait_ms for R's main thread to
+        // start the call.
+        UNIGD_CALL_STATUS (*device_plots_clear_wait)(UNIGD_HANDLE, uint32_t wait_ms);
     };
 
 #ifdef __cplusplus

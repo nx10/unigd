@@ -271,6 +271,12 @@ unigd_device_state page_store::state()
   return {m_upid, static_cast<ex::plot_index_t>(m_pages.size()), m_device_active};
 }
 
+void page_store::touch()
+{
+  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
+  m_inc_upid();
+}
+
 void page_store::set_device_active(bool t_active)
 {
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
