@@ -218,7 +218,8 @@ void RendererSVG::page(const Page& t_page)
   }
   fmt::format_to(std::back_inserter(os),
                  "</defs>\n"
-                 R""(<rect width="100%" height="100%" style="stroke: none;)"");
+                 R""(<rect width="{:.2f}" height="{:.2f}" style="stroke: none;)"",
+                 t_page.size.x, t_page.size.y);
 
   css_fill_or_none(os, t_page.fill);
 
@@ -588,9 +589,10 @@ void RendererSVGPortable::page(const Page& t_page)
   fmt::format_to(std::back_inserter(os), "</defs>\n");
   fmt::format_to(
       std::back_inserter(os),
-      R""(<rect width="100%" height="100%" stroke="none" fill="#{:02X}{:02X}{:02X}"/>)""
+      R""(<rect width="{:.2f}" height="{:.2f}" stroke="none" fill="#{:02X}{:02X}{:02X}"/>)""
       "\n",
-      color::red(t_page.fill), color::green(t_page.fill), color::blue(t_page.fill));
+      t_page.size.x, t_page.size.y, color::red(t_page.fill), color::green(t_page.fill),
+      color::blue(t_page.fill));
 
   clip_id_t last_id = t_page.cps.front().id;
   fmt::format_to(std::back_inserter(os),

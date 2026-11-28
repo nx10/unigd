@@ -22,3 +22,16 @@ test_that("boxplot returns valid SVG", {
 #  dev.off()
 #  expect_true(grepl(testcss, svg, fixed = TRUE))
 #})
+test_that("background rect uses absolute page size (#51)", {
+  for (fmt in c("svg", "svgp")) {
+    for (zoom in c(1, 2)) {
+      x <- xml2::read_xml(ugd_render_inline(plot.new(),
+        width = 400, height = 300, zoom = zoom, as = fmt
+      ))
+      vb <- as.numeric(strsplit(xml2::xml_attr(x, "viewBox"), " ")[[1]])
+      bg <- xml2::xml_find_first(x, "./d1:rect")
+      expect_equal(as.numeric(xml2::xml_attr(bg, "width")), vb[3])
+      expect_equal(as.numeric(xml2::xml_attr(bg, "height")), vb[4])
+    }
+  }
+})
