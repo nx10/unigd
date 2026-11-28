@@ -89,7 +89,9 @@ jobs:
           - {name: 'Windows, no pkg-config (Rtools45)', os: windows-latest, cairo: true, tiff: true,
              pkg-config: nonexistent-pkg-config, log-grep: 'built-in library list'}
           - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
-          - {name: 'Windows, R 4.2 (Rtools42)', os: windows-latest, r: '4.2', cairo: true, tiff: true}
+          # R 4.2 defaults to C++14, but unigd uses std::string_view (C++17).
+          - {name: 'Windows, R 4.2 (Rtools42)', os: windows-latest, r: '4.2', cairo: true, tiff: true,
+             cxx17: true, log-grep: 'built-in library list'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -150,6 +152,13 @@ jobs:
             if [ -e "$f" ]; then sudo mv "$f" "$f.hidden"; fi
           done
           if command -v pkg-config; then exit 1; fi
+
+      - name: Compile as C++17
+        if: matrix.config.cxx17
+        run: |
+          f=$(cygpath -m "$HOME/Makevars.user")
+          echo 'CXX = $(CXX17) $(CXX17STD)' > "$f"
+          echo "R_MAKEVARS_USER=$f" >> "$GITHUB_ENV"
 
       - name: Show toolchain
         run: |
