@@ -57,6 +57,7 @@
 using namespace unigd;
 using namespace unigd::renderers;
 using clk = std::chrono::steady_clock;
+using DcList = decltype(Page::dcs);
 
 namespace
 {
@@ -77,7 +78,7 @@ Page& last_page(int devnum)
   {
     cpp11::stop("no pages");
   }
-  return pages.back();
+  return *pages.back();
 }
 
 bool same_line(const LineInfo& a, const LineInfo& b)
@@ -415,7 +416,7 @@ struct NoopVisitor : public draw_call_visitor
 }
 
 // Synthetic: build and destroy n circles with the current representation
-// (unique_ptr per primitive, buffer then page insert as in dev_mode) versus a
+// (shared_ptr per primitive, buffer then page insert as in dev_mode) versus a
 // structure-of-arrays batch (float x/y, one shared style).
 [[cpp11::register]] cpp11::writable::doubles perf_alloc_(int n)
 {
@@ -432,10 +433,10 @@ struct NoopVisitor : public draw_call_visitor
 
   auto t0 = clk::now();
   {
-    std::vector<std::unique_ptr<DrawCall>> buf;
+    std::vector<std::shared_ptr<DrawCall>> buf;
     for (int i = 0; i < n; ++i)
     {
-      buf.emplace_back(std::make_unique<Circle>(LineInfo(li), 0, gvertex<double>{x[i], y[i]},
+      buf.emplace_back(std::make_shared<Circle>(LineInfo(li), 0, gvertex<double>{x[i], y[i]},
                                                 2.7));
     }
     Page page(0, {720, 576});
@@ -506,7 +507,7 @@ struct NoopVisitor : public draw_call_visitor
     fmt::memory_buffer os;
     auto t0 = clk::now();
     svg_variant(page, os,
-                [&](fmt::memory_buffer& o, const std::vector<std::unique_ptr<DrawCall>>& dcs,
+                [&](fmt::memory_buffer& o, const DcList& dcs,
                     std::size_t i, std::size_t j)
                 {
                   ++runs;
@@ -531,7 +532,7 @@ struct NoopVisitor : public draw_call_visitor
     double prun = 0;
     auto t0 = clk::now();
     svg_variant(page, os,
-                [&](fmt::memory_buffer& o, const std::vector<std::unique_ptr<DrawCall>>& dcs,
+                [&](fmt::memory_buffer& o, const DcList& dcs,
                     std::size_t i, std::size_t j)
                 {
                   ++prun;
@@ -639,7 +640,7 @@ struct NoopVisitor : public draw_call_visitor
     p.begin(w, h);
     auto t0 = clk::now();
     loop(
-        [&](const std::vector<std::unique_ptr<DrawCall>>& dcs, std::size_t i, std::size_t j)
+        [&](const DcList& dcs, std::size_t i, std::size_t j)
         {
           const Circle* c = as_circle(dcs[i].get());
           const double r = c->radius > 0.5 ? c->radius : 0.5;
@@ -672,7 +673,7 @@ struct NoopVisitor : public draw_call_visitor
     p.begin(w, h);
     auto t0 = clk::now();
     loop(
-        [&](const std::vector<std::unique_ptr<DrawCall>>& dcs, std::size_t i, std::size_t j)
+        [&](const DcList& dcs, std::size_t i, std::size_t j)
         {
           Stamp st = make_stamp(as_circle(dcs[i].get()));
           for (std::size_t k = i; k < j; ++k)
@@ -691,7 +692,7 @@ struct NoopVisitor : public draw_call_visitor
     p.begin(w, h);
     auto t0 = clk::now();
     loop(
-        [&](const std::vector<std::unique_ptr<DrawCall>>& dcs, std::size_t i, std::size_t j)
+        [&](const DcList& dcs, std::size_t i, std::size_t j)
         {
           Stamp st = make_stamp(as_circle(dcs[i].get()));
           const Clip& cp = *std::find_if(page.cps.begin(), page.cps.end(),
