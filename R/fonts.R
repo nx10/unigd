@@ -108,3 +108,42 @@ glyph_ids <- function(chars, path, index) {
     error = function(e) NULL
   )
 }
+
+# CSS rules for `web_fonts`, as 'svglite' writes them.
+#' @importFrom systemfonts fonts_as_import
+validate_web_fonts <- function(web_fonts) {
+  css <- lapply(web_fonts, function(font) {
+    if (!is_scalar_character(font) || is.na(font)) {
+      stop(
+        "`web_fonts` must contain strings or `svglite::font_face()` objects",
+        call. = FALSE
+      )
+    }
+    if (grepl("^\\s*@(import|font-face)", font)) {
+      return(font)
+    }
+    if (grepl("^(https?://|data:)", font)) {
+      return(paste0("    @import url(\"", css_string(font), "\");"))
+    }
+    if (grepl("^\\s*<link", font)) {
+      warning(
+        "Web fonts should not be specified as link tags. ",
+        "Use either `@import` or a bare URL",
+        call. = FALSE
+      )
+      return(NULL)
+    }
+    import <- fonts_as_import(font, type = "import")
+    if (length(import) > 0) paste0("    ", import)
+  })
+  css <- unlist(css)
+  # @import rules must precede all other rules
+  is_import <- grepl("^\\s*@import", css)
+  paste0(c(css[is_import], css[!is_import]), collapse = "\n")
+}
+
+# Contents of a double quoted CSS string.
+css_string <- function(x) {
+  x <- gsub("([\\\\\"])", "\\\\\\1", x, perl = TRUE)
+  gsub("[\n\r\f]", "\\\\a ", x, perl = TRUE)
+}

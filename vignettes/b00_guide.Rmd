@@ -202,6 +202,43 @@ to capture its ID.
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
   are written as `null`.
 
+### Web fonts
+
+SVGs name their fonts but do not contain them, so a viewer that does not have
+a font shows the text in a fallback font. This happens for example when R runs
+on a server and the SVG is viewed in a browser on another computer. The
+`web_fonts` argument of `ugd()` adds web fonts to the SVG, like the argument of
+the same name in 'svglite':
+
+```r
+ugd(
+  system_fonts = list(sans = "Roboto"),
+  web_fonts = "https://fonts.googleapis.com/css2?family=Roboto"
+)
+```
+
+Each element of `web_fonts` can be a URL for an `@import` (as above), an
+`@import` or `@font-face` rule, a `svglite::font_face()` object, or a font
+family name, which `systemfonts::fonts_as_import()` turns into an import. The
+SVG names the font that R measured the text with, so a web font is only used if
+it has that family name. The font must therefore also be available to R
+(installed, or registered with `systemfonts::register_font()`) and selected as
+usual, here with `system_fonts`.
+
+Browsers load fonts from URLs only when the SVG is opened as a document or
+inlined into an HTML page, not when it is shown as an image (`<img>` or a CSS
+background). Fonts embedded in the SVG work in all of these, at the cost of
+adding the font file to every SVG. With `repositories = NULL`,
+`systemfonts::fonts_as_import()` embeds a font that is available to R:
+
+```r
+ugd(web_fonts = systemfonts::fonts_as_import("DejaVu Sans", repositories = NULL))
+```
+
+Only the `svg` and `svgz` renderers write web fonts. The portable renderers
+(`svgp` and `svgzp`) are meant to be embedded in HTML documents and have no
+style block, so load the fonts in the HTML document instead.
+
 ## Performance considerations
 
 > For most applications, readability should be prioritized over performance.

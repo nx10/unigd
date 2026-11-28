@@ -11,7 +11,8 @@ ugd(
   pointsize = getOption("unigd.pointsize", 12),
   system_fonts = getOption("unigd.system_fonts", list()),
   user_fonts = getOption("unigd.user_fonts", list()),
-  reset_par = getOption("unigd.reset_par", FALSE)
+  reset_par = getOption("unigd.reset_par", FALSE),
+  web_fonts = getOption("unigd.web_fonts", list())
 )
 }
 \arguments{
@@ -40,6 +41,16 @@ font file.}
 \item{reset_par}{If set to \code{TRUE}, global graphics parameters will be saved
 on device start and reset every time \code{\link[=ugd_clear]{ugd_clear()}} is called (see
 \code{\link[graphics:par]{graphics::par()}}).}
+
+\item{web_fonts}{Web fonts to use in the SVG output, as in 'svglite'.
+Viewers of the SVG do not need these fonts installed. The fonts still
+need to be available in R for text measurement (see \code{system_fonts} and
+\code{user_fonts}). A list or character vector where each element is a
+\code{svglite::font_face()} object, an \verb{@import} or \verb{@font-face} rule, a URL
+for an \verb{@import} directive (e.g. to Google Fonts), or a font family name,
+which is converted to an import with \code{\link[systemfonts:fonts_as_import]{systemfonts::fonts_as_import()}}.
+Only the \code{svg} and \code{svgz} renderers write them, the portable renderers
+(\code{svgp}, \code{svgzp}) have no style block. See \code{vignette("b00_guide")}.}
 }
 \value{
 No return value, called to initialize graphics device.

@@ -93,8 +93,6 @@ class page_store
 
   ex::find_results query(ex::plot_relative_t t_offset, ex::plot_index_t t_limit);
 
-  void extra_css(std::experimental::optional<std::string> t_extra_css);
-
  private:
   std::shared_timed_mutex m_store_mutex;
 
@@ -112,8 +110,6 @@ class page_store
   std::experimental::optional<staged_page> m_staged{};
   int m_upid = 0;
   bool m_device_active = true;
-
-  std::experimental::optional<std::string> m_extra_css{};
 
   void m_inc_upid();
 

@@ -415,10 +415,4 @@ ex::find_results page_store::query(ex::plot_relative_t t_offset, ex::plot_id_t t
   return {{m_upid, static_cast<ex::plot_index_t>(m_pages.size()), m_device_active}, res};
 }
 
-void page_store::extra_css(std::experimental::optional<std::string> t_extra_css)
-{
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  m_extra_css = t_extra_css;
-}
-
 }  // namespace unigd

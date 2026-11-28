@@ -26,6 +26,15 @@
 #' @param reset_par If set to `TRUE`, global graphics parameters will be saved
 #'   on device start and reset every time [ugd_clear()] is called (see
 #'   [graphics::par()]).
+#' @param web_fonts Web fonts to use in the SVG output, as in 'svglite'.
+#'   Viewers of the SVG do not need these fonts installed. The fonts still
+#'   need to be available in R for text measurement (see `system_fonts` and
+#'   `user_fonts`). A list or character vector where each element is a
+#'   `svglite::font_face()` object, an `@import` or `@font-face` rule, a URL
+#'   for an `@import` directive (e.g. to Google Fonts), or a font family name,
+#'   which is converted to an import with [systemfonts::fonts_as_import()].
+#'   Only the `svg` and `svgz` renderers write them, the portable renderers
+#'   (`svgp`, `svgzp`) have no style block. See `vignette("b00_guide")`.
 #'
 #' @return No return value, called to initialize graphics device.
 #'
@@ -50,14 +59,16 @@ ugd <-
            pointsize = getOption("unigd.pointsize", 12),
            system_fonts = getOption("unigd.system_fonts", list()),
            user_fonts = getOption("unigd.user_fonts", list()),
-           reset_par = getOption("unigd.reset_par", FALSE)) {
+           reset_par = getOption("unigd.reset_par", FALSE),
+           web_fonts = getOption("unigd.web_fonts", list())) {
 
     aliases <- validate_aliases(system_fonts, user_fonts)
+    web_fonts <- validate_web_fonts(web_fonts)
 
     invisible(unigd_ugd_(
       bg, width, height,
       pointsize, aliases,
-      reset_par
+      reset_par, web_fonts
     ))
   }
 

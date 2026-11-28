@@ -28,7 +28,9 @@ class render_target : public ex::render_data
   bool m_ok{true};
 };
 
-using renderer_gen = std::function<std::unique_ptr<render_target>()>;
+// t_extra_css: CSS for the style block of renderers that have one (svg, svgz).
+using renderer_gen =
+    std::function<std::unique_ptr<render_target>(const std::string& t_extra_css)>;
 
 struct renderer_map_entry
 {
