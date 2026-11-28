@@ -53,7 +53,8 @@ class page_store
 
   // A replay rewrites a page into a new page that replaces the stored one
   // when it is complete, so renders never see it half rebuilt. Writes to that
-  // page go to the new page meanwhile. R thread only, one at a time.
+  // page go to the new page meanwhile. R thread only, one at a time (a
+  // second one throws std::logic_error).
   class rewrite_scope
   {
    public:
@@ -74,14 +75,13 @@ class page_store
   void clear(ex::plot_relative_t t_index, bool t_silent);
   bool remove(ex::plot_relative_t t_index, bool t_silent);
   bool remove_all();
-  void resize(ex::plot_relative_t t_index, gvertex<double> t_size);
   gvertex<double> size(ex::plot_relative_t t_index);
 
   void fill(ex::plot_relative_t t_index, color_t t_fill);
-  void add_dc(ex::plot_relative_t t_index, std::unique_ptr<renderers::DrawCall>&& t_dc,
+  void add_dc(ex::plot_relative_t t_index, std::shared_ptr<renderers::DrawCall>&& t_dc,
               bool t_silent);
   void add_dc(ex::plot_relative_t t_index,
-              std::vector<std::unique_ptr<renderers::DrawCall>>&& t_dcs, bool t_silent);
+              std::vector<std::shared_ptr<renderers::DrawCall>>&& t_dcs, bool t_silent);
   void clip(ex::plot_relative_t t_index, grect<double> t_rect);
 
   ex::device_state state();
@@ -118,8 +118,9 @@ class page_store
   inline bool m_valid_index(ex::plot_relative_t t_index);
   inline size_t m_index_to_pos(ex::plot_relative_t t_index);
   std::experimental::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
-  // The page writes go to. Lock held.
-  renderers::Page& m_writable(std::size_t t_pos);
+  // Runs t_fun on the page writes to t_index go to. R thread only.
+  template <typename F>
+  void m_write(ex::plot_relative_t t_index, F&& t_fun);
   static render_status m_render_if_size(const renderers::Page& t_page,
                                         renderers::render_target* t_renderer,
                                         double t_scale, gvertex<double> t_target_size);

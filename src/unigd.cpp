@@ -139,11 +139,22 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
 namespace
 {
+// Nested replays (e.g. from plotting code that a replay runs) would rewrite
+// pages under the running one.
+[[noreturn]] void stop_replaying()
+{
+  cpp11::stop("A unigd plot is being replayed, removed or cleared. Try again after it.");
+}
+
 std::unique_ptr<unigd::renderers::render_target> render_page(
     int devnum, int page, double width, double height, double zoom,
     const std::string& renderer_id, unigd::renderers::renderer_map_entry* ren)
 {
   auto dev = validate_unigddev(devnum);
+  if ((width >= 0 || height >= 0) && unigd::unigd_device::replay_in_progress())
+  {
+    stop_replaying();
+  }
 
   if (width < 0 || height < 0)
   {
@@ -306,6 +317,10 @@ void remove_file(const std::string& t_path)
 [[cpp11::register]] bool unigd_remove_(int devnum, int page)
 {
   auto dev = validate_unigddev(devnum);
+  if (unigd::unigd_device::replay_in_progress())
+  {
+    stop_replaying();
+  }
   return dev->plt_remove(page);
 }
 
@@ -316,6 +331,10 @@ void remove_file(const std::string& t_path)
   if (page == -1)
   {
     cpp11::stop("Not a valid plot ID.");
+  }
+  if (unigd::unigd_device::replay_in_progress())
+  {
+    stop_replaying();
   }
 
   return dev->plt_remove(page);
@@ -349,6 +368,10 @@ void remove_file(const std::string& t_path)
 [[cpp11::register]] bool unigd_clear_(int devnum)
 {
   auto dev = validate_unigddev(devnum);
+  if (unigd::unigd_device::replay_in_progress())
+  {
+    stop_replaying();
+  }
   return dev->plt_clear();
 }
 

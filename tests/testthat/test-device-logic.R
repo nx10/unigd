@@ -384,6 +384,8 @@ test_that("renders from the page store see the last complete page during a repla
       # gets the previous, complete page without waiting for the replay.
       unigd_test_call_start_wait_(d, "render", 400, 300, 200, 0)
       Sys.sleep(0.6)
+      # Finished while the replay is still running.
+      st$done_in_replay <- unigd_test_call_poll_(0)
     },
     list(st = st, d = d),
     getNamespace("unigd")
@@ -391,12 +393,35 @@ test_that("renders from the page store see the last complete page during a repla
   st$armed <- TRUE
   expect_match(ugd_render(width = 300, height = 200), 'width="300.00"', fixed = TRUE)
   res <- unigd_test_call_finish_()
+  expect_true(st$done_in_replay)
   expect_equal(res$status, "ok")
-  expect_lt(res$seconds, 0.5)
   expect_match(res$output, "replay_snapshot", fixed = TRUE)
   expect_match(res$output, 'width="400.00"', fixed = TRUE)
 })
 
 test_that("the API revision is read from info()", {
   expect_equal(unigd_test_api_revision_(), 1L)
+})
+
+test_that("replaying, removing or clearing from code a replay runs is an error", {
+  ugd(width = 400, height = 300)
+  on.exit(dev.off())
+  plot.new()
+  st <- new.env()
+  st$armed <- FALSE
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$armed <- FALSE
+      st$render <- tryCatch(ugd_render(width = 200, height = 100),
+                            error = conditionMessage)
+      st$clear <- tryCatch(ugd_clear(), error = conditionMessage)
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  st$armed <- TRUE
+  ugd_render(width = 300, height = 200)
+  expect_match(st$render, "being replayed", fixed = TRUE)
+  expect_match(st$clear, "being replayed", fixed = TRUE)
+  expect_equal(ugd_state()$hsize, 1)
 })

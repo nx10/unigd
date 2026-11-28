@@ -265,16 +265,12 @@ class unigd_device : public generic_dev<unigd_device>
   class scoped_select;
   class busy_scope;
 
-  void put(std::unique_ptr<renderers::DrawCall>&& t_dc);
+  void put(std::shared_ptr<renderers::DrawCall>&& t_dc);
   void flush_dc_buffer(bool t_silent);
 
   // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
   std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
 
-  // Run t_fun(device) on the R thread and wait for the result, or return
-  // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
-  // can not run now; the call is then queued again shortly. With t_wait, if
-  // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   // Bounded wait of a *_wait call: until t_deadline; t_queue false (a wait of
   // 0) queues no task at all.
   struct r_wait
@@ -283,6 +279,10 @@ class unigd_device : public generic_dev<unigd_device>
     bool queue;
   };
 
+  // Run t_fun(device) on the R thread and wait for the result, or return
+  // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
+  // can not run now; the call is then queued again shortly. With t_wait, if
+  // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   template <typename T, typename F>
   T run_on_r_thread(F t_fun, T t_fail, std::experimental::optional<r_wait> t_wait,
                     bool* t_busy);
@@ -337,7 +337,7 @@ class unigd_device : public generic_dev<unigd_device>
 
   LastWidth m_last_width{nullptr, 0, {}, {}, 0};
 
-  std::vector<std::unique_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
+  std::vector<std::shared_ptr<unigd::renderers::DrawCall>> m_dc_buffer{};
 };
 
 }  // namespace unigd

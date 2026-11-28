@@ -1128,7 +1128,7 @@ inline color_t gc_fill(pGEcontext gc)
 void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
                             pDevDesc dd)
 {
-  put(std::make_unique<renderers::Line>(gc_lineinfo(gc), gvertex<double>{x1, y1},
+  put(std::make_shared<renderers::Line>(gc_lineinfo(gc), gvertex<double>{x1, y1},
                                         gvertex<double>{x2, y2}));
 }
 
@@ -1150,7 +1150,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
     font_runs.push_back({run.begin, run.end, std::move(run.font.family)});
   }
 
-  put(std::make_unique<renderers::Text>(
+  put(std::make_shared<renderers::Text>(
       gc->col, gvertex<double>{x, y}, std::move(s), rot, hadj,
       renderers::TextInfo{font.weight, font.features_css, font.name, gc->cex * gc->ps,
                           is_italic(gc->fontface), width, font.generic,
@@ -1160,13 +1160,13 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
                             pDevDesc dd)
 {
-  put(std::make_unique<renderers::Rect>(gc_lineinfo(gc), gc_fill(gc),
+  put(std::make_shared<renderers::Rect>(gc_lineinfo(gc), gc_fill(gc),
                                         normalize_rect(x0, y0, x1, y1)));
 }
 
 void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd)
 {
-  put(std::make_unique<renderers::Circle>(gc_lineinfo(gc), gc_fill(gc),
+  put(std::make_shared<renderers::Circle>(gc_lineinfo(gc), gc_fill(gc),
                                           gvertex<double>{x, y}, r));
 }
 
@@ -1177,7 +1177,7 @@ void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevD
   {
     points[i] = {x[i], y[i]};
   }
-  put(std::make_unique<renderers::Polygon>(gc_lineinfo(gc), gc_fill(gc),
+  put(std::make_shared<renderers::Polygon>(gc_lineinfo(gc), gc_fill(gc),
                                            std::move(points)));
 }
 
@@ -1188,7 +1188,7 @@ void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDev
   {
     points[i] = {x[i], y[i]};
   }
-  put(std::make_unique<renderers::Polyline>(gc_lineinfo(gc), std::move(points)));
+  put(std::make_shared<renderers::Polyline>(gc_lineinfo(gc), std::move(points)));
 }
 
 void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
@@ -1206,7 +1206,7 @@ void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean
     points[i] = {x[i], y[i]};
   }
 
-  put(std::make_unique<renderers::Path>(gc_lineinfo(gc), gc_fill(gc), std::move(points),
+  put(std::make_shared<renderers::Path>(gc_lineinfo(gc), gc_fill(gc), std::move(points),
                                         std::move(vnper), winding));
 }
 
@@ -1218,14 +1218,14 @@ void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, doub
   const double abs_width = std::fabs(width);
 
   std::vector<unsigned int> vraster(raster, raster + (w * h));
-  put(std::make_unique<renderers::Raster>(
+  put(std::make_shared<renderers::Raster>(
       std::move(vraster), gvertex<int>{w, h},
       grect<double>{x, y - abs_height, abs_width, abs_height}, rot, interpolate));
 }
 
 // OTHER
 
-void unigd_device::put(std::unique_ptr<renderers::DrawCall>&& t_dc)
+void unigd_device::put(std::shared_ptr<renderers::DrawCall>&& t_dc)
 {
   if (m_target.is_void())
   {
@@ -1238,7 +1238,7 @@ void unigd_device::put(std::unique_ptr<renderers::DrawCall>&& t_dc)
 void unigd_device::flush_dc_buffer(bool t_silent)
 {
   m_data_store->add_dc(m_target.get_index(), std::move(m_dc_buffer), t_silent);
-  m_dc_buffer = std::vector<std::unique_ptr<unigd::renderers::DrawCall>>();
+  m_dc_buffer = std::vector<std::shared_ptr<unigd::renderers::DrawCall>>();
 }
 
 // index must be a normalized (absolute) page index.
@@ -1263,12 +1263,13 @@ void unigd_device::plt_prerender(int index, double width, double height)
   replaying = true;
   // Draws into a new page at the new size; renders see the old one meanwhile.
   page_store::rewrite_scope rewrite(*m_data_store, index, {width, height});
+  bool replayed;
   if (index == m_target.get_newest_index())
   {
     m_target.set_index(index);
     debug_print("    -> open page. target_index=%i\n", m_target.get_index());
     resize_device_to_page(dd);
-    PlotHistory::replay_current(dd);  // replay active page
+    replayed = PlotHistory::replay_current(dd);  // replay active page
   }
   else
   {
@@ -1277,14 +1278,18 @@ void unigd_device::plt_prerender(int index, double width, double height)
 
     m_target.set_index(index);
     resize_device_to_page(dd);
-    m_history.play(m_target.get_index(), dd);
+    replayed = m_history.play(m_target.get_index(), dd);
     m_target.set_void();
     resize_device_to_page(dd);
     m_history.play(m_target.get_newest_index(), dd);  // recreate previous state
     m_target.set_index(
         m_target.get_newest_index());  // set target to open page for new draw calls
   }
-  rewrite.commit();
+  // A failed replay keeps the previous page.
+  if (replayed)
+  {
+    rewrite.commit();
+  }
   busy.commit();
   select.restore();
 }
@@ -1380,8 +1385,11 @@ bool unigd_device::plt_remove(int index)
       page_store::rewrite_scope rewrite(*m_data_store, newest - 1,
                                         m_data_store->size(newest - 1));
       resize_device_to_page(dd);
-      m_history.play(newest - 1, dd);  // recreate state of the element before last
-      rewrite.commit();
+      // recreate state of the element before last
+      if (m_history.play(newest - 1, dd))
+      {
+        rewrite.commit();
+      }
       select.restore();
     }
   }
@@ -1585,11 +1593,6 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail,
   {
     return t_fail;
   }
-  if (t_wait && !t_wait->queue)
-  {
-    *t_busy = true;
-    return t_fail;
-  }
   if (async::is_r_thread())
   {
     // Can not wait for ourselves: give up if the task can not run now.
@@ -1604,6 +1607,11 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail,
       return t_fail;
     }
     return *result;
+  }
+  if (t_wait && !t_wait->queue)
+  {
+    *t_busy = true;
+    return t_fail;
   }
 
   // With t_wait, only the wait for an attempt to start is bounded: R may not

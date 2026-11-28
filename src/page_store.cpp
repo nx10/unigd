@@ -1,8 +1,10 @@
 
 #include "page_store.h"
 
+#include <atomic>
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 
 #include "unigd_commons.h"
 
@@ -46,52 +48,108 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
   return static_cast<ex::plot_index_t>(m_pages.size() - 1);
 }
 
-void page_store::add_dc(ex::plot_relative_t t_index,
-                        std::unique_ptr<renderers::DrawCall>&& t_dc, bool t_silent)
+// Writes go to the new page of a rewrite, to the stored page in place if no
+// render holds it, or else to a copy that replaces it. The copy shares the
+// draw calls and is made outside the lock; only the R thread writes, so the
+// page does not change meanwhile.
+template <typename F>
+void page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
 {
+  std::shared_ptr<renderers::Page> shared;
+  {
+    const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
+    if (!m_valid_index(t_index))
+    {
+      return;
+    }
+    const auto pos = m_index_to_pos(t_index);
+    if (m_staged && m_staged->pos == pos)
+    {
+      t_fun(*m_staged->page);
+      return;
+    }
+    auto& page = m_pages[pos];
+    if (page.use_count() == 1)
+    {
+      // use_count() is a relaxed load. Renders drop their reference with a
+      // release decrement; this fence orders their reads of the page before
+      // the writes below.
+      std::atomic_thread_fence(std::memory_order_acquire);
+      t_fun(*page);
+      return;
+    }
+    shared = page;
+  }
+  auto copy = std::make_shared<renderers::Page>(shared->clone());
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
   if (!m_valid_index(t_index))
   {
     return;
   }
-  auto index = m_index_to_pos(t_index);
-  m_writable(index).put(std::move(t_dc));
+  auto& page = m_pages[m_index_to_pos(t_index)];
+  if (page == shared)
+  {
+    page = std::move(copy);
+  }
+  else
+  {
+    // Not expected (single writer): copy what is there now.
+    page = std::make_shared<renderers::Page>(page->clone());
+  }
+  t_fun(*page);
+}
+
+void page_store::add_dc(ex::plot_relative_t t_index,
+                        std::shared_ptr<renderers::DrawCall>&& t_dc, bool t_silent)
+{
+  m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dc)); });
   if (!t_silent)
   {
-    m_inc_upid();
+    touch();
   }
 }
 
 void page_store::add_dc(ex::plot_relative_t t_index,
-                        std::vector<std::unique_ptr<renderers::DrawCall>>&& t_dcs,
+                        std::vector<std::shared_ptr<renderers::DrawCall>>&& t_dcs,
                         bool t_silent)
 {
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  if (!m_valid_index(t_index))
-  {
-    return;
-  }
-  auto index = m_index_to_pos(t_index);
-
-  m_writable(index).put(std::move(t_dcs));
+  m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dcs)); });
   if (!t_silent)
   {
-    m_inc_upid();
+    touch();
   }
 }
 
 void page_store::clear(ex::plot_relative_t t_index, bool t_silent)
 {
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  if (!m_valid_index(t_index))
   {
-    return;
-  }
-  auto index = m_index_to_pos(t_index);
-  m_writable(index).clear();
-  if (!t_silent)
-  {
-    m_inc_upid();
+    const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
+    if (!m_valid_index(t_index))
+    {
+      return;
+    }
+    const auto pos = m_index_to_pos(t_index);
+    if (m_staged && m_staged->pos == pos)
+    {
+      m_staged->page->clear();
+    }
+    else if (m_pages[pos].use_count() == 1)
+    {
+      std::atomic_thread_fence(std::memory_order_acquire);  // see m_write()
+      m_pages[pos]->clear();
+    }
+    else
+    {
+      // A render holds it: start a fresh page instead of copying.
+      const auto& old = m_pages[pos];
+      auto fresh = std::make_shared<renderers::Page>(old->id, old->size);
+      fresh->fill = old->fill;
+      m_pages[pos] = std::move(fresh);
+    }
+    if (!t_silent)
+    {
+      m_inc_upid();
+    }
   }
 }
 
@@ -144,26 +202,7 @@ bool page_store::remove_all()
 
 void page_store::fill(ex::plot_relative_t t_index, color_t t_fill)
 {
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  if (!m_valid_index(t_index))
-  {
-    return;
-  }
-  auto index = m_index_to_pos(t_index);
-  m_writable(index).fill = t_fill;
-}
-
-void page_store::resize(ex::plot_relative_t t_index, gvertex<double> t_size)
-{
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  if (!m_valid_index(t_index))
-  {
-    return;
-  }
-  auto index = m_index_to_pos(t_index);
-  auto& page = m_writable(index);
-  page.size = t_size;
-  page.clear();
+  m_write(t_index, [&](renderers::Page& t_page) { t_page.fill = t_fill; });
 }
 
 unigd::gvertex<double> page_store::size(ex::plot_relative_t t_index)
@@ -183,27 +222,7 @@ unigd::gvertex<double> page_store::size(ex::plot_relative_t t_index)
 
 void page_store::clip(ex::plot_relative_t t_index, grect<double> t_rect)
 {
-  const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
-  if (!m_valid_index(t_index))
-  {
-    return;
-  }
-  auto index = m_index_to_pos(t_index);
-  m_writable(index).clip(t_rect);
-}
-
-renderers::Page& page_store::m_writable(std::size_t t_pos)
-{
-  if (m_staged && m_staged->pos == t_pos)
-  {
-    return *m_staged->page;
-  }
-  auto& page = m_pages[t_pos];
-  if (page.use_count() > 1)
-  {
-    page = std::make_shared<renderers::Page>(page->clone());
-  }
-  return *page;
+  m_write(t_index, [&](renderers::Page& t_page) { t_page.clip(t_rect); });
 }
 
 page_store::rewrite_scope::rewrite_scope(page_store& t_store, ex::plot_relative_t t_index,
@@ -211,6 +230,10 @@ page_store::rewrite_scope::rewrite_scope(page_store& t_store, ex::plot_relative_
     : m_store(t_store)
 {
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store.m_store_mutex);
+  if (m_store.m_staged)
+  {
+    throw std::logic_error("unigd: a page rewrite is already in progress");
+  }
   if (!m_store.m_valid_index(t_index))
   {
     m_done = true;

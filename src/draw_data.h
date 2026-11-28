@@ -195,7 +195,6 @@ class DrawCall
  public:
   virtual ~DrawCall() = default;
   virtual void visit(draw_call_visitor* t_visitor) const = 0;
-  virtual std::unique_ptr<DrawCall> clone() const = 0;
 
   clip_id_t clip_id = 0;
 };
@@ -206,7 +205,6 @@ class Text : public DrawCall
   Text(color_t t_col, gvertex<double> t_pos, std::string&& t_str, double t_rot,
        double t_hadj, TextInfo&& t_text);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   color_t col;
   gvertex<double> pos;
@@ -220,7 +218,6 @@ class Circle : public DrawCall
  public:
   Circle(LineInfo&& t_line, color_t t_fill, gvertex<double> t_pos, double t_radius);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   color_t fill;
@@ -233,7 +230,6 @@ class Line : public DrawCall
  public:
   Line(LineInfo&& t_line, gvertex<double> t_orig, gvertex<double> t_dest);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   gvertex<double> orig, dest;
@@ -244,7 +240,6 @@ class Rect : public DrawCall
  public:
   Rect(LineInfo&& t_line, color_t t_fill, grect<double> t_rect);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   color_t fill;
@@ -256,7 +251,6 @@ class Polyline : public DrawCall
  public:
   Polyline(LineInfo&& t_line, std::vector<gvertex<double>>&& t_points);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   std::vector<gvertex<double>> points;
@@ -267,7 +261,6 @@ class Polygon : public DrawCall
  public:
   Polygon(LineInfo&& t_line, color_t t_fill, std::vector<gvertex<double>>&& t_points);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   color_t fill;
@@ -280,7 +273,6 @@ class Path : public DrawCall
   Path(LineInfo&& t_line, color_t t_fill, std::vector<gvertex<double>>&& t_points,
        std::vector<int>&& t_nper, bool t_winding);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   LineInfo line;
   color_t fill;
@@ -295,7 +287,6 @@ class Raster : public DrawCall
   Raster(std::vector<unsigned int>&& t_raster, gvertex<int> t_wh, grect<double> t_rect,
          double t_rot, bool t_interpolate);
   void visit(draw_call_visitor* t_visitor) const override;
-  std::unique_ptr<DrawCall> clone() const override;
 
   std::vector<unsigned int> raster;
   gvertex<int> wh;
@@ -328,11 +319,11 @@ class Page
   Page(Page&&) = default;
   Page& operator=(Page&&) = default;
 
-  // Deep copy (copy-on-write in page_store).
+  // Copy that shares the (immutable) draw calls.
   Page clone() const;
 
-  void put(std::unique_ptr<DrawCall>&& t_dc);
-  void put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs);
+  void put(std::shared_ptr<DrawCall>&& t_dc);
+  void put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs);
   void clear();
   void clip(grect<double> t_rect);
 
@@ -340,7 +331,8 @@ class Page
   gvertex<double> size;
   color_t fill;
 
-  std::vector<std::unique_ptr<DrawCall>> dcs;
+  // Immutable once stored, so copies of a page can share them.
+  std::vector<std::shared_ptr<const DrawCall>> dcs;
   std::vector<Clip> cps;
 };
 

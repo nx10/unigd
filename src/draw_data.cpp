@@ -105,56 +105,12 @@ void Raster::visit(draw_call_visitor* t_visitor) const
   t_visitor->visit(this);
 }
 
-std::unique_ptr<DrawCall> Text::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Text(*this));
-}
-
-std::unique_ptr<DrawCall> Circle::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Circle(*this));
-}
-
-std::unique_ptr<DrawCall> Line::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Line(*this));
-}
-
-std::unique_ptr<DrawCall> Rect::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Rect(*this));
-}
-
-std::unique_ptr<DrawCall> Polyline::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Polyline(*this));
-}
-
-std::unique_ptr<DrawCall> Polygon::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Polygon(*this));
-}
-
-std::unique_ptr<DrawCall> Path::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Path(*this));
-}
-
-std::unique_ptr<DrawCall> Raster::clone() const
-{
-  return std::unique_ptr<DrawCall>(new Raster(*this));
-}
-
 Page Page::clone() const
 {
   Page p(id, size);
   p.fill = fill;
   p.cps = cps;
-  p.dcs.reserve(dcs.size());
-  for (const auto& dc : dcs)
-  {
-    p.dcs.emplace_back(dc->clone());
-  }
+  p.dcs = dcs;
   return p;
 }
 
@@ -163,22 +119,17 @@ Page::Page(page_id_t t_id, gvertex<double> t_size) : id(t_id), size(t_size), dcs
   clip({0, 0, size.x, size.y});
 }
 
-void Page::put(std::unique_ptr<DrawCall>&& t_dc)
+void Page::put(std::shared_ptr<DrawCall>&& t_dc)
 {
   t_dc->clip_id = cps.back().id;
   dcs.emplace_back(std::move(t_dc));
 }
 
-void Page::put(std::vector<std::unique_ptr<DrawCall>>&& t_dcs)
+void Page::put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs)
 {
   for (auto& cp : t_dcs)
   {
     cp->clip_id = cps.back().id;
-  }
-  if (dcs.empty())
-  {
-    dcs = std::move(t_dcs);
-    return;
   }
   dcs.insert(dcs.end(), std::make_move_iterator(t_dcs.begin()),
              std::make_move_iterator(t_dcs.end()));

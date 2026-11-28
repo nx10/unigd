@@ -466,8 +466,10 @@ nothing: it reports `UNIGD_CALL_BUSY` right away if R would be needed, and no
 
 A replay at a new size builds a new plot that replaces the stored one when it
 is complete. Renders from the plot store never wait for it: they render the
-last complete plot. The `_wait` variants stay within `wait_ms` overall (the
-time a render takes comes on top).
+last complete plot. In the `_wait` variants, `wait_ms` bounds the wait for R
+to start the request; a replay that R has started and the render itself come
+on top. Replaying, removing or clearing from R code that a replay runs (for
+example `ugd_render()` at a new size inside plotting code) is an error.
 
 Once the device starts closing (before the client's `close` callback runs)
 these calls return `NULL` or `false` immediately, calls that are already
