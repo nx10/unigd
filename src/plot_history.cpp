@@ -1,6 +1,7 @@
 
 
 #include <cpp11/R.hpp>
+#include <cpp11/function.hpp>
 #include <cpp11/protect.hpp>
 
 // clang-format off
@@ -25,6 +26,11 @@ bool PlotHistory::replay_current(pDevDesc dd)
     {
       cpp11::safe[GEplayDisplayList](gdd);
     }
+    catch (const cpp11::unwind_exception&)
+    {
+      // An R error or interrupt: the caller cleans up and lets it through.
+      throw;
+    }
     catch (...)
     {
       debug_print("GEplayDisplayList error\n");
@@ -32,6 +38,30 @@ bool PlotHistory::replay_current(pDevDesc dd)
     }
   }
   return true;
+}
+
+namespace
+{
+void play_display_list(void* t_gdd)
+{
+  GEplayDisplayList(static_cast<pGEDevDesc>(t_gdd));
+}
+}  // namespace
+
+bool PlotHistory::replay_current_isolated(pDevDesc dd)
+{
+  pGEDevDesc gdd = desc2GEDesc(dd);
+  if (!gdd->dirty)
+  {
+    return true;
+  }
+  using namespace cpp11::literals;
+  auto options = cpp11::package("base")["options"];
+  cpp11::sexp old = options("show.error.messages"_nm = false);
+  // A top-level context: no calling handlers, errors end here.
+  const bool ok = R_ToplevelExec(&play_display_list, gdd);
+  options(old);
+  return ok;
 }
 
 PlotHistory::PlotHistory() : m_items() {}
@@ -82,6 +112,10 @@ bool PlotHistory::play(R_xlen_t t_index, pDevDesc dd)
     try
     {
       cpp11::safe[GEplaySnapshot](snap, desc2GEDesc(dd));
+    }
+    catch (const cpp11::unwind_exception&)
+    {
+      throw;  // see replay_current()
     }
     catch (...)
     {

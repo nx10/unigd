@@ -13,6 +13,9 @@ class PlotHistory
  public:
   // Replay the current graphics device state
   static bool replay_current(pDevDesc dd);
+  // Like replay_current(), isolated from calling handlers and without error
+  // messages: errors only make it return false.
+  static bool replay_current_isolated(pDevDesc dd);
 
   PlotHistory();
 

@@ -71,6 +71,9 @@ class page_store
     bool m_done{false};
   };
 
+  // A rewrite_scope is open.
+  bool rewriting();
+
   ex::plot_index_t append(gvertex<double> t_size);
   void clear(ex::plot_relative_t t_index, bool t_silent);
   bool remove(ex::plot_relative_t t_index, bool t_silent);
@@ -120,7 +123,7 @@ class page_store
   std::experimental::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
   // Runs t_fun on the page writes to t_index go to. R thread only.
   template <typename F>
-  void m_write(ex::plot_relative_t t_index, F&& t_fun);
+  bool m_write(ex::plot_relative_t t_index, F&& t_fun);
   static render_status m_render_if_size(const renderers::Page& t_page,
                                         renderers::render_target* t_renderer,
                                         double t_scale, gvertex<double> t_target_size);

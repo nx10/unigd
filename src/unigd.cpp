@@ -139,22 +139,11 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
 namespace
 {
-// Nested replays (e.g. from plotting code that a replay runs) would rewrite
-// pages under the running one.
-[[noreturn]] void stop_replaying()
-{
-  cpp11::stop("A unigd plot is being replayed, removed or cleared. Try again after it.");
-}
-
 std::unique_ptr<unigd::renderers::render_target> render_page(
     int devnum, int page, double width, double height, double zoom,
     const std::string& renderer_id, unigd::renderers::renderer_map_entry* ren)
 {
   auto dev = validate_unigddev(devnum);
-  if ((width >= 0 || height >= 0) && unigd::unigd_device::replay_in_progress())
-  {
-    stop_replaying();
-  }
 
   if (width < 0 || height < 0)
   {
@@ -166,8 +155,14 @@ std::unique_ptr<unigd::renderers::render_target> render_page(
     cpp11::stop("Not a valid renderer ID.");
   }
   auto renderer = ren->generator();
-  if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom))
+  bool replay_failed = false;
+  if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom,
+                       &replay_failed))
   {
+    if (replay_failed)
+    {
+      cpp11::stop("Replaying the plot at the new size failed.");
+    }
     cpp11::stop(renderer->ok() ? "Plot does not exist." : "Rendering failed.");
   }
   return renderer;
@@ -317,10 +312,6 @@ void remove_file(const std::string& t_path)
 [[cpp11::register]] bool unigd_remove_(int devnum, int page)
 {
   auto dev = validate_unigddev(devnum);
-  if (unigd::unigd_device::replay_in_progress())
-  {
-    stop_replaying();
-  }
   return dev->plt_remove(page);
 }
 
@@ -331,10 +322,6 @@ void remove_file(const std::string& t_path)
   if (page == -1)
   {
     cpp11::stop("Not a valid plot ID.");
-  }
-  if (unigd::unigd_device::replay_in_progress())
-  {
-    stop_replaying();
   }
 
   return dev->plt_remove(page);
@@ -368,10 +355,6 @@ void remove_file(const std::string& t_path)
 [[cpp11::register]] bool unigd_clear_(int devnum)
 {
   auto dev = validate_unigddev(devnum);
-  if (unigd::unigd_device::replay_in_progress())
-  {
-    stop_replaying();
-  }
   return dev->plt_clear();
 }
 

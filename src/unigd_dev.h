@@ -148,11 +148,16 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Synchronous access
 
-  void plt_prerender(int index, double width, double height);
+  // False if the replay failed (the stored page is kept). R errors and
+  // interrupts in the replayed code are let through.
+  bool plt_prerender(int index, double width, double height);
   bool plt_remove(int index);
   bool plt_clear();
+  // *t_replay_failed is set if a replay at the new size failed now or
+  // before (at this size, since the plot last changed).
   bool plt_render(int index, double width, double height,
-                  renderers::render_target* t_renderer, double t_scale);
+                  renderers::render_target* t_renderer, double t_scale,
+                  bool* t_replay_failed = nullptr);
 
   // Datastore only access
 
@@ -248,6 +253,16 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
+  struct failed_replay
+  {
+    ex::plot_id_t id;
+    int upid;
+    double width;
+    double height;
+  };
+
+  std::experimental::optional<failed_replay> m_failed_replay;
+
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
   // recordGraphics was FALSE at top level: left over from an error caught
@@ -280,7 +295,8 @@ class unigd_device : public generic_dev<unigd_device>
   };
 
   // Run t_fun(device) on the R thread and wait for the result, or return
-  // t_fail if the device is (or starts) closing. t_fun returns nullopt when it
+  // t_fail if the device is (or starts) closing. On the R thread t_fun runs
+  // inline, also with a wait of 0. t_fun returns nullopt when it
   // can not run now; the call is then queued again shortly. With t_wait, if
   // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   template <typename T, typename F>

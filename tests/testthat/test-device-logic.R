@@ -425,3 +425,44 @@ test_that("replaying, removing or clearing from code a replay runs is an error",
   expect_match(st$clear, "being replayed", fixed = TRUE)
   expect_equal(ugd_state()$hsize, 1)
 })
+
+test_that("a replay that fails keeps the page and is not repeated", {
+  ugd(width = 400, height = 300)
+  d <- dev.cur()
+  on.exit(close_devices(d))
+  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
+  plot.new()
+  text(0.5, 0.5, "keep_me")
+  st <- new.env()
+  st$armed <- FALSE
+  st$runs <- 0
+  grDevices::recordGraphics(
+    if (st$armed) {
+      st$runs <- st$runs + 1
+      stop("replay boom")
+    },
+    list(st = st),
+    getNamespace("unigd")
+  )
+  din <- par("din")
+  x <- grconvertX(0.5, "user", "device")
+  st$armed <- TRUE
+  expect_error(ugd_render(width = 300, height = 200), "replay boom")
+  unigd_toplevel_() # what the task callback does after the top-level call
+  # The stored page, the device size and its coordinates are those of before.
+  expect_equal(par("din"), din)
+  expect_equal(grconvertX(0.5, "user", "device"), x)
+  expect_match(ugd_render(), 'width="400.00"', fixed = TRUE)
+  expect_match(ugd_render(), "keep_me", fixed = TRUE)
+  # Not replayed again at this size until the plot changes.
+  expect_error(ugd_render(width = 300, height = 200), "new size failed")
+  unigd_test_call_start_wait_(d, "render", 300, 200, 1000, 0)
+  expect_true(unigd_test_call_poll_(5000))
+  res <- unigd_test_call_finish_()
+  expect_equal(res$status, "failed")
+  # One run at the new size, one to restore the state at the stored size.
+  expect_equal(st$runs, 2)
+  points(0.2, 0.2)
+  expect_error(ugd_render(width = 300, height = 200), "replay boom")
+  expect_equal(st$runs, 4)
+})

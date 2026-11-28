@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1242,12 +1244,12 @@ void unigd_device::flush_dc_buffer(bool t_silent)
 }
 
 // index must be a normalized (absolute) page index.
-void unigd_device::plt_prerender(int index, double width, double height)
+bool unigd_device::plt_prerender(int index, double width, double height)
 {
   pDevDesc dd = own_pDevDesc();
   if (dd == nullptr)
   {
-    return;
+    return false;
   }
   busy_scope busy(this);
   scoped_select select(this);
@@ -1261,41 +1263,86 @@ void unigd_device::plt_prerender(int index, double width, double height)
   debug_print("[render_page] index=%i\n", index);
 
   replaying = true;
-  // Draws into a new page at the new size; renders see the old one meanwhile.
-  page_store::rewrite_scope rewrite(*m_data_store, index, {width, height});
-  bool replayed;
-  if (index == m_target.get_newest_index())
+  bool replayed = false;
+  // An R error or interrupt in the replayed code, let through after cleanup.
+  std::exception_ptr error;
   {
-    m_target.set_index(index);
-    debug_print("    -> open page. target_index=%i\n", m_target.get_index());
-    resize_device_to_page(dd);
-    replayed = PlotHistory::replay_current(dd);  // replay active page
-  }
-  else
-  {
-    debug_print("    -> old page. target_newest_index=%i\n", m_target.get_newest_index());
-    m_history.put_current(m_target.get_newest_index(), dd);
+    // Draws into a new page at the new size; renders see the old one meanwhile.
+    page_store::rewrite_scope rewrite(*m_data_store, index, {width, height});
+    if (index == m_target.get_newest_index())
+    {
+      m_target.set_index(index);
+      debug_print("    -> open page. target_index=%i\n", m_target.get_index());
+      resize_device_to_page(dd);
+      try
+      {
+        replayed = PlotHistory::replay_current(dd);  // replay active page
+      }
+      catch (const cpp11::unwind_exception&)
+      {
+        error = std::current_exception();
+      }
+    }
+    else
+    {
+      debug_print("    -> old page. target_newest_index=%i\n",
+                  m_target.get_newest_index());
+      m_history.put_current(m_target.get_newest_index(), dd);
 
-    m_target.set_index(index);
-    resize_device_to_page(dd);
-    replayed = m_history.play(m_target.get_index(), dd);
-    m_target.set_void();
-    resize_device_to_page(dd);
-    m_history.play(m_target.get_newest_index(), dd);  // recreate previous state
-    m_target.set_index(
-        m_target.get_newest_index());  // set target to open page for new draw calls
+      m_target.set_index(index);
+      resize_device_to_page(dd);
+      try
+      {
+        replayed = m_history.play(m_target.get_index(), dd);
+      }
+      catch (const cpp11::unwind_exception&)
+      {
+        error = std::current_exception();
+      }
+      m_target.set_void();
+      resize_device_to_page(dd);
+      m_history.play(m_target.get_newest_index(), dd);  // recreate previous state
+      m_target.set_index(
+          m_target.get_newest_index());  // set target to open page for new draw calls
+    }
+    // A failed replay keeps the previous page.
+    if (replayed)
+    {
+      rewrite.commit();
+    }
   }
-  // A failed replay keeps the previous page.
-  if (replayed)
+  if (!replayed)
   {
-    rewrite.commit();
+    // Back to the extents of the stored page. The failed replay left the
+    // graphics state (e.g. base graphics' coordinate transforms) at the new
+    // size; replaying the open page at its stored size restores it, so later
+    // drawing is recorded in its coordinates. Its output and errors are
+    // dropped: the page is complete already.
+    if (index == m_target.get_newest_index())
+    {
+      m_target.set_void();
+      resize_device_to_page(dd);
+      PlotHistory::replay_current_isolated(dd);
+      m_target.set_index(index);
+    }
+    resize_device_to_page(dd);
   }
   busy.commit();
   select.restore();
+  if (error)
+  {
+    std::rethrow_exception(error);
+  }
+  return replayed;
 }
 
 bool unigd_device::plt_clear()
 {
+  if (m_data_store->rewriting())
+  {
+    throw std::runtime_error(
+        "A unigd plot is being replayed, removed or cleared. Try again after it.");
+  }
   bool r = false;
   {
     busy_scope busy(this);
@@ -1339,9 +1386,24 @@ bool unigd_device::plt_remove(int index)
     return false;
   }
   index = *index_norm;
+  if (m_data_store->rewriting())
+  {
+    throw std::runtime_error(
+        "A unigd plot is being replayed, removed or cleared. Try again after it.");
+  }
 
   {
     busy_scope busy(this);
+    const int newest = m_target.get_newest_index();
+    const bool replay = (index == newest && index > 0);
+    // Set up the rewrite of the page before last first: it can fail (a
+    // rewrite in progress), and nothing has changed yet then.
+    std::unique_ptr<page_store::rewrite_scope> rewrite;
+    if (replay)
+    {
+      rewrite.reset(new page_store::rewrite_scope(*m_data_store, newest - 1,
+                                                  m_data_store->size(newest - 1)));
+    }
 
     // remove from store
     if (!m_data_store->remove(index, false))
@@ -1354,8 +1416,6 @@ bool unigd_device::plt_remove(int index)
     m_history.remove(index);
 
     // Set the final target first, so it holds even if the replay below fails.
-    const int newest = m_target.get_newest_index();
-    const bool replay = (index == newest && index > 0);
     if (index == newest)
     {
       // Pending calls belong to the removed page.
@@ -1382,13 +1442,11 @@ bool unigd_device::plt_remove(int index)
       debug_print("   -> last removed replay new last\n");
       scoped_select select(this);
       replaying = true;
-      page_store::rewrite_scope rewrite(*m_data_store, newest - 1,
-                                        m_data_store->size(newest - 1));
       resize_device_to_page(dd);
       // recreate state of the element before last
       if (m_history.play(newest - 1, dd))
       {
-        rewrite.commit();
+        rewrite->commit();
       }
       select.restore();
     }
@@ -1404,7 +1462,8 @@ bool unigd_device::plt_remove(int index)
 }
 
 bool unigd_device::plt_render(int index, double width, double height,
-                              renderers::render_target* t_renderer, double t_scale)
+                              renderers::render_target* t_renderer, double t_scale,
+                              bool* t_replay_failed)
 {
   const auto index_norm = m_data_store->normalize_index(index);
 
@@ -1420,8 +1479,51 @@ bool unigd_device::plt_render(int index, double width, double height,
   {
     return status == page_store::render_status::rendered;
   }
+  if (m_data_store->rewriting())
+  {
+    // Called from code that a replay of this device runs.
+    throw std::runtime_error(
+        "A unigd plot is being replayed, removed or cleared. Try again after it.");
+  }
+  // Do not replay again what failed at this size since the plot last changed.
+  const auto ids = m_data_store->query(*index_norm, 1).ids;
+  const auto upid = m_data_store->state().upid;
+  if (m_failed_replay && !ids.empty() && m_failed_replay->id == ids[0] &&
+      m_failed_replay->upid == upid && m_failed_replay->width == width &&
+      m_failed_replay->height == height)
+  {
+    if (t_replay_failed)
+    {
+      *t_replay_failed = true;
+    }
+    return false;
+  }
   debug_println("graphics engine rerender");
-  plt_prerender(*index_norm, width, height);
+  bool replayed = false;
+  try
+  {
+    replayed = plt_prerender(*index_norm, width, height);
+  }
+  catch (...)
+  {
+    if (!ids.empty())
+    {
+      m_failed_replay = failed_replay{ids[0], upid, width, height};
+    }
+    throw;
+  }
+  if (!replayed)
+  {
+    if (!ids.empty())
+    {
+      m_failed_replay = failed_replay{ids[0], upid, width, height};
+    }
+    if (t_replay_failed)
+    {
+      *t_replay_failed = true;
+    }
+    return false;
+  }
   debug_println("render");
   return m_data_store->render(*index_norm, t_renderer, t_scale);
 }
@@ -1600,7 +1702,7 @@ T unigd_device::run_on_r_thread(F t_fun, T t_fail,
     if (!result)
     {
       *t_busy = true;
-      if (t_wait)
+      if (t_wait && t_wait->queue)
       {
         m_notify_pending = true;
       }
@@ -1789,7 +1891,8 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
   *t_status = UNIGD_CALL_FAILED;
   try
   {
-    // The deadline covers the whole call.
+    // One deadline for the wait for R to start the request, also across
+    // deferrals (see run_on_r_thread).
     const auto wait = to_r_wait(t_wait);
     if (m_closing)
     {

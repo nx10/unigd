@@ -34,6 +34,12 @@ std::experimental::optional<ex::plot_relative_t> page_store::normalize_index(
   return m_index_to_pos(t_index);
 }
 
+bool page_store::rewriting()
+{
+  const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
+  return static_cast<bool>(m_staged);
+}
+
 ex::plot_index_t page_store::append(gvertex<double> t_size)
 {
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
@@ -53,20 +59,20 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
 // draw calls and is made outside the lock; only the R thread writes, so the
 // page does not change meanwhile.
 template <typename F>
-void page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
+bool page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
 {
   std::shared_ptr<renderers::Page> shared;
   {
     const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
     if (!m_valid_index(t_index))
     {
-      return;
+      return false;
     }
     const auto pos = m_index_to_pos(t_index);
     if (m_staged && m_staged->pos == pos)
     {
       t_fun(*m_staged->page);
-      return;
+      return true;
     }
     auto& page = m_pages[pos];
     if (page.use_count() == 1)
@@ -76,7 +82,7 @@ void page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
       // the writes below.
       std::atomic_thread_fence(std::memory_order_acquire);
       t_fun(*page);
-      return;
+      return true;
     }
     shared = page;
   }
@@ -84,7 +90,7 @@ void page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
   if (!m_valid_index(t_index))
   {
-    return;
+    return false;
   }
   auto& page = m_pages[m_index_to_pos(t_index)];
   if (page == shared)
@@ -97,13 +103,14 @@ void page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
     page = std::make_shared<renderers::Page>(page->clone());
   }
   t_fun(*page);
+  return true;
 }
 
 void page_store::add_dc(ex::plot_relative_t t_index,
                         std::shared_ptr<renderers::DrawCall>&& t_dc, bool t_silent)
 {
-  m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dc)); });
-  if (!t_silent)
+  if (m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dc)); }) &&
+      !t_silent)
   {
     touch();
   }
@@ -113,8 +120,8 @@ void page_store::add_dc(ex::plot_relative_t t_index,
                         std::vector<std::shared_ptr<renderers::DrawCall>>&& t_dcs,
                         bool t_silent)
 {
-  m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dcs)); });
-  if (!t_silent)
+  if (m_write(t_index, [&](renderers::Page& t_page) { t_page.put(std::move(t_dcs)); }) &&
+      !t_silent)
   {
     touch();
   }
