@@ -1,6 +1,7 @@
 #ifndef __UNIGD_UNIGD_DEV_H__
 #define __UNIGD_UNIGD_DEV_H__
 
+#include <atomic>
 #include <compat/optional.hpp>
 #include <iostream>
 #include <map>
@@ -91,7 +92,7 @@ class unigd_device : public generic_dev<unigd_device>
   ex::find_results plt_query(int offset, int limit);
   int plt_index(int32_t id);
 
-  // Asynchronous access
+  // Asynchronous access (any thread)
 
   std::unique_ptr<ex::render_data> api_render(ex::renderer_id_t t_renderer_id,
                                               int32_t t_plot_id, double t_width,
@@ -141,7 +142,16 @@ class unigd_device : public generic_dev<unigd_device>
 
   bool m_initialized{false};
 
+  // Set on the R thread when the device starts closing. API calls from other
+  // threads stop waiting for the R thread once this is set.
+  std::atomic<bool> m_closing{false};
+
   void put(std::unique_ptr<renderers::DrawCall>&& t_dc);
+
+  // Run t_fun(device) on the R thread and wait for the result, or return
+  // t_fail if the device is (or starts) closing.
+  template <typename T, typename F>
+  T run_on_r_thread(F t_fun, T t_fail);
 
   const FontCacheEntry& resolve_font(const char* family, int face);
 

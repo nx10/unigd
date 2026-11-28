@@ -1,6 +1,9 @@
 # unigd (development version)
 
 - Now requires R >= 4.3.0. unigd uses C++17 (`std::string_view`), and R 4.3 is the first release that compiles packages as C++17 by default.
+- C API: render, remove and clear calls fail instead of blocking once the device is closing, so `dev.off()` no longer deadlocks while a client (e.g. 'httpgd') waits for one of them. C++ exceptions no longer escape the C API, device handles can be released from any thread (the device itself is always released on R's main thread), and attaching to a device that is not a unigd device fails instead of causing undefined behaviour.
+- Fixed a missing GC protection in `ugd_state()` when a client is attached.
+- Windows: reloading the package (e.g. with `pkgload::load_all()`) no longer sends R thread tasks to the window of the previous DLL instance. On all platforms, C API calls fail instead of hanging if the R thread notification channel could not be created.
 - All `ugd_*()` functions now accept plain device numbers (e.g. `which = 2`), not only the named values returned by `dev.cur()`, and give a clear error for devices that are not open or not unigd devices. `ugd_close()` ignores such devices instead of failing.
 - `ugd_render()` and `ugd_save()` no longer print the plot ID and device number when called with a plot ID.
 - `ugd_render_inline()` and `ugd_save_inline()` now render and close only the device they created, also when the plotting code opens another device or fails, and make the previously current device current again.

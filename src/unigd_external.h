@@ -29,7 +29,7 @@ inline char* copy_c_str(std::string str)
 
 inline void destroy_c_str(char* str)
 {
-  delete str;
+  delete[] str;
 }
 
 template <class DeviceClass>

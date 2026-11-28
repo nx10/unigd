@@ -4,6 +4,8 @@
 #include <sys/select.h>
 #include <R_ext/eventloop.h>  // for addInputHandler()
 // clang-format on
+#include <atomic>
+#include <stdexcept>
 #include <thread>
 #include <unistd.h>
 
@@ -23,11 +25,13 @@ const size_t UNIGD_PIPE_BUFFER_SIZE = 32;
 threadsafe_queue<function_wrapper> work_queue;
 int message_fd[2];
 char message_buf[UNIGD_PIPE_BUFFER_SIZE];
-InputHandler* message_input_handle;
+InputHandler* message_input_handle{nullptr};
+std::atomic<bool> ipc_initialized{false};
+std::thread::id r_thread_id;
 
 inline void r_print_error(const char* message)
 {
-  REprintf("Error (httpgd IPC): %s\n", message);
+  REprintf("Error (unigd IPC): %s\n", message);
 }
 
 inline void process_tasks()
@@ -36,14 +40,6 @@ inline void process_tasks()
   while (work_queue.try_pop(task))
   {
     task.call();
-  }
-}
-
-inline void notify_work()
-{
-  if (write(message_fd[1], "h", 1) == -1)
-  {
-    r_print_error("Could not write to pipe");
   }
 }
 
@@ -64,26 +60,59 @@ void input_handler(void* userData)
 
 void ipc_open()
 {
+  if (ipc_initialized)
+  {
+    return;
+  }
+  r_thread_id = std::this_thread::get_id();
+
   if (pipe(message_fd) == -1)
   {
     r_print_error("Could not create pipe");
+    return;
   }
 
   message_input_handle =
       addInputHandler(R_InputHandlers, message_fd[0], input_handler, UNIGD_ACTIVITY_ID);
+  if (!message_input_handle)
+  {
+    r_print_error("Could not add input handler");
+    close(message_fd[0]);
+    close(message_fd[1]);
+    return;
+  }
+  ipc_initialized = true;
 }
 
 void ipc_close()
 {
+  if (!ipc_initialized)
+  {
+    return;
+  }
+  ipc_initialized = false;
   removeInputHandler(&R_InputHandlers, message_input_handle);
+  message_input_handle = nullptr;
   close(message_fd[0]);
   close(message_fd[1]);
 }
 
+bool is_r_thread()
+{
+  return std::this_thread::get_id() == r_thread_id;
+}
+
 void r_thread_impl(function_wrapper&& task)
 {
+  if (!ipc_initialized)
+  {
+    throw std::runtime_error("unigd IPC is not available");
+  }
   work_queue.push(std::move(task));
-  notify_work();
+  if (write(message_fd[1], "h", 1) == -1)
+  {
+    throw std::runtime_error("unigd IPC: could not write to pipe");
+  }
 }
 }  // namespace async
 }  // namespace unigd

@@ -415,8 +415,20 @@ Similarly, the `unigd_find_results.ids` array is owned by its
 
 ## Thread safety
 
-All API functions are safe to call from any thread. Internally, `unigd` uses a
-shared mutex to synchronize access to the plot store.
+`device_attach` and `device_get` read R's device list and must be called from
+R's main thread. All other API functions are safe to call from any thread and
+never throw C++ exceptions; failures are reported through return values.
+Internally, `unigd` uses a shared mutex to synchronize access to the plot store.
+
+Rendering at a new size, removing and clearing plots need R's main thread. The
+calling thread waits until R processes the request (when R is idle or
+processes events). Once the device starts closing these calls return `NULL` or
+`false` immediately, and calls that are already waiting return within a few
+milliseconds. A `close` callback may therefore join threads that are inside
+API calls.
+
+`device_destroy` may be called from any thread. If the handle holds the last
+reference to the device, the device is released on R's main thread.
 
 The `state_change` callback is invoked from R's main thread (during graphics
 engine operations). If your callback needs to communicate with background

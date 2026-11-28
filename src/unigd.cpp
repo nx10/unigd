@@ -51,7 +51,7 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   const auto state = dev->plt_state();
 
-  SEXP client_info;
+  cpp11::sexp client_info;
   unigd::ex::graphics_client* client;
   void* client_data;
   if (dev->get_client_anonymous(&client, &client_data))

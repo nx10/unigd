@@ -1,6 +1,7 @@
 
 #include "unigd_dev.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -304,6 +305,7 @@ void unigd_device::dev_mode(int mode, pDevDesc dd)
 void unigd_device::dev_close(pDevDesc dd)
 {
   debug_println("CLOSE");
+  m_closing = true;
   m_initialized = false;
 
   // stop accepting draw calls
@@ -680,12 +682,51 @@ ex::find_results unigd_device::plt_query(int offset, int limit)
   return m_data_store->query(offset, limit);
 }
 
+template <typename T, typename F>
+T unigd_device::run_on_r_thread(F t_fun, T t_fail)
+{
+  if (m_closing)
+  {
+    return t_fail;
+  }
+  if (async::is_r_thread())
+  {
+    return t_fun(this);
+  }
+
+  auto self = std::static_pointer_cast<unigd_device>(this->shared_from_this());
+  auto result = async::r_thread(
+      [self, t_fun, t_fail]() mutable -> T
+      {
+        // Release the reference here, so the device is never destroyed off the
+        // R thread.
+        const auto dev = std::move(self);
+        if (dev->m_closing)
+        {
+          return t_fail;
+        }
+        return t_fun(dev.get());
+      });
+
+  // Poll instead of blocking: dev.off() may join this thread from the R thread
+  // while the task is still queued.
+  while (result.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
+  {
+    if (m_closing)
+    {
+      return t_fail;
+    }
+  }
+  return result.get();
+}
+
 bool unigd_device::api_remove(int32_t id)
 {
-  const auto plot_idx = plt_index(id);
   try
   {
-    return async::r_thread([&]() { return plt_remove(plot_idx); }).get();
+    const auto plot_idx = plt_index(id);
+    return run_on_r_thread(
+        [plot_idx](unigd_device* dev) { return dev->plt_remove(plot_idx); }, false);
   }
   catch (...)
   {
@@ -697,7 +738,7 @@ bool unigd_device::api_clear()
 {
   try
   {
-    return async::r_thread([&]() { return plt_clear(); }).get();
+    return run_on_r_thread([](unigd_device* dev) { return dev->plt_clear(); }, false);
   }
   catch (...)
   {
@@ -710,28 +751,43 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
                                                           double t_width, double t_height,
                                                           double t_scale)
 {
-  const auto plot_idx = plt_index(t_plot_id);
-
-  renderers::renderer_map_entry ren;
-  auto fi_renderer = renderers::find(t_renderer_id, &ren);
-  if (!fi_renderer)
+  try
   {
-    return nullptr;
-  }
-
-  auto renderer = ren.generator();
-  if (!m_data_store->render_if_size(plot_idx, renderer.get(), t_scale,
-                                    {t_width, t_height}))
-  {
-    if (!async::r_thread(
-             [&]()
-             { return plt_render(plot_idx, t_width, t_height, renderer.get(), t_scale); })
-             .get())
+    if (m_closing)
     {
       return nullptr;
     }
+    const auto plot_idx = plt_index(t_plot_id);
+
+    renderers::renderer_map_entry ren;
+    if (!renderers::find(t_renderer_id, &ren))
+    {
+      return nullptr;
+    }
+
+    // Shared with the R thread task, which may outlive this call.
+    auto renderer =
+        std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
+
+    if (!m_data_store->render_if_size(plot_idx, renderer->get(), t_scale,
+                                      {t_width, t_height}) &&
+        !run_on_r_thread(
+            [renderer, plot_idx, t_width, t_height, t_scale](unigd_device* dev)
+            {
+              return dev->plt_render(plot_idx, t_width, t_height, renderer->get(),
+                                     t_scale);
+            },
+            false))
+    {
+      return nullptr;
+    }
+    // The task (if any) has finished with the renderer.
+    return std::move(*renderer);
   }
-  return std::move(renderer);
+  catch (...)
+  {
+  }
+  return nullptr;
 }
 
 }  // namespace unigd
