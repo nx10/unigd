@@ -92,12 +92,8 @@ jobs:
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      UNIGD_NO_CAIRO: ${{ matrix.config.no-cairo }}
-      UNIGD_NO_TIFF: ${{ matrix.config.no-tiff }}
       EXPECT_CAIRO: ${{ matrix.config.cairo }}
       EXPECT_TIFF: ${{ matrix.config.tiff }}
-      UNIGD_TIFF_LIBS: ${{ matrix.config.tiff-libs }}
-      PKG_CONFIG: ${{ matrix.config.pkg-config }}
 
     defaults:
       run:
@@ -149,6 +145,19 @@ jobs:
             if [ -e "$f" ]; then sudo mv "$f" "$f.hidden"; fi
           done
           if command -v pkg-config; then exit 1; fi
+
+      # Only set the variables a matrix entry defines.
+      - name: Set build variables
+        env:
+          M_NO_CAIRO: ${{ matrix.config.no-cairo }}
+          M_NO_TIFF: ${{ matrix.config.no-tiff }}
+          M_TIFF_LIBS: ${{ matrix.config.tiff-libs }}
+          M_PKG_CONFIG: ${{ matrix.config.pkg-config }}
+        run: |
+          if [ -n "$M_NO_CAIRO" ]; then echo "UNIGD_NO_CAIRO=$M_NO_CAIRO" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_NO_TIFF" ]; then echo "UNIGD_NO_TIFF=$M_NO_TIFF" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_TIFF_LIBS" ]; then echo "UNIGD_TIFF_LIBS=$M_TIFF_LIBS" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_PKG_CONFIG" ]; then echo "PKG_CONFIG=$M_PKG_CONFIG" >> "$GITHUB_ENV"; fi
 
       - name: Show toolchain
         run: |

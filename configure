@@ -124,39 +124,31 @@ OS=$(uname -s)
 PKG_CONFIG_USER=$PKG_CONFIG
 PKG_CONFIG=${PKG_CONFIG:-pkg-config}
 HAVE_PKG_CONFIG=no
-if command -v "${PKG_CONFIG%% *}" >/dev/null 2>&1; then
+PKG_CONFIG_BIN=$(set -- $PKG_CONFIG; printf '%s' "$1")
+if [ -n "$PKG_CONFIG_BIN" ] && command -v "$PKG_CONFIG_BIN" >/dev/null 2>&1; then
   HAVE_PKG_CONFIG=yes
 elif [ -n "$PKG_CONFIG_USER" ]; then
   say "NOTE: PKG_CONFIG='$PKG_CONFIG' is not usable, continuing without pkg-config"
-  log "PKG_CONFIG='$PKG_CONFIG' is set but '${PKG_CONFIG%% *}' was not found"
+  log "PKG_CONFIG='$PKG_CONFIG' is set but '$PKG_CONFIG_BIN' was not found"
 fi
 
 # Make pkg-config see the libraries R itself links against (e.g. /opt/R/<arch>
-# on CRAN macOS builders), after any user supplied PKG_CONFIG_PATH.
+# on CRAN macOS builders), after any user supplied PKG_CONFIG_PATH. On macOS
+# XQuartz directories are not added (see strip_x11); user entries are kept.
+PC_PATH_ADDED=""
 for _f in $LDFLAGS; do
   case "$_f" in
     -L*)
       _d="${_f#-L}/pkgconfig"
-      if [ -d "$_d" ]; then
-        PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$_d"
-      fi
+      [ -d "$_d" ] || continue
+      case "$OS:$_d" in
+        Darwin:*/opt/X11*) PC_PATH_SKIPPED="${PC_PATH_SKIPPED:+$PC_PATH_SKIPPED:}$_d"; continue ;;
+      esac
+      PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$_d"
+      PC_PATH_ADDED="${PC_PATH_ADDED:+$PC_PATH_ADDED:}$_d"
       ;;
   esac
 done
-# No XQuartz .pc files on macOS (see strip_x11).
-if [ "$OS" = "Darwin" ] && [ -n "$PKG_CONFIG_PATH" ]; then
-  _new=""
-  _oldifs=$IFS
-  IFS=:
-  for _d in $PKG_CONFIG_PATH; do
-    case "$_d" in
-      */opt/X11*) ;;
-      *) _new="${_new:+$_new:}$_d" ;;
-    esac
-  done
-  IFS=$_oldifs
-  PKG_CONFIG_PATH=$_new
-fi
 export PKG_CONFIG_PATH
 
 # Static archives first on macOS (CRAN builders ship only .a files).
@@ -179,7 +171,7 @@ log "CFLAGS=$CFLAGS"
 log "CXXFLAGS=$CXXFLAGS"
 log "LDFLAGS=$LDFLAGS"
 log "PKG_CONFIG=$PKG_CONFIG ($HAVE_PKG_CONFIG)"
-log "PKG_CONFIG_PATH=$PKG_CONFIG_PATH"
+log "PKG_CONFIG_PATH=$PKG_CONFIG_PATH (added from LDFLAGS: ${PC_PATH_ADDED:-none}; skipped: ${PC_PATH_SKIPPED:-none})"
 log "BREW_PREFIX=$BREW_PREFIX"
 
 # ------------------------------------------------------------------------------
@@ -193,26 +185,47 @@ strip_x11() {
     return
   fi
   _out=""
-  _held=""
+  _pend=""
+  _need=0
+  _drop=no
+  _xl=no
   for _f in $1; do
-    # Flag whose argument is the next word, e.g. '-isystem /opt/X11/include'.
-    if [ -n "$_held" ]; then
+    # Flags whose argument is the next word, e.g. '-isystem /opt/X11/include',
+    # kept or dropped as a unit. '-Xlinker -rpath -Xlinker DIR' is one unit.
+    if [ "$_need" -gt 0 ]; then
+      _pend="$_pend $_f"
+      _need=$((_need - 1))
       case "$_f" in
-        */opt/X11*) ;;
-        *) _out="$_out $_held $_f" ;;
+        */opt/X11*) _drop=yes ;;
       esac
-      _held=""
+      if [ "$_xl" = yes ]; then
+        case "$_f" in
+          -rpath|-L|-F) _need=$((_need + 2)) ;;
+        esac
+      fi
+      _xl=no
+      [ "$_f" = "-Xlinker" ] && _xl=yes
+      if [ "$_need" -eq 0 ]; then
+        [ "$_drop" = no ] && _out="$_out$_pend"
+        _pend=""
+      fi
       continue
     fi
     case "$_f" in
-      -I|-L|-F|-isystem|-idirafter) _held=$_f ;;
+      -I|-L|-F|-isystem|-idirafter|-include|-Xlinker|-rpath|-framework)
+        _pend=" $_f"
+        _need=1
+        _drop=no
+        _xl=no
+        [ "$_f" = "-Xlinker" ] && _xl=yes
+        ;;
       */opt/X11*) ;;
       -lX11|-lX11-xcb|-lXext|-lXrender|-lSM|-lICE|-lXau|-lXdmcp|-lxcb|-lxcb-*) ;;
       *) _out="$_out $_f" ;;
     esac
   done
-  if [ -n "$_held" ]; then
-    _out="$_out $_held"
+  if [ -n "$_pend" ] && [ "$_drop" = no ]; then
+    _out="$_out$_pend"
   fi
   printf '%s' "${_out# }"
 }
@@ -320,6 +333,43 @@ for _f in $CPPFLAGS; do
 done
 R_INCLUDE_ROOTS="$R_INCLUDE_ROOTS /usr/local/include /usr/include"
 
+# in_r_libdirs <id>: the library's main archive or dylib (first -l of its
+# fallback libs) is in one of R's LDFLAGS search paths.
+in_r_libdirs() {
+  _main=""
+  for _f in $(getv "lib_$1_libs"); do
+    case "$_f" in
+      -l*) _main=${_f#-l}; break ;;
+    esac
+  done
+  [ -n "$_main" ] || return 1
+  for _f in $LDFLAGS; do
+    case "$_f" in
+      -L*)
+        for _ext in a dylib so; do
+          [ -e "${_f#-L}/lib$_main.$_ext" ] && return 0
+        done
+        ;;
+    esac
+  done
+  return 1
+}
+
+# Source 2: INCLUDE_DIR / LIB_DIR.
+detect_prefix() {
+  [ -n "$INCLUDE_DIR" ] || [ -n "$LIB_DIR" ] || return 1
+  _sub=$(getv "lib_$1_incsub")
+  _cf="${INCLUDE_DIR:+-I$INCLUDE_DIR}"
+  if [ -n "$INCLUDE_DIR" ]; then
+    _cf="$_cf $(incsub_flags "$_sub" "$INCLUDE_DIR")"
+  fi
+  try_fallbacks "$1" "$_cf" "${LIB_DIR:+-L$LIB_DIR}" "INCLUDE_DIR/LIB_DIR" || return 1
+  if [ -n "$LIB_DIR" ]; then
+    USER_LIBDIRS=yes
+  fi
+  return 0
+}
+
 # Sources 3-5: pkg-config, R's paths, Homebrew.
 detect_default() {
   _sub=$(getv "lib_$1_incsub")
@@ -328,7 +378,11 @@ detect_default() {
 
   try_fallbacks "$1" "$(incsub_flags "$_sub" $R_INCLUDE_ROOTS)" "" "R and system paths" && return 0
 
-  if [ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/include" ]; then
+  # R's LDFLAGS come first on the link line, so if they provide the library
+  # it would link from there, paired with Homebrew's headers. Skip that.
+  if in_r_libdirs "$1"; then
+    log "skipping Homebrew: lib found in R's LDFLAGS paths"
+  elif [ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/include" ]; then
     _cf="-I$BREW_PREFIX/include $(incsub_flags "$_sub" "$BREW_PREFIX/include")"
     try_fallbacks "$1" "$_cf" "-L$BREW_PREFIX/lib" "Homebrew ($BREW_PREFIX)" && return 0
   fi
@@ -339,7 +393,6 @@ detect_default() {
 detect_lib() {
   _id=$1
   _ID=$(upper "$_id")
-  _sub=$(getv "lib_${_id}_incsub")
 
   OVR_CFLAGS=$(getv "UNIGD_${_ID}_CFLAGS")
   OVR_LIBS=$(getv "UNIGD_${_ID}_LIBS")
@@ -348,8 +401,8 @@ detect_lib() {
     _label="UNIGD_${_ID}_CFLAGS/UNIGD_${_ID}_LIBS"
     if [ -n "$OVR_LIBS" ]; then
       for _x in $(getv "lib_${_id}_pcextra"); do
-        case " $OVR_LIBS " in
-          *" $_x "*) ;;
+        case "$OVR_LIBS" in
+          *"${_x#-l}"*) ;;
           *) OVR_LIBS="$_x $OVR_LIBS" ;;
         esac
       done
@@ -361,7 +414,7 @@ detect_lib() {
         found_src=$_label
         _ok=yes
       fi
-    elif detect_default "$_id"; then
+    elif detect_prefix "$_id" || detect_default "$_id"; then
       # The missing half came from the default sources.
       if [ -n "$OVR_CFLAGS" ]; then
         found_src="UNIGD_${_ID}_CFLAGS, libs from $found_src"
@@ -369,6 +422,11 @@ detect_lib() {
         found_src="UNIGD_${_ID}_LIBS, cflags from $found_src"
       fi
       _ok=yes
+    fi
+    if [ "$_ok" = yes ]; then
+      case " $OVR_LIBS" in
+        *" -L"*) USER_LIBDIRS=yes ;;
+      esac
     fi
     OVR_CFLAGS=""
     OVR_LIBS=""
@@ -378,14 +436,7 @@ detect_lib() {
     return 1
   fi
 
-  if [ -n "$INCLUDE_DIR" ] || [ -n "$LIB_DIR" ]; then
-    _cf="${INCLUDE_DIR:+-I$INCLUDE_DIR}"
-    if [ -n "$INCLUDE_DIR" ]; then
-      _cf="$_cf $(incsub_flags "$_sub" "$INCLUDE_DIR")"
-    fi
-    try_fallbacks "$_id" "$_cf" "${LIB_DIR:+-L$LIB_DIR}" "INCLUDE_DIR/LIB_DIR" && return 0
-  fi
-
+  detect_prefix "$_id" && return 0
   detect_default "$_id"
 }
 
@@ -415,7 +466,7 @@ OVR_LIBS=""
 ALL_CPPFLAGS=""
 ALL_LIBS=""
 SUMMARY=""
-USER_LIBDIRS=${LIB_DIR:+yes}
+USER_LIBDIRS=no
 
 for id in $UNIGD_LIBS; do
   ID=$(upper "$id")
@@ -424,10 +475,6 @@ for id in $UNIGD_LIBS; do
   status=""
   detail=""
   missing=no
-
-  if [ -n "$(getv "UNIGD_${ID}_LIBS")" ]; then
-    USER_LIBDIRS=yes
-  fi
 
   log ""
   log "=== $name ($kind)"
