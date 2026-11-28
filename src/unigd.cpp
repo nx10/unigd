@@ -219,6 +219,8 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 // Called by a top-level task callback (see .onLoad()).
 [[cpp11::register]] void unigd_toplevel_()
 {
+  // R device numbers are 1-based (1 is the null device) and R allows 64 slots
+  // (GE indices 0 to 63), so unigd devices use numbers 2 to 64.
   for (int devnum = 2; devnum <= 64; ++devnum)
   {
     const auto dev = unigd::unigd_device::from_device_number(devnum);

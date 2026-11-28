@@ -499,6 +499,8 @@ void unigd_device::dev_onExit(pDevDesc dd)
 {
   // An error interrupted drawing, mode(0) may not follow.
   m_in_mode = false;
+  // The failed graphics call is not recorded on the display list, so its
+  // partial primitives are dropped to keep the page consistent with replays.
   m_dc_buffer.clear();
 }
 
@@ -969,13 +971,22 @@ void protected_call_body(void* t_data)
   {
     token = e.token;
   }
+  catch (const std::exception& e)
+  {
+    REprintf("Error in unigd: %s
+", e.what());
+    call->failed = true;
+  }
   catch (...)
   {
+    REprintf("Error in unigd: unknown C++ exception
+");
     call->failed = true;
   }
   if (token != nullptr)
   {
-    // Finish the R error's unwind; it ends at R_ToplevelExec().
+    // Finish the R error's unwind; it ends at R_ToplevelExec(), which has
+    // already printed the error message.
     R_ContinueUnwind(token);
   }
 }

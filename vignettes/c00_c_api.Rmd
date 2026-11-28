@@ -424,7 +424,9 @@ Similarly, the `unigd_find_results.ids` array is owned by its
 
 `device_attach` and `device_get` read R's device list and must be called from
 R's main thread. All other API functions are safe to call from any thread and
-never throw C++ exceptions; failures are reported through return values.
+never throw C++ exceptions or raise R errors, also when called on R's main
+thread: failures are reported through return values (`NULL` or `false`). An R
+error or C++ exception inside unigd is printed to the R console instead.
 Internally, `unigd` uses a shared mutex to synchronize access to the plot store.
 
 Rendering at a new size, removing and clearing plots need R's main thread. The
