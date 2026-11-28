@@ -122,12 +122,14 @@ Page::Page(page_id_t t_id, gvertex<double> t_size) : id(t_id), size(t_size), dcs
 
 void Page::put(std::shared_ptr<DrawCall>&& t_dc)
 {
+  incomplete = false;
   t_dc->clip_id = cps.back().id;
   dcs.emplace_back(std::move(t_dc));
 }
 
 void Page::put(std::vector<std::shared_ptr<DrawCall>>&& t_dcs)
 {
+  incomplete = false;
   for (auto& cp : t_dcs)
   {
     cp->clip_id = cps.back().id;

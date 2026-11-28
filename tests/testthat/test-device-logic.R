@@ -521,7 +521,7 @@ test_that("a replay error without a message warns with a fallback text", {
   )
 })
 
-test_that("drawing after an interrupted replay keeps the page incomplete", {
+test_that("a graphics call that draws nothing keeps an interrupted page incomplete", {
   ugd(width = 400, height = 300)
   on.exit(dev.off())
   plot.new()
@@ -544,7 +544,6 @@ test_that("drawing after an interrupted replay keeps the page incomplete", {
   )
   st$jump <- FALSE
   points(NA, NA) # a graphics call that draws nothing
-  points(0.5, 0.5)
   ugd_render(width = 300, height = 200)
   expect_equal(st$runs, 2)
 })
@@ -694,8 +693,8 @@ test_that("a clear notifies clients once R is idle when resetting par() fails", 
   unigd_test_callback_attach_(d, 0, 0)
   local_mocked_bindings(par = function(...) stop("par boom"), .package = "graphics")
   expect_error(ugd_clear(), "par boom")
-  # Not while the error unwinds, but after the top-level call.
-  unigd_toplevel_()
+  # Not while the error unwinds, but at the next event processing.
+  pump_events()
   expect_equal(unigd_test_callback_detach_()$calls, 1)
   expect_equal(ugd_state()$hsize, 0)
 })
@@ -733,7 +732,7 @@ test_that("an interrupted remove notifies clients only once R is idle", {
   st$armed <- TRUE
   res <- tryCatch(ugd_remove(), interrupt = function(e) "interrupted")
   expect_equal(res, "interrupted")
-  unigd_toplevel_()
+  pump_events()
   cb <- unigd_test_callback_detach_()
   expect_equal(cb$calls, 1)
   expect_equal(cb$rendered, 1)
@@ -768,34 +767,6 @@ test_that("an interrupt while replaying an older plot in a C API call is raised 
   expect_match(ugd_render(page = 1, width = 300, height = 200), "first_plot",
     fixed = TRUE
   )
-})
-
-test_that("a busy render returns a plot that an interrupt left incomplete", {
-  ugd(width = 400, height = 300)
-  d <- dev.cur()
-  on.exit(close_devices(d))
-  on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
-  plot.new()
-  text(0.5, 0.5, "incomplete_probe")
-  st <- new.env()
-  st$jump <- FALSE
-  grDevices::recordGraphics(
-    if (st$jump) invokeRestart("unigd_test_jump"),
-    list(st = st),
-    getNamespace("unigd")
-  )
-  st$jump <- TRUE
-  withRestarts(
-    ugd_render(width = 300, height = 200),
-    unigd_test_jump = function() NULL
-  )
-  st$jump <- FALSE
-  # R is busy: the page as it is, at its stored size.
-  unigd_test_call_start_wait_(d, "render", 333, 222, 300, 5000)
-  res <- unigd_test_call_finish_()
-  expect_equal(res$status, "busy")
-  expect_true(res$ok)
-  expect_match(res$output, "incomplete_probe", fixed = TRUE)
 })
 
 test_that("a remove done before an R error in a C API call is reported done", {

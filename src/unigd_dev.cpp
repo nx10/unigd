@@ -1288,6 +1288,23 @@ void unigd_device::notify_changed()
   }
 }
 
+unigd_device::notify_on_failure::~notify_on_failure()
+{
+  if (!dev->m_notify_pending)
+  {
+    return;
+  }
+  try
+  {
+    auto self = std::static_pointer_cast<unigd_device>(dev->shared_from_this());
+    async::r_thread([self]() { self->notify_if_idle(); });
+  }
+  catch (...)
+  {
+    // No IPC: on_toplevel() delivers it later.
+  }
+}
+
 namespace
 {
 void warn_failed(const char* t_what, bool t_ok, const std::string& t_error)
@@ -1376,8 +1393,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     catch (const cpp11::unwind_exception& e)
     {
       interrupt = std::current_exception();
-      // The restore below replays through the same cpp11 call, which resets
-      // the value of the jump (e.g. what a tryCatch() handler gets).
+      // The restore below replays through the same cpp11 call. If it does
+      // not jump, R_UnwindProtect() only resets the CAR of the shared token
+      // (the jump's value, e.g. what a tryCatch() handler gets), which is
+      // restored before the jump goes on. If it jumps, that jump wins.
       jump_token = e.token;
       jump_value = CAR(e.token);
     }
@@ -1409,9 +1428,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     {
       end_failed_replay(dd, record);
     }
-    if (!interrupt)
+    if (restore_interrupt)
     {
       interrupt = restore_interrupt;
+      jump_token = nullptr;
     }
     m_target.set_index(m_target.get_newest_index());
   }
@@ -1432,6 +1452,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
 
 bool unigd_device::plt_clear()
 {
+  notify_on_failure on_failure{this};
   bool r = false;
   {
     rewrite_guard guard(this);
@@ -1476,6 +1497,7 @@ bool unigd_device::plt_remove(int index)
     return false;
   }
   index = *index_norm;
+  notify_on_failure on_failure{this};
 
   bool ok = true;
   std::string error;
@@ -2078,19 +2100,8 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(
         return nullptr;
       }
       // The task was cancelled before it started, so it never touches the
-      // renderer. The stored page as it is, also if an interrupted replay
-      // left it incomplete (R keeps what was drawn).
-      bool stored = false;
-      if (t_plot_id == ex::plot_id_newest)
-      {
-        stored = m_data_store->render(-1, renderer->get(), t_scale);
-      }
-      else if (const auto index = m_data_store->find_index(t_plot_id))
-      {
-        stored = m_data_store->render(static_cast<ex::plot_relative_t>(*index),
-                                      renderer->get(), t_scale);
-      }
-      if (!stored)
+      // renderer.
+      if (render_stored({0, 0}) != page_store::render_status::rendered)
       {
         *t_status = UNIGD_CALL_FAILED;
         return nullptr;

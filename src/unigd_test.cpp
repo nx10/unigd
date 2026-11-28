@@ -14,6 +14,7 @@
 #include <unigd_api.h>
 
 #include "r_thread.h"
+#include "unigd_dev.h"
 
 namespace
 {
@@ -347,6 +348,8 @@ struct callback_client_state
 {
   unigd_api_v1* api{nullptr};
   UNIGD_HANDLE handle{nullptr};
+  int devnum{0};
+  UNIGD_CLIENT_ID client_id{0};
   double width{0};
   double height{0};
   int calls{0};
@@ -398,8 +401,10 @@ cpp11::list unigd_test_callback_detach_();
   callback_state.api = api;
   callback_state.width = width;
   callback_state.height = height;
+  callback_state.devnum = devnum;
+  callback_state.client_id = api->register_client_id();
   callback_state.handle = api->device_attach(devnum, &callback_client,
-                                             api->register_client_id(), &callback_state);
+                                             callback_state.client_id, &callback_state);
   if (!callback_state.handle)
   {
     unigd_api_v1_destroy(api);
@@ -408,8 +413,8 @@ cpp11::list unigd_test_callback_detach_();
   }
 }
 
-// Stops the callback client (it stays attached, doing nothing) and reports
-// its callbacks and successful renders.
+// Detaches the callback client and reports its callbacks and successful
+// renders.
 [[cpp11::register]] cpp11::list unigd_test_callback_detach_()
 {
   using namespace cpp11::literals;
@@ -417,6 +422,14 @@ cpp11::list unigd_test_callback_detach_();
   const int rendered = callback_state.rendered;
   if (callback_state.handle)
   {
+    // Detach the client, so the device has none again.
+    const auto dev = unigd::unigd_device::from_device_number(callback_state.devnum);
+    unigd::ex::graphics_client* client = nullptr;
+    void* data = nullptr;
+    if (dev && dev->get_client(&client, callback_state.client_id, &data))
+    {
+      dev->remove_client();
+    }
     callback_state.api->device_destroy(callback_state.handle);
     unigd_api_v1_destroy(callback_state.api);
   }

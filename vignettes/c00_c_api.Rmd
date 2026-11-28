@@ -490,7 +490,7 @@ while R is drawing waits until the drawing has finished, and a render returns
 the stored plot at its current size, as replaying in the middle of drawing
 code would break it; the client then receives a `state_change` once R has
 finished, so it can ask again. Calls that are still deferred 10 seconds after
-the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays or while an R error or interrupt unwinds (it follows once R is idle), and
+the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays or while an R error or interrupt unwinds (it follows when R next processes events), and
 clients may call the API from it on R's main thread.
 
 `device_destroy` may be called from any thread. If the handle holds the last

@@ -293,6 +293,15 @@ class unigd_device : public generic_dev<unigd_device>
   // called while an R jump unwinds.
   void notify_changed();
 
+  // In plt_clear() and plt_remove(): if they fail with a notification
+  // pending, queues a task that delivers it at R's next event processing
+  // (task callbacks do not run after a top-level error). Runs no R code.
+  struct notify_on_failure
+  {
+    unigd_device* dev;
+    ~notify_on_failure();
+  };
+
   // The display list belongs to the newest plot. False after removing the
   // newest plot when the one before it had no snapshot to replay: the display
   // list still holds the removed plot, so the remaining one keeps its stored
