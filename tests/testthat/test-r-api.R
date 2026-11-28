@@ -24,6 +24,33 @@ test_that("ugd_save() writes the rendered bytes", {
     expect_identical(readBin(tf, "raw", file.size(tf)), expected)
   }
   expect_error(ugd_save(file.path(tf, "missing", "x.svg")), "Cannot open file")
+
+  # non-ASCII path
+  dir <- file.path(tempdir(), "unigd-ü日")
+  dir.create(dir, showWarnings = FALSE)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  f <- file.path(dir, "ä.svg")
+  ugd_save(f)
+  expect_true(file.exists(f))
+  expect_identical(readLines(f, warn = FALSE)[1], strsplit(ugd_render(), "\n")[[1]][1])
+})
+
+test_that("ugd_save() writes to connections", {
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot(1:3)
+  tf <- tempfile()
+  on.exit(unlink(tf), add = TRUE)
+
+  con <- file(tf, "w")
+  ugd_save(con, as = "svg")
+  close(con)
+  expect_identical(paste(readLines(tf), collapse = "\n"), ugd_render(as = "svg"))
+
+  con <- file(tf, "wb")
+  ugd_save(con, as = "png")
+  close(con)
+  expect_identical(readBin(tf, "raw", file.size(tf)), ugd_render(as = "png"))
 })
 
 test_that("device numbers can be plain integers", {

@@ -322,6 +322,15 @@ ugd_save <- function(file,
            "e.g. `ugd_save(..., as = \"svg\")`)")
     }
   }
+  if (inherits(file, "connection")) {
+    ret <- unigd_render_(which, page - 1, width, height, zoom, as)
+    if (is.character(ret)) {
+      writeLines(text = ret, con = file, useBytes = TRUE)
+    } else {
+      writeBin(object = ret, con = file)
+    }
+    return(invisible())
+  }
   unigd_save_(which, page - 1, width, height, zoom, as, path.expand(file))
 }
 
