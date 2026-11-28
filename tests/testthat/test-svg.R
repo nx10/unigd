@@ -110,7 +110,7 @@ test_that("web_fonts can not break out of the URL or the CDATA section", {
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
   escaped <- paste0(
     "https://a.example/\\\"); } .httpgd text { display: none; } ",
-    "]]></style>\\\\\\a x"
+    "]]>\\3C /style>\\\\\\a x"
   )
   import <- paste0("@import url(\"", escaped, "\");\n")
   expect_true(grepl(import, style, fixed = TRUE))
@@ -118,6 +118,8 @@ test_that("web_fonts can not break out of the URL or the CDATA section", {
   imports <- grep("@import", strsplit(style, "\n")[[1]], value = TRUE)
   expect_length(imports, 1)
   expect_match(imports, "\");$")
+  # no "<", which could end an HTML <style> element
+  expect_no_match(ugd_web_fonts_css(url), "<", fixed = TRUE)
 })
 
 test_that("default SVG output has no web fonts", {
@@ -135,8 +137,7 @@ test_that("ugd_web_fonts_css() is the CSS of the SVG, and can be passed back", {
   fonts <- list("@font-face { font-family: A; src: url(a.woff2); }", "B")
   css <- ugd_web_fonts_css(fonts)
   expect_equal(
-    trimws(strsplit(css, "
-")[[1]]),
+    trimws(strsplit(css, "\n")[[1]]),
     c(
       "@import url(\"https://fonts.example.com/B.css\");",
       "@font-face { font-family: A; src: url(a.woff2); }"

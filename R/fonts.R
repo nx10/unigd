@@ -114,9 +114,14 @@ glyph_ids <- function(chars, path, index) {
 #' The CSS rules that [ugd()] writes into the style block of SVG output for
 #' `web_fonts`. Use it to add the fonts once to an HTML page that inlines
 #' portable SVGs (`svgp`), which have no style block, as the viewer of
-#' 'httpgd' does. Family names are looked up as in [ugd()]; passing the result
+#' 'httpgd' does. Family names are looked up as in [ugd()]. Passing the result
 #' as `web_fonts` to [ugd()] gives the same SVG output without looking them up
-#' again.
+#' again. Pass it alone, not together with other `web_fonts` elements: it
+#' starts with `@import` rules, which must precede all other rules.
+#'
+#' The CSS is meant for the content of a `<style>` element set through the
+#' DOM (e.g. `textContent`), not for pasting into HTML: URLs are escaped, but
+#' `@import` and `@font-face` rules from `web_fonts` are kept as they are.
 #'
 #' @param web_fonts Web fonts, as in [ugd()].
 #'
@@ -126,7 +131,7 @@ glyph_ids <- function(chars, path, index) {
 #'
 #' @examples
 #' ugd_web_fonts_css("https://fonts.googleapis.com/css2?family=Roboto")
-ugd_web_fonts_css <- function(web_fonts = list()) {
+ugd_web_fonts_css <- function(web_fonts = getOption("unigd.web_fonts", list())) {
   validate_web_fonts(web_fonts)
 }
 
@@ -191,5 +196,7 @@ family_imports <- function(family) {
 # Contents of a double quoted CSS string.
 css_string <- function(x) {
   x <- gsub("([\\\\\"])", "\\\\\\1", x, perl = TRUE)
-  gsub("[\n\r\f]", "\\\\a ", x, perl = TRUE)
+  x <- gsub("[\n\r\f]", "\\\\a ", x, perl = TRUE)
+  # so a URL can not close an HTML <style> element
+  gsub("<", "\\3C ", x, fixed = TRUE)
 }
