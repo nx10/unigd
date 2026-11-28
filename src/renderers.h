@@ -20,6 +20,12 @@ class render_target : public ex::render_data
 {
  public:
   virtual void render(const Page& t_page, double t_scale) = 0;
+
+  // False if the last render() could not produce valid output.
+  bool ok() const { return m_ok; }
+
+ protected:
+  bool m_ok{true};
 };
 
 using renderer_gen = std::function<std::unique_ptr<render_target>()>;

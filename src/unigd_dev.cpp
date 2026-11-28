@@ -1,12 +1,16 @@
 
 #include "unigd_dev.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 #include <cpp11/as.hpp>
 #include <cpp11/doubles.hpp>
@@ -43,6 +47,24 @@ static const char* normalize_family(const char* family, int face)
     return "sans";
   }
   return family;
+}
+
+// CSS generic family for the R base families.
+static const char* generic_family(const char* family)
+{
+  if (std::strcmp(family, "sans") == 0)
+  {
+    return "sans-serif";
+  }
+  if (std::strcmp(family, "serif") == 0)
+  {
+    return "serif";
+  }
+  if (std::strcmp(family, "mono") == 0)
+  {
+    return "monospace";
+  }
+  return "";
 }
 
 static const char* face_key(int face)
@@ -357,7 +379,17 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 
   const char* norm = normalize_family(family, face);
 
-  // Resolve font file: user alias overrides systemfonts discovery
+  std::string system_alias;
+  if (system_aliases[norm] != R_NilValue)
+  {
+    cpp11::sexp sys = system_aliases[norm];
+    if (TYPEOF(sys) == STRSXP && Rf_length(sys) == 1)
+    {
+      system_alias = cpp11::as_cpp<std::string>(sys);
+    }
+  }
+
+  // Resolve font file: user alias file > system alias > family
   FontSettings font = {};
   std::string alias_file = lookup_user_alias(norm, user_aliases, face, "file");
   if (!alias_file.empty())
@@ -369,26 +401,23 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
   }
   else
   {
-    font = locate_font_with_features(norm, is_italic(face), is_bold(face));
+    font = locate_font_with_features(system_alias.empty() ? norm : system_alias.c_str(),
+                                     is_italic(face), is_bold(face));
   }
 
   FontCacheEntry entry;
   entry.file = font.file;
   entry.index = font.index;
   entry.weight = get_font_weight(font.file, font.index);
+  entry.generic = generic_family(norm);
+  entry.key = entry.file + "|" + std::to_string(entry.index);
 
-  // Resolve display name: system alias > user alias > font file metadata > family
-  if (system_aliases[norm] != R_NilValue)
+  // Output name, so viewers draw the font the metrics came from:
+  // user alias name > font file family > system alias > family
+  entry.name = lookup_user_alias(norm, user_aliases, face, "name");
+  if (entry.name == norm)
   {
-    cpp11::sexp sys = system_aliases[norm];
-    if (TYPEOF(sys) == STRSXP && Rf_length(sys) == 1)
-    {
-      entry.name = cpp11::as_cpp<std::string>(sys);
-    }
-  }
-  if (entry.name.empty())
-  {
-    entry.name = lookup_user_alias(norm, user_aliases, face, "name");
+    entry.name.clear();  // plain file alias, no explicit name
   }
   if (entry.name.empty())
   {
@@ -397,10 +426,10 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
     {
       entry.name = std::string(buf, strnlen(buf, 100));
     }
-    else
-    {
-      entry.name = norm;
-    }
+  }
+  if (entry.name.empty())
+  {
+    entry.name = system_alias.empty() ? norm : system_alias;
   }
 
   // Build CSS font-feature-settings
@@ -414,6 +443,384 @@ const FontCacheEntry& unigd_device::resolve_font(const char* family, int face)
 
   auto result = m_font_cache.emplace(std::move(key), std::move(entry));
   return result.first->second;
+}
+
+// FONT FALLBACK
+// The Cairo renderers use one face per string, so text records which parts
+// the main font cannot draw and which font systemfonts falls back to. The
+// metrics callbacks measure those parts with the fallback font too.
+
+namespace
+{
+const char* const replacement_char = "\xEF\xBF\xBD";  // U+FFFD
+
+// Decodes the code point at t_str[t_pos]. Returns the sequence length, or 0
+// for an invalid sequence (one byte to skip).
+std::size_t utf8_decode(const char* t_str, std::size_t t_n, std::size_t t_pos,
+                        uint32_t* t_cp)
+{
+  const auto lead = static_cast<unsigned char>(t_str[t_pos]);
+  std::size_t len = 0;
+  uint32_t cp = 0;
+  if (lead < 0x80)
+  {
+    *t_cp = lead;
+    return 1;
+  }
+  if (lead >= 0xC2 && lead <= 0xDF)
+  {
+    len = 2;
+    cp = lead & 0x1F;
+  }
+  else if (lead >= 0xE0 && lead <= 0xEF)
+  {
+    len = 3;
+    cp = lead & 0x0F;
+  }
+  else if (lead >= 0xF0 && lead <= 0xF4)
+  {
+    len = 4;
+    cp = lead & 0x07;
+  }
+  if (len == 0 || t_pos + len > t_n)
+  {
+    return 0;
+  }
+  for (std::size_t k = 1; k < len; ++k)
+  {
+    const auto c = static_cast<unsigned char>(t_str[t_pos + k]);
+    if (c < 0x80 || c > 0xBF)
+    {
+      return 0;
+    }
+    cp = (cp << 6) | (c & 0x3F);
+  }
+  // overlong forms, surrogates, out of range
+  if ((len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) ||
+      (cp >= 0xD800 && cp <= 0xDFFF))
+  {
+    return 0;
+  }
+  *t_cp = cp;
+  return len;
+}
+
+std::string utf8_encode(uint32_t t_cp)
+{
+  std::string s;
+  if (t_cp < 0x80)
+  {
+    s.push_back(static_cast<char>(t_cp));
+  }
+  else if (t_cp < 0x800)
+  {
+    s.push_back(static_cast<char>(0xC0 | (t_cp >> 6)));
+    s.push_back(static_cast<char>(0x80 | (t_cp & 0x3F)));
+  }
+  else if (t_cp < 0x10000)
+  {
+    s.push_back(static_cast<char>(0xE0 | (t_cp >> 12)));
+    s.push_back(static_cast<char>(0x80 | ((t_cp >> 6) & 0x3F)));
+    s.push_back(static_cast<char>(0x80 | (t_cp & 0x3F)));
+  }
+  else
+  {
+    s.push_back(static_cast<char>(0xF0 | (t_cp >> 18)));
+    s.push_back(static_cast<char>(0x80 | ((t_cp >> 12) & 0x3F)));
+    s.push_back(static_cast<char>(0x80 | ((t_cp >> 6) & 0x3F)));
+    s.push_back(static_cast<char>(0x80 | (t_cp & 0x3F)));
+  }
+  return s;
+}
+
+bool is_selector_or_joiner(uint32_t t_cp)
+{
+  return (t_cp >= 0xFE00 && t_cp <= 0xFE0F) || (t_cp >= 0xE0100 && t_cp <= 0xE01EF) ||
+         t_cp == 0x200D;
+}
+
+// Code points drawn with the preceding character: combining marks,
+// variation selectors, emoji modifiers and tags, and ZWJ.
+bool attaches(uint32_t t_cp)
+{
+  return is_selector_or_joiner(t_cp) || (t_cp >= 0x0300 && t_cp <= 0x036F) ||
+         (t_cp >= 0x1AB0 && t_cp <= 0x1AFF) || (t_cp >= 0x1DC0 && t_cp <= 0x1DFF) ||
+         (t_cp >= 0x20D0 && t_cp <= 0x20FF) || (t_cp >= 0xFE20 && t_cp <= 0xFE2F) ||
+         (t_cp >= 0x1F3FB && t_cp <= 0x1F3FF) || (t_cp >= 0xE0020 && t_cp <= 0xE007F);
+}
+
+// Fallback font systemfonts picks for a string; empty family if that is the
+// font itself or none was found.
+GlyphFont query_fallback(const FontCacheEntry& t_font, const std::string& t_str)
+{
+  GlyphFont gf;
+  const FontSettings fb =
+      get_fallback(t_str.c_str(), t_font.file.c_str(), static_cast<int>(t_font.index));
+  char buf[100];
+  if (fb.file[0] != '\0' && (t_font.file != fb.file || t_font.index != fb.index) &&
+      get_font_family(fb.file, static_cast<int>(fb.index), buf, 100))
+  {
+    gf.family = std::string(buf, strnlen(buf, 100));
+    gf.file = fb.file;
+    gf.index = fb.index;
+  }
+  return gf;
+}
+}  // namespace
+
+// Valid UTF-8 copy of t_str: invalid bytes become U+FFFD, so measuring and
+// drawing see the same characters and renderers never get invalid UTF-8.
+static std::string sanitize_utf8(const char* t_str)
+{
+  const std::size_t n = std::strlen(t_str);
+  if (std::none_of(t_str, t_str + n, [](char c) { return (c & 0x80) != 0; }))
+  {
+    return std::string(t_str, n);
+  }
+  std::string out;
+  out.reserve(n + 8);
+  for (std::size_t i = 0; i < n;)
+  {
+    uint32_t cp = 0;
+    const std::size_t len = utf8_decode(t_str, n, i, &cp);
+    if (len == 0)
+    {
+      out += replacement_char;
+      ++i;
+    }
+    else
+    {
+      out.append(t_str + i, len);
+      i += len;
+    }
+  }
+  return out;
+}
+
+// Looks up which code points of the 256-wide block around t_cp the font has,
+// in one call of the internal R function glyph_ids() (systemfonts'
+// get_fallback() does not check the font file itself, and its C API has no
+// glyph index lookup). Nothing is cached if the lookup fails.
+void unigd_device::m_lookup_coverage(const FontCacheEntry& t_font, uint32_t t_cp)
+{
+  auto& cov = m_glyph_cache[t_font.key];
+  const uint32_t first = std::max<uint32_t>(t_cp & ~0xFFu, 0x80);
+  std::vector<uint32_t> cps;
+  for (uint32_t cp = first; cp <= (t_cp | 0xFFu) && cp <= 0x10FFFF; ++cp)
+  {
+    if ((cp < 0xD800 || cp > 0xDFFF) && cov.covered.count(cp) == 0)
+    {
+      cps.push_back(cp);
+    }
+  }
+  if (cps.empty())
+  {
+    return;
+  }
+  cpp11::writable::strings chars(static_cast<R_xlen_t>(cps.size()));
+  for (std::size_t i = 0; i < cps.size(); ++i)
+  {
+    chars[static_cast<R_xlen_t>(i)] = cpp11::r_string(utf8_encode(cps[i]));
+  }
+  cpp11::sexp ids;
+  {
+    // R may run queued R thread tasks while it evaluates; they must defer
+    // instead of replaying inside this graphics engine call.
+    busy_scope busy(this);
+    busy.commit();
+    ids = cpp11::package("unigd")["glyph_ids"](chars, t_font.file,
+                                               static_cast<int>(t_font.index));
+  }
+  if (TYPEOF(ids) != INTSXP || Rf_xlength(ids) != static_cast<R_xlen_t>(cps.size()))
+  {
+    return;
+  }
+  for (std::size_t i = 0; i < cps.size(); ++i)
+  {
+    cov.covered.emplace(cps[i], INTEGER(ids)[i] != 0);
+  }
+}
+
+GlyphFont unigd_device::glyph_font(const FontCacheEntry& t_font, uint32_t t_cp)
+{
+  if (t_cp < 0x80 || t_cp > 0x10FFFF)
+  {
+    return {};
+  }
+  auto& cov = m_glyph_cache[t_font.key];
+  const auto fb = cov.fallback.find(t_cp);
+  if (fb != cov.fallback.end())
+  {
+    return fb->second;
+  }
+  auto it = cov.covered.find(t_cp);
+  if (it == cov.covered.end())
+  {
+    m_lookup_coverage(t_font, t_cp);
+    it = cov.covered.find(t_cp);
+  }
+  const bool known = it != cov.covered.end();
+  if (known && it->second)
+  {
+    return {};
+  }
+  // Missing, or coverage unknown: systemfonts decides (not cached if unknown).
+  GlyphFont gf = query_fallback(t_font, utf8_encode(t_cp));
+  if (known)
+  {
+    cov.fallback.emplace(t_cp, gf);
+  }
+  return gf;
+}
+
+std::vector<FallbackRun> unigd_device::fallback_runs(const FontCacheEntry& t_font,
+                                                     const std::string& t_str)
+{
+  std::vector<FallbackRun> runs;
+  const std::size_t n = t_str.size();
+  const char* s = t_str.c_str();
+  if (std::none_of(s, s + n, [](char c) { return (c & 0x80) != 0; }))
+  {
+    return runs;
+  }
+
+  // clusters: byte range and code points
+  struct Cluster
+  {
+    std::size_t begin;
+    std::size_t end;
+    std::vector<uint32_t> cps;
+  };
+
+  std::vector<Cluster> clusters;
+  bool joined = false;  // previous code point was ZWJ
+  for (std::size_t i = 0; i < n;)
+  {
+    uint32_t cp = 0xFFFD;
+    std::size_t len = utf8_decode(s, n, i, &cp);
+    if (len == 0)
+    {
+      len = 1;  // not reached for sanitized input
+    }
+    if (!clusters.empty() && (joined || attaches(cp)))
+    {
+      clusters.back().end = i + len;
+      clusters.back().cps.push_back(cp);
+    }
+    else
+    {
+      clusters.push_back({i, i + len, {cp}});
+    }
+    joined = cp == 0x200D;
+    i += len;
+  }
+
+  auto& cov = m_glyph_cache[t_font.key];
+  for (const auto& c : clusters)
+  {
+    GlyphFont gf;
+    if (c.cps.front() >= 0x80)
+    {
+      gf = glyph_font(t_font, c.cps.front());
+    }
+    else if (c.cps.size() > 1)
+    {
+      // ASCII base with marks (keycaps, tag sequences): if the font lacks any
+      // attached character, the fallback for the whole sequence draws it.
+      bool missing = false;
+      bool known = true;
+      for (std::size_t k = 1; k < c.cps.size() && !missing; ++k)
+      {
+        if (c.cps[k] < 0x80)
+        {
+          continue;
+        }
+        auto it = cov.covered.find(c.cps[k]);
+        if (it == cov.covered.end())
+        {
+          m_lookup_coverage(t_font, c.cps[k]);
+          it = cov.covered.find(c.cps[k]);
+        }
+        known = known && it != cov.covered.end();
+        missing = it == cov.covered.end() || !it->second;
+      }
+      if (missing)
+      {
+        const std::string seq = t_str.substr(c.begin, c.end - c.begin);
+        const auto sq = cov.sequences.find(seq);
+        if (sq != cov.sequences.end())
+        {
+          gf = sq->second;
+        }
+        else
+        {
+          gf = query_fallback(t_font, seq);
+          // Platforms may map the sequence by its (covered) first character:
+          // then use the font of a missing attached character, marks first.
+          for (int pass = 0; pass < 2 && gf.family.empty(); ++pass)
+          {
+            for (std::size_t k = 1; k < c.cps.size() && gf.family.empty(); ++k)
+            {
+              if (c.cps[k] >= 0x80 && is_selector_or_joiner(c.cps[k]) == (pass == 1))
+              {
+                gf = glyph_font(t_font, c.cps[k]);
+              }
+            }
+          }
+          if (known)
+          {
+            cov.sequences.emplace(seq, gf);
+          }
+        }
+      }
+    }
+    if (gf.family.empty())
+    {
+      continue;
+    }
+    if (!runs.empty() && runs.back().end == c.begin && runs.back().font.file == gf.file &&
+        runs.back().font.index == gf.index)
+    {
+      runs.back().end = c.end;
+    }
+    else
+    {
+      runs.push_back({c.begin, c.end, std::move(gf)});
+    }
+  }
+  return runs;
+}
+
+// Width in points; parts drawn with a fallback font are measured with it.
+double unigd_device::str_width(const std::string& t_str, const FontCacheEntry& t_font,
+                               double t_size, const std::vector<FallbackRun>& t_runs)
+{
+  const auto measure =
+      [&](const std::string& s, const std::string& file, unsigned int index)
+  {
+    double w = 0.0;
+    return string_width(s.c_str(), file.c_str(), static_cast<int>(index), t_size, 1e4, 1,
+                        &w) == 0
+               ? w
+               : 0.0;
+  };
+  double width = 0.0;
+  std::size_t pos = 0;
+  for (const auto& run : t_runs)
+  {
+    if (run.begin > pos)
+    {
+      width += measure(t_str.substr(pos, run.begin - pos), t_font.file, t_font.index);
+    }
+    width += measure(t_str.substr(run.begin, run.end - run.begin), run.font.file,
+                     run.font.index);
+    pos = run.end;
+  }
+  if (pos < t_str.size() || t_runs.empty())
+  {
+    width += measure(t_str.substr(pos), t_font.file, t_font.index);
+  }
+  return width * 72. / 1e4;
 }
 
 // DEVICE CALLBACKS
@@ -513,9 +920,12 @@ void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* 
   }
 
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
+  const GlyphFont gf = glyph_font(font, static_cast<uint32_t>(c));
+  const bool main = gf.family.empty();
 
-  int error = glyph_metrics(c, font.file.c_str(), font.index, gc->ps * gc->cex, 1e4,
-                            ascent, descent, width);
+  int error = glyph_metrics(c, main ? font.file.c_str() : gf.file.c_str(),
+                            static_cast<int>(main ? font.index : gf.index),
+                            gc->ps * gc->cex, 1e4, ascent, descent, width);
   if (error != 0)
   {
     *ascent = 0;
@@ -531,18 +941,8 @@ void unigd_device::dev_metricInfo(int c, pGEcontext gc, double* ascent, double* 
 double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
-
-  double width = 0.0;
-
-  int error =
-      string_width(str, font.file.c_str(), font.index, gc->ps * gc->cex, 1e4, 1, &width);
-
-  if (error != 0)
-  {
-    width = 0.0;
-  }
-
-  return width * 72. / 1e4;
+  const std::string s = sanitize_utf8(str);
+  return str_width(s, font, gc->ps * gc->cex, fallback_runs(font, s));
 }
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
@@ -654,11 +1054,21 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
                             pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
+  std::string s = sanitize_utf8(str);
+  const auto runs = fallback_runs(font, s);
+  const double width = str_width(s, font, gc->ps * gc->cex, runs);
+  std::vector<renderers::FontRun> font_runs;
+  font_runs.reserve(runs.size());
+  for (const auto& run : runs)
+  {
+    font_runs.push_back({run.begin, run.end, run.font.family});
+  }
 
   put(std::make_unique<renderers::Text>(
-      gc->col, gvertex<double>{x, y}, str, rot, hadj,
+      gc->col, gvertex<double>{x, y}, std::move(s), rot, hadj,
       renderers::TextInfo{font.weight, font.features_css, font.name, gc->cex * gc->ps,
-                          is_italic(gc->fontface), dev_strWidth(str, gc, dd)}));
+                          is_italic(gc->fontface), width, font.generic,
+                          std::move(font_runs)}));
 }
 
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
@@ -905,15 +1315,14 @@ bool unigd_device::plt_render(int index, double width, double height,
   }
 
   debug_println("check cached size");
-  if (m_data_store->render_if_size(*index_norm, t_renderer, t_scale, {width, height}))
+  const auto status =
+      m_data_store->render_if_size(*index_norm, t_renderer, t_scale, {width, height});
+  if (status != page_store::render_status::size_mismatch)
   {
-    return true;
+    return status == page_store::render_status::rendered;
   }
-  else
-  {
-    debug_println("graphics engine rerender");
-    plt_prerender(*index_norm, width, height);
-  }
+  debug_println("graphics engine rerender");
+  plt_prerender(*index_norm, width, height);
   debug_println("render");
   return m_data_store->render(*index_norm, t_renderer, t_scale);
 }
@@ -1196,13 +1605,18 @@ std::unique_ptr<ex::render_data> unigd_device::api_render(ex::renderer_id_t t_re
     auto renderer =
         std::make_shared<std::unique_ptr<renderers::render_target>>(ren.generator());
 
-    const bool cached =
+    const auto status =
         (t_plot_id == ex::plot_id_newest)
             ? m_data_store->render_if_size(-1, renderer->get(), t_scale,
                                            {t_width, t_height})
             : m_data_store->render_id_if_size(t_plot_id, renderer->get(), t_scale,
                                               {t_width, t_height});
-    if (!cached &&
+    // A failed render is not retried: a replay would fail the same way.
+    if (status == page_store::render_status::failed)
+    {
+      return nullptr;
+    }
+    if (status != page_store::render_status::rendered &&
         !run_on_r_thread(
             [renderer, t_plot_id, t_width, t_height,
              t_scale](unigd_device* dev) -> std::experimental::optional<bool>

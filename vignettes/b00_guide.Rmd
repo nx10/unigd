@@ -197,7 +197,10 @@ to capture its ID.
 - `"meta"`: Plot metadata in JSON format. Includes complexity (number of draw
   calls and clipping planes). Guaranteed O(1) render time regardless of
   plot complexity.
-- `"json"`: All information `unigd` has about a plot, in JSON format.
+- `"json"`: All information `unigd` has about a plot, in JSON format. Colors
+  are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
+  colors end in `00`), as understood by R and CSS. Numbers that are not finite
+  are written as `null`.
 
 ## Performance considerations
 

@@ -150,7 +150,7 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
   auto renderer = ren.generator();
   if (!dev->plt_render(page, width / zoom, height / zoom, renderer.get(), zoom))
   {
-    cpp11::stop("Plot does not exist.");
+    cpp11::stop(renderer->ok() ? "Plot does not exist." : "Rendering failed.");
   }
 
   const uint8_t* buf;

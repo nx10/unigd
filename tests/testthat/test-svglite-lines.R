@@ -42,21 +42,22 @@ test_that("blank lines are omitted", {
 })
 
 test_that("lines lty becomes stroke-dasharray", {
+  # dash units are lwd (1/96 in), the document is in 1/72 in
   expect_equal(dash_array(lty = 1), NA_integer_)
-  expect_equal(dash_array(lty = 2), c(4, 4))
-  expect_equal(dash_array(lty = 3), c(1, 3))
-  expect_equal(dash_array(lty = 4), c(1, 3, 4, 3))
-  expect_equal(dash_array(lty = 5), c(7, 3))
-  expect_equal(dash_array(lty = 6), c(2, 2, 6, 2))
-  expect_equal(dash_array(lty = "1F"), c(1, 15))
-  expect_equal(dash_array(lty = "1234"), c(1, 2, 3, 4))
+  expect_equal(dash_array(lty = 2), c(4, 4) * 0.75)
+  expect_equal(dash_array(lty = 3), c(1, 3) * 0.75)
+  expect_equal(dash_array(lty = 4), c(1, 3, 4, 3) * 0.75)
+  expect_equal(dash_array(lty = 5), c(7, 3) * 0.75)
+  expect_equal(dash_array(lty = 6), c(2, 2, 6, 2) * 0.75)
+  expect_equal(dash_array(lty = "1F"), c(1, 15) * 0.75)
+  expect_equal(dash_array(lty = "1234"), c(1, 2, 3, 4) * 0.75)
 })
 
 test_that("stroke-dasharray scales with lwd > 1", {
-  expect_equal(dash_array(lty = 2, lwd = 1), c(4, 4))
-  expect_equal(dash_array(lty = 2, lwd = 1/2), c(4, 4))
-  expect_equal(dash_array(lty = 2, lwd = 1.1), c(4.4, 4.4))
-  expect_equal(dash_array(lty = 2, lwd = 2), c(8, 8))
+  expect_equal(dash_array(lty = 2, lwd = 1), c(3, 3))
+  expect_equal(dash_array(lty = 2, lwd = 1/2), c(3, 3))
+  expect_equal(dash_array(lty = 2, lwd = 1.1), c(3.3, 3.3))
+  expect_equal(dash_array(lty = 2, lwd = 2), c(6, 6))
 })
 
 test_that("line end shapes", {

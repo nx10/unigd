@@ -1,5 +1,7 @@
 #include "renderer_meta.h"
 
+#include "renderer_json.h"  // for num()
+
 namespace unigd
 {
 namespace renderers
@@ -21,9 +23,9 @@ void RendererMeta::page(const Page& t_page)
   fmt::format_to(
       std::back_inserter(os),
       "{{\n "
-      R""("id": "{}", "w": {:.2f}, "h": {:.2f}, "scale": {:.2f}, clips: {}, draw_calls: {})""
+      R""("id": "{}", "w": {:.2f}, "h": {:.2f}, "scale": {:.2f}, "clips": {}, "draw_calls": {})""
       "\n}}",
-      t_page.id, t_page.size.x, t_page.size.y, m_scale, t_page.cps.size(),
+      t_page.id, num(t_page.size.x), num(t_page.size.y), num(m_scale), t_page.cps.size(),
       t_page.dcs.size());
 }
 

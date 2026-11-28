@@ -49,6 +49,8 @@ BugReports: https://github.com/nx10/unigd/issues
 Suggests:
     testthat (>= 3.0.0),
     xml2 (>= 1.0.0),
+    jsonlite,
+    png,
     fontquiver (>= 0.2.0),
     covr,
     knitr,

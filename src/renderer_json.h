@@ -1,6 +1,8 @@
 #ifndef __UNIGD_RENDERER_JSON_H__
 #define __UNIGD_RENDERER_JSON_H__
 
+#include <cmath>
+
 #include <fmt/format.h>
 
 #include "renderers.h"
@@ -9,6 +11,17 @@ namespace unigd
 {
 namespace renderers
 {
+// Number that prints as null when not finite, so JSON output stays valid.
+struct jnum
+{
+  double v;
+};
+
+inline jnum num(double t_v)
+{
+  return {t_v};
+}
+
 class RendererJSON : public render_target, public draw_call_visitor
 {
  public:
@@ -34,5 +47,18 @@ class RendererJSON : public render_target, public draw_call_visitor
 
 }  // namespace renderers
 }  // namespace unigd
+
+template <>
+struct fmt::formatter<unigd::renderers::jnum> : fmt::formatter<double>
+{
+  auto format(unigd::renderers::jnum t_n, fmt::format_context& t_ctx) const
+  {
+    if (!std::isfinite(t_n.v))
+    {
+      return fmt::format_to(t_ctx.out(), "null");
+    }
+    return fmt::formatter<double>::format(t_n.v, t_ctx);
+  }
+};
 
 #endif /* __UNIGD_RENDERER_JSON_H__ */

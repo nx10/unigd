@@ -27,14 +27,75 @@
 
 #define R_NO_REMAP
 #include <R_ext/GraphicsEngine.h>
+#include <cstring>
+#include <exception>
 #include <memory>
 
 #include <cpp11/R.hpp>
 #include <cpp11/integers.hpp>
 #include <cpp11/list.hpp>
+#include <cpp11/protect.hpp>
 
 namespace unigd
 {
+
+// Runs a device callback body so that no C++ exception crosses the graphics
+// engine's C frames: an R error raised inside (cpp11::unwind_exception)
+// continues unwinding once the C++ frames are gone, other exceptions become R
+// errors. Same pattern as cpp11's BEGIN_CPP11/END_CPP11.
+template <typename F>
+auto device_call(F&& t_fun) -> decltype(t_fun())
+{
+  SEXP token = R_NilValue;
+  char msg[512] = "";
+  try
+  {
+    return t_fun();
+  }
+  catch (cpp11::unwind_exception& e)
+  {
+    token = e.token;
+  }
+  catch (std::exception& e)
+  {
+    std::strncpy(msg, e.what(), sizeof(msg) - 1);
+  }
+  catch (...)
+  {
+    std::strncpy(msg, "C++ error (unknown cause)", sizeof(msg) - 1);
+  }
+  if (token != R_NilValue)
+  {
+    R_ContinueUnwind(token);
+  }
+  Rf_error("%s", msg);
+}
+
+// For callbacks R expects to return normally (close, onExit, size: they run
+// while R creates or kills the device): never longjmp, report and go on.
+// Returns false if t_fun did not complete.
+template <typename F>
+bool device_call_noexcept(const char* t_what, F&& t_fun) noexcept
+{
+  try
+  {
+    t_fun();
+    return true;
+  }
+  catch (cpp11::unwind_exception&)
+  {
+    REprintf("unigd: R error in %s callback ignored\n", t_what);
+  }
+  catch (std::exception& e)
+  {
+    REprintf("unigd: error in %s callback ignored: %s\n", t_what, e.what());
+  }
+  catch (...)
+  {
+    REprintf("unigd: error in %s callback ignored\n", t_what);
+  }
+  return false;
+}
 
 template <class T>
 class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
@@ -394,9 +455,24 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   static void close_callback(pDevDesc dd)
   {
     auto* container = static_cast<device_container*>(dd->deviceSpecific);
-    container->device->dev_close(dd);
-    container->device->m_dd = nullptr;
-    delete container;
+    if (container == nullptr)
+    {
+      return;
+    }
+
+    // Releases the device on every path, also if dev_close() fails.
+    struct release
+    {
+      device_container* c;
+
+      ~release()
+      {
+        c->device->m_dd = nullptr;
+        delete c;
+      }
+    } guard{container};
+
+    device_call_noexcept("close", [&] { container->device->dev_close(dd); });
   }
 
   // Allocate and populate a DevDesc, wiring all callbacks to this object's
@@ -424,16 +500,16 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     // dd->deviceSpecific and forwards to the corresponding virtual method.
     dd->activate = [](pDevDesc dd)
     {
-      from_dd(dd)->dev_activate(dd);
+      return device_call([&] { return from_dd(dd)->dev_activate(dd); });
     };
     dd->deactivate = [](pDevDesc dd)
     {
-      from_dd(dd)->dev_deactivate(dd);
+      return device_call([&] { return from_dd(dd)->dev_deactivate(dd); });
     };
     dd->close = &close_callback;
     dd->clip = [](double x0, double x1, double y0, double y1, pDevDesc dd)
     {
-      from_dd(dd)->dev_clip(x0, x1, y0, y1, dd);
+      return device_call([&] { return from_dd(dd)->dev_clip(x0, x1, y0, y1, dd); });
     };
     dd->size = [](double* left, double* right, double* bottom, double* top, pDevDesc dd)
     {
@@ -442,112 +518,127 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       *right = dd->right;
       *bottom = dd->bottom;
 
-      from_dd(dd)->dev_size(left, right, bottom, top, dd);
+      if (!device_call_noexcept(
+              "size", [&] { from_dd(dd)->dev_size(left, right, bottom, top, dd); }))
+      {
+        *left = dd->left;
+        *top = dd->top;
+        *right = dd->right;
+        *bottom = dd->bottom;
+      }
     };
     dd->newPage = [](pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_newPage(gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_newPage(gc, dd); });
     };
     dd->line = [](double x1, double y1, double x2, double y2, pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_line(x1, y1, x2, y2, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_line(x1, y1, x2, y2, gc, dd); });
     };
     dd->text = [](double x, double y, const char* str, double rot, double hadj,
                   pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_text(x, y, str, rot, hadj, gc, dd);
+      return device_call([&]
+                         { return from_dd(dd)->dev_text(x, y, str, rot, hadj, gc, dd); });
     };
     dd->strWidth = [](const char* str, pGEcontext gc, pDevDesc dd)
     {
-      return from_dd(dd)->dev_strWidth(str, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_strWidth(str, gc, dd); });
     };
     dd->rect = [](double x0, double y0, double x1, double y1, pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_rect(x0, y0, x1, y1, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_rect(x0, y0, x1, y1, gc, dd); });
     };
     dd->circle = [](double x, double y, double r, pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_circle(x, y, r, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_circle(x, y, r, gc, dd); });
     };
     dd->polygon = [](int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_polygon(n, x, y, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_polygon(n, x, y, gc, dd); });
     };
     dd->polyline = [](int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_polyline(n, x, y, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_polyline(n, x, y, gc, dd); });
     };
     dd->path = [](double* x, double* y, int npoly, int* nper, Rboolean winding,
                   pGEcontext gc, pDevDesc dd)
     {
-      from_dd(dd)->dev_path(x, y, npoly, nper, winding, gc, dd);
+      return device_call(
+          [&] { return from_dd(dd)->dev_path(x, y, npoly, nper, winding, gc, dd); });
     };
     dd->mode = [](int mode, pDevDesc dd)
     {
-      from_dd(dd)->dev_mode(mode, dd);
+      return device_call([&] { return from_dd(dd)->dev_mode(mode, dd); });
     };
     dd->metricInfo = [](int c, pGEcontext gc, double* ascent, double* descent,
                         double* width, pDevDesc dd)
     {
-      from_dd(dd)->dev_metricInfo(c, gc, ascent, descent, width, dd);
+      return device_call(
+          [&] { return from_dd(dd)->dev_metricInfo(c, gc, ascent, descent, width, dd); });
     };
     dd->raster = [](unsigned int* raster, int w, int h, double x, double y, double width,
                     double height, double rot, Rboolean interpolate, pGEcontext gc,
                     pDevDesc dd)
     {
-      from_dd(dd)->dev_raster(raster, w, h, x, y, width, height, rot, interpolate, gc,
-                              dd);
+      return device_call(
+          [&]
+          {
+            return from_dd(dd)->dev_raster(raster, w, h, x, y, width, height, rot,
+                                           interpolate, gc, dd);
+          });
     };
 #if R_GE_version >= 13
     dd->setPattern = [](SEXP pattern, pDevDesc dd)
     {
-      return from_dd(dd)->dev_setPattern(pattern, dd);
+      return device_call([&] { return from_dd(dd)->dev_setPattern(pattern, dd); });
     };
     dd->releasePattern = [](SEXP ref, pDevDesc dd)
     {
-      from_dd(dd)->dev_releasePattern(ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_releasePattern(ref, dd); });
     };
     dd->setClipPath = [](SEXP path, SEXP ref, pDevDesc dd)
     {
-      return from_dd(dd)->dev_setClipPath(path, ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_setClipPath(path, ref, dd); });
     };
     dd->releaseClipPath = [](SEXP ref, pDevDesc dd)
     {
-      from_dd(dd)->dev_releaseClipPath(ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_releaseClipPath(ref, dd); });
     };
     dd->setMask = [](SEXP path, SEXP ref, pDevDesc dd)
     {
-      return from_dd(dd)->dev_setMask(path, ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_setMask(path, ref, dd); });
     };
     dd->releaseMask = [](SEXP ref, pDevDesc dd)
     {
-      from_dd(dd)->dev_releaseMask(ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_releaseMask(ref, dd); });
     };
 #endif
 #if R_GE_version >= 15
     dd->defineGroup = [](SEXP source, int op, SEXP destination, pDevDesc dd)
     {
-      return from_dd(dd)->dev_defineGroup(source, op, destination, dd);
+      return device_call(
+          [&] { return from_dd(dd)->dev_defineGroup(source, op, destination, dd); });
     };
     dd->useGroup = [](SEXP ref, SEXP trans, pDevDesc dd)
     {
-      return from_dd(dd)->dev_useGroup(ref, trans, dd);
+      return device_call([&] { return from_dd(dd)->dev_useGroup(ref, trans, dd); });
     };
     dd->releaseGroup = [](SEXP ref, pDevDesc dd)
     {
-      return from_dd(dd)->dev_releaseGroup(ref, dd);
+      return device_call([&] { return from_dd(dd)->dev_releaseGroup(ref, dd); });
     };
     dd->stroke = [](SEXP path, pGEcontext gc, pDevDesc dd)
     {
-      return from_dd(dd)->dev_stroke(path, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_stroke(path, gc, dd); });
     };
     dd->fill = [](SEXP path, int rule, pGEcontext gc, pDevDesc dd)
     {
-      return from_dd(dd)->dev_fill(path, rule, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_fill(path, rule, gc, dd); });
     };
     dd->fillStroke = [](SEXP path, int rule, pGEcontext gc, pDevDesc dd)
     {
-      return from_dd(dd)->dev_fillStroke(path, rule, gc, dd);
+      return device_call([&] { return from_dd(dd)->dev_fillStroke(path, rule, gc, dd); });
     };
 
     // From "SEXP devcap(SEXP args)" in "grDevices/src/devices.c" it seems
@@ -556,14 +647,19 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     // ugd(); dev.capabilities()
     dd->capabilities = [](SEXP t_cap)
     {
-      return from_dd(GEcurrentDevice()->dev)->dev_capabilities(t_cap);
+      return device_call(
+          [&] { return from_dd(GEcurrentDevice()->dev)->dev_capabilities(t_cap); });
     };
 #endif
 #if R_GE_version >= 16
     dd->glyph = [](int n, int* glyphs, double* x, double* y, SEXP font, double size,
                    int colour, double rot, pDevDesc dd)
     {
-      from_dd(dd)->dev_glyph(n, glyphs, x, y, font, size, colour, rot, dd);
+      return device_call(
+          [&]
+          {
+            return from_dd(dd)->dev_glyph(n, glyphs, x, y, font, size, colour, rot, dd);
+          });
     };
 #endif
 
@@ -571,7 +667,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     {
       dd->cap = [](pDevDesc dd)
       {
-        return from_dd(dd)->dev_cap(dd);
+        return device_call([&] { return from_dd(dd)->dev_cap(dd); });
       };
     }
     else
@@ -639,26 +735,26 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
     dd->newFrameConfirm = [](pDevDesc dd)
     {
-      return from_dd(dd)->dev_newFrameConfirm(dd);
+      return device_call([&] { return from_dd(dd)->dev_newFrameConfirm(dd); });
     };
     dd->onExit = [](pDevDesc dd)
     {
-      from_dd(dd)->dev_onExit(dd);
+      device_call_noexcept("onExit", [&] { from_dd(dd)->dev_onExit(dd); });
     };
     dd->eventEnv = R_NilValue;
     dd->eventHelper = [](pDevDesc dd, int code)
     {
-      from_dd(dd)->dev_eventHelper(dd, code);
+      return device_call([&] { return from_dd(dd)->dev_eventHelper(dd, code); });
     };
     dd->holdflush = [](pDevDesc dd, int level)
     {
-      return from_dd(dd)->dev_holdflush(dd, level);
+      return device_call([&] { return from_dd(dd)->dev_holdflush(dd, level); });
     };
     if (m_df_locator)
     {
       dd->locator = [](double* x, double* y, pDevDesc dd)
       {
-        return from_dd(dd)->dev_locator(x, y, dd);
+        return device_call([&] { return from_dd(dd)->dev_locator(x, y, dd); });
       };
     }
 

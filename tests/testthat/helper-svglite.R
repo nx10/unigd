@@ -22,3 +22,9 @@ dash_array <- function(...) {
   dash <- style_attr(xml2::xml_find_first(x, "//d1:polyline"), "stroke-dasharray")
   as.numeric(strsplit(dash, ",")[[1]])
 }
+
+# First family of a CSS font-family list, unquoted.
+first_family <- function(nodes) {
+  fam <- style_attr(nodes, "font-family")
+  gsub("^'|'$", "", sub(",.*$", "", fam))
+}

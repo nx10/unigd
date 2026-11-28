@@ -1,24 +1,7 @@
 # fonts.r
 # from: https://github.com/r-lib/svglite/blob/master/R/fonts.R
 
-r_font_families <- c("sans", "serif", "mono", "symbol")
 r_font_faces <- c("plain", "bold", "italic", "bolditalic", "symbol")
-
-alias_lookup <- function() {
-  if (.Platform$OS.type == "windows") {
-    serif_font <- "Times New Roman"
-    symbol_font <- "Standard Symbols L"
-  } else {
-    serif_font <- "Times"
-    symbol_font <- "Symbol"
-  }
-  c(
-    sans = "Arial",
-    serif = serif_font,
-    mono = "Courier",
-    symbol = symbol_font
-  )
-}
 
 #' @importFrom systemfonts font_info
 match_family <- function(font, bold = FALSE, italic = FALSE) {
@@ -40,11 +23,6 @@ validate_aliases <- function(system_fonts, user_fonts) {
   if (any(duplicated(aliases))) {
     stop("Cannot supply both system and font alias", call. = FALSE)
   }
-
-  # Add missing system fonts for base families
-  missing_aliases <- setdiff(r_font_families, aliases)
-  system_fonts[missing_aliases] <-
-    lapply(alias_lookup()[missing_aliases], match_family)
 
   list(
     system = system_fonts,
@@ -120,4 +98,13 @@ validate_user_alias <- function(default_name, family) {
   }
 
   zip(list(name = names, file = files))
+}
+
+# Glyph ids of single characters in a font file (0: not in the font), or NULL
+# if they cannot be looked up. Called by the device for font fallback.
+glyph_ids <- function(chars, path, index) {
+  tryCatch(
+    as.integer(systemfonts::glyph_info(chars, path = path, index = index)$index),
+    error = function(e) NULL
+  )
 }

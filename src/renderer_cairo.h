@@ -30,6 +30,10 @@ class RendererCairo : public draw_call_visitor
   void render_page(const Page* t_page);
 
  protected:
+  // Draws the page on surface; false if cairo reported an error.
+  bool draw(const Page& t_page, double t_scale);
+  bool finish();
+
   cairo_surface_t* surface = nullptr;
   cairo_t* cr = nullptr;
 };
