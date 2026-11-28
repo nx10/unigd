@@ -1,0 +1,83 @@
+test_that("rendering by plot ID prints nothing", {
+  ugd()
+  on.exit(dev.off())
+  plot.new()
+  pid <- ugd_id()
+  expect_silent(svg <- ugd_render(page = pid))
+  tf <- tempfile(fileext = ".svg")
+  on.exit(unlink(tf), add = TRUE)
+  expect_silent(ugd_save(tf, page = pid))
+})
+
+test_that("device numbers can be plain integers", {
+  ugd()
+  d <- as.integer(dev.cur())
+  on.exit(close_devices(d))
+  plot.new()
+  text(0.5, 0.5, "plain_int")
+  expect_equal(ugd_state(which = d)$hsize, 1)
+  expect_match(ugd_render(which = d), "plain_int", fixed = TRUE)
+  expect_s3_class(ugd_id(which = d), "unigd_pid")
+  ugd_close(which = d)
+  expect_false(d %in% dev.list())
+})
+
+test_that("unopened and non-unigd devices give clear errors", {
+  expect_error(ugd_state(which = 63), "Device 63 is not open")
+  expect_error(ugd_render(which = 63), "Device 63 is not open")
+  pdf(NULL)
+  other <- dev.cur()
+  on.exit(close_devices(other))
+  expect_error(ugd_state(which = other), "is not of type unigd")
+  expect_error(ugd_state(), "is not of type unigd")
+})
+
+test_that("ugd_close ignores unopened and non-unigd devices", {
+  expect_null(ugd_close(which = 63))
+  pdf(NULL)
+  other <- dev.cur()
+  on.exit(close_devices(other))
+  expect_null(ugd_close(which = other))
+  expect_true(other %in% dev.list())
+})
+
+test_that("inline helpers close only their own device", {
+  pdf(NULL)
+  outer <- dev.cur()
+  on.exit(close_devices(outer))
+  before <- dev.list()
+
+  s <- ugd_render_inline({
+    plot.new()
+    text(0.5, 0.5, "inline_marker")
+  })
+  expect_match(s, "inline_marker", fixed = TRUE)
+  expect_equal(dev.list(), before)
+  expect_equal(dev.cur(), outer)
+
+  # Code that opens another device: render and close the unigd device anyway.
+  inner <- NULL
+  s <- ugd_render_inline({
+    plot.new()
+    text(0.5, 0.5, "inline_other")
+    pdf(NULL)
+    inner <- dev.cur()
+  })
+  expect_match(s, "inline_other", fixed = TRUE)
+  expect_true(inner %in% dev.list())
+  expect_false("unigd" %in% names(dev.list()))
+  dev.off(inner)
+
+  tf <- tempfile(fileext = ".svg")
+  on.exit(unlink(tf), add = TRUE)
+  ugd_save_inline({
+    plot.new()
+    text(0.5, 0.5, "inline_save")
+  }, file = tf)
+  expect_match(paste(readLines(tf), collapse = "\n"), "inline_save", fixed = TRUE)
+  expect_equal(dev.list(), before)
+  expect_equal(dev.cur(), outer)
+
+  expect_error(ugd_render_inline(stop("boom")), "boom")
+  expect_equal(dev.list(), before)
+})

@@ -1,6 +1,10 @@
 # unigd (development version)
 
 - Now requires R >= 4.3.0. unigd uses C++17 (`std::string_view`), and R 4.3 is the first release that compiles packages as C++17 by default.
+- All `ugd_*()` functions now accept plain device numbers (e.g. `which = 2`), not only the named values returned by `dev.cur()`, and give a clear error for devices that are not open or not unigd devices. `ugd_close()` ignores such devices instead of failing.
+- `ugd_render()` and `ugd_save()` no longer print the plot ID and device number when called with a plot ID.
+- `ugd_render_inline()` and `ugd_save_inline()` now render and close only the device they created, also when the plotting code opens another device or fails, and make the previously current device current again.
+- Now requires 'systemfonts' >= 1.3.0 (for the `weight` argument of `font_info()`) and 'cpp11' >= 0.5.4.
 - Fixed leading, trailing and repeated spaces being dropped from text in SVG output, which made labels (e.g. from plotmath or 'latex2exp') look stretched. Text now preserves whitespace like 'svglite' (#45).
 - SVG background rectangles now use absolute sizes instead of percentages, which some renderers (e.g. Qt) do not support (#51).
 - Fixed compilation on Termux/Android, where `fd_set` was undefined (#52).
