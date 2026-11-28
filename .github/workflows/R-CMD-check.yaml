@@ -1,14 +1,27 @@
 # Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
 # Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
+#
+# Core platforms run on every push and PR. Extended platforms run weekly, on
+# manual dispatch, and before each CRAN release (release-cran.yaml calls this
+# workflow).
 on:
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  schedule:
+    - cron: '41 3 * * 0'
+  workflow_dispatch:
+  workflow_call:
 
 name: R-CMD-check
 
-permissions: read-all
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   R-CMD-check:
@@ -21,21 +34,19 @@ jobs:
       matrix:
         config:
           - {os: macos-latest,    r: 'release'}
-          - {os: macos-latest,    r: 'oldrel-1'}
           - {os: windows-latest,  r: 'release'}
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
-          - {os: ubuntu-latest,   r: 'oldrel-2'}
           # Test graceful degradation without optional system libraries
           - {os: ubuntu-latest,   r: 'release', name: ' [no cairo/tiff]', no-optional: true}
 
-    env:
+    env: &check-env
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
 
-    steps:
-      - uses: actions/checkout@v6
+    steps: &check-steps
+      - uses: actions/checkout@v7
 
       - name: Fix script permissions
         if: runner.os != 'Windows'
@@ -63,3 +74,24 @@ jobs:
         with:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+          error-on: '"warning"'
+
+  R-CMD-check-extended:
+    # Skipped on push and PR. A called workflow sees the caller's event, so a
+    # release run arrives here as 'release' (or 'workflow_dispatch').
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
+
+    runs-on: ${{ matrix.config.os }}
+
+    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {os: macos-latest,    r: 'oldrel-1'}
+          - {os: ubuntu-latest,   r: 'oldrel-2'}
+
+    env: *check-env
+
+    steps: *check-steps
