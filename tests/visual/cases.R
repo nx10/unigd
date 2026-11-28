@@ -396,9 +396,7 @@ visual_cases <- list(
                   interpolate = FALSE)
       points(x, 0.35, pch = 3, col = "black", cex = 1.5)
     }
-  }, known = list(`svg*` = "rotation pivot is top-left",
-                  cairo = "rotation pivot is top-left",
-                  tikz = "rasters not supported"),
+  }, known = list(tikz = "rasters not supported"),
   desc = "Rasters rotated 0, 30, 45, 90 degrees; R rotates about the bottom-left corner (cross)."),
 
   vcase("raster_alpha", "raster", function() {
@@ -531,9 +529,7 @@ visual_cases <- list(
 
   vcase("test_pattern", "realistic", function() {
     unigd::ugd_test_pattern()
-  }, known = list(cairo = "rotation pivot is top-left",
-                  `svg*` = "rotation pivot is top-left",
-                  tikz = "rasters not supported"),
+  }, known = list(tikz = "rasters not supported"),
   width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),
 
   # ---- Pages -----------------------------------------------------------

@@ -15,6 +15,7 @@
 - JSON renderer: strings (text, font family, font features) are now JSON escaped, with control characters written as `00XX`, so the output is always valid JSON. Colors keep their alpha: they are written as `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (transparent was indistinguishable from white). New fields: `fill` on rects, `rule` (`"winding"` or `"evenodd"`) on paths and `interpolate` on rasters; `lmitre` is now written as a number with decimals instead of being truncated to an integer. Existing field names are unchanged.
 - The `meta` renderer now produces valid JSON (the `clips` and `draw_calls` keys were unquoted).
 - TikZ renderer: coordinates, line widths, dash lengths and font sizes are now in big points (`bp`, 1/72 in) instead of TeX points, so output is no longer 0.4% too small; stroke alpha is written as `draw opacity` (was `fill opacity`); negative text rotation is kept; paths with `rule = "evenodd"` use `even odd rule`; dash lengths scale with the line width; `	extasciitilde{}`, `	extasciicircum{}` and `	extbackslash{}` are terminated so they no longer swallow the following space or letters. R's default round caps and joins are set once on the picture, so lines no longer carry per-draw `line cap`/`line join` options for the default.
+- Rotated rasters are now rotated about their bottom-left corner, as in R's own devices, instead of the top-left corner (SVG and Cairo renderers). JSON rasters keep `x`, `y` at the top-left corner; their `rot` is about (`x`, `y + h`).
 
 # unigd 0.2.0
 

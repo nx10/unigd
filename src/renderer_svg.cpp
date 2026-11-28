@@ -459,7 +459,7 @@ void RendererSVG::visit(const Raster* t_raster)
   {
     fmt::format_to(std::back_inserter(os),
                    R""(transform="rotate({:.2f},{:.2f},{:.2f})" )"", -1.0 * t_raster->rot,
-                   t_raster->rect.x, t_raster->rect.y);
+                   t_raster->rect.x, t_raster->rect.y + t_raster->rect.height);
   }
   fmt::format_to(std::back_inserter(os), " xlink:href=\"data:image/png;base64,");
   fmt::format_to(std::back_inserter(os), "{}", raster_base64(*t_raster));
@@ -822,7 +822,7 @@ void RendererSVGPortable::visit(const Raster* t_raster)
   {
     fmt::format_to(std::back_inserter(os),
                    R""(transform="rotate({:.2f},{:.2f},{:.2f})" )"", -1.0 * t_raster->rot,
-                   t_raster->rect.x, t_raster->rect.y);
+                   t_raster->rect.x, t_raster->rect.y + t_raster->rect.height);
   }
   fmt::format_to(std::back_inserter(os), " xlink:href=\"data:image/png;base64,");
   fmt::format_to(std::back_inserter(os), "{}", raster_base64(*t_raster));

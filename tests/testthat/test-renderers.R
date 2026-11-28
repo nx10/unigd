@@ -172,3 +172,17 @@ test_that("TikZ dash lengths scale with lwd", {
   expect_match(s, "dash pattern=on 6.00bp off 6.00bp", fixed = TRUE)
 })
 
+
+test_that("SVG rasters rotate about their bottom-left corner", {
+  for (as in c("svg", "svgp")) {
+    s <- render_as(as, {
+      plot.new()
+      rasterImage(as.raster(matrix(c("red", "blue"), 1)), 0.2, 0.2, 0.4, 0.5,
+                  angle = 30)
+    })
+    img <- xml2::xml_find_first(xml2::read_xml(s), "//d1:image")
+    a <- vapply(c("x", "y", "height"), function(n) as.numeric(xml2::xml_attr(img, n)), 0)
+    pivot <- sprintf("rotate(-30.00,%.2f,%.2f)", a[1], a[2] + a[3])
+    expect_match(xml2::xml_attr(img, "transform"), pivot, fixed = TRUE)
+  }
+})

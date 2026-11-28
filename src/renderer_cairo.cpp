@@ -339,8 +339,10 @@ void RendererCairo::visit(const Raster* t_raster)
   }
 
   cairo_save(cr);
-  cairo_translate(cr, t_raster->rect.x, t_raster->rect.y);
+  // R rotates about the bottom-left corner
+  cairo_translate(cr, t_raster->rect.x, t_raster->rect.y + t_raster->rect.height);
   cairo_rotate(cr, -t_raster->rot * MATH_PI / 180);
+  cairo_translate(cr, 0, -t_raster->rect.height);
   cairo_scale(cr, sx, sy);
 
   std::vector<unsigned char> imageData(t_raster->raster.size() * 4);
