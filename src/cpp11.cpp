@@ -144,6 +144,21 @@ extern "C" SEXP _unigd_unigd_test_call_finish_() {
   END_CPP11
 }
 // unigd_test.cpp
+void unigd_test_callback_attach_(int devnum, double width, double height);
+extern "C" SEXP _unigd_unigd_test_callback_attach_(SEXP devnum, SEXP width, SEXP height) {
+  BEGIN_CPP11
+    unigd_test_callback_attach_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum), cpp11::as_cpp<cpp11::decay_t<double>>(width), cpp11::as_cpp<cpp11::decay_t<double>>(height));
+    return R_NilValue;
+  END_CPP11
+}
+// unigd_test.cpp
+cpp11::list unigd_test_callback_detach_();
+extern "C" SEXP _unigd_unigd_test_callback_detach_() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_callback_detach_());
+  END_CPP11
+}
+// unigd_test.cpp
 int unigd_test_state_changes_();
 extern "C" SEXP _unigd_unigd_test_state_changes_() {
   BEGIN_CPP11
@@ -177,6 +192,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
     {"_unigd_unigd_test_call_start_",          (DL_FUNC) &_unigd_unigd_test_call_start_,          4},
     {"_unigd_unigd_test_call_start_wait_",     (DL_FUNC) &_unigd_unigd_test_call_start_wait_,     6},
+    {"_unigd_unigd_test_callback_attach_",     (DL_FUNC) &_unigd_unigd_test_callback_attach_,     3},
+    {"_unigd_unigd_test_callback_detach_",     (DL_FUNC) &_unigd_unigd_test_callback_detach_,     0},
     {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
     {"_unigd_unigd_test_state_changes_",       (DL_FUNC) &_unigd_unigd_test_state_changes_,       0},
     {"_unigd_unigd_toplevel_",                 (DL_FUNC) &_unigd_unigd_toplevel_,                 0},

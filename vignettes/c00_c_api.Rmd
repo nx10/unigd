@@ -473,7 +473,8 @@ what was drawn until then (as with R's own devices, R gets a warning); a plot
 with nothing to replay (for example with the display list inhibited) is
 rendered at its stored size (finding that out takes a trip to R's main
 thread). An interrupt during a replay keeps what was drawn, the render
-fails, the next request replays the plot again, and R raises the interrupt
+fails, the next request replays the plot again (unless drawing continued on
+it), and R raises the interrupt
 at its next check. Replaying, removing or clearing from R code that
 a replay runs (for example `ugd_render()` at a new size inside plotting code)
 is an error.
@@ -490,7 +491,7 @@ while R is drawing waits until the drawing has finished, and a render returns
 the stored plot at its current size, as replaying in the middle of drawing
 code would break it; the client then receives a `state_change` once R has
 finished, so it can ask again. Calls that are still deferred 10 seconds after
-the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays, and
+the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays or while an R error or interrupt unwinds (it follows when R next processes events), and
 clients may call the API from it on R's main thread.
 
 `device_destroy` may be called from any thread. If the handle holds the last

@@ -252,11 +252,12 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::shared_ptr<wait_set> m_waits{std::make_shared<wait_set>()};
 
-  // An R thread task caught an interrupt; run_protected() hands it back to R.
-  bool m_interrupted{false};
+  // R's jump out of the last catch_interrupt(); run_protected() continues it.
+  SEXP m_deferred_unwind{nullptr};
 
-  // Runs t_fun. An interrupt in it is recorded instead and t_interrupted
-  // returned: what t_fun did up to the interrupt is the call's result.
+  // Runs t_fun. A jump out of R code in it (an interrupt or an R error, which
+  // R prints) is deferred and t_interrupted returned: what t_fun did up to it
+  // is the call's result (see run_protected()).
   template <typename F>
   bool catch_interrupt(F t_fun, bool t_interrupted)
   {
@@ -264,9 +265,9 @@ class unigd_device : public generic_dev<unigd_device>
     {
       return t_fun();
     }
-    catch (const cpp11::unwind_exception&)
+    catch (const cpp11::unwind_exception& e)
     {
-      m_interrupted = true;
+      m_deferred_unwind = e.token;
       return t_interrupted;
     }
   }
@@ -287,6 +288,26 @@ class unigd_device : public generic_dev<unigd_device>
     unigd_device* m_dev;
   };
 
+  // Notifies the client of a remove or clear. Only on success: a failure
+  // leaves m_notify_pending, delivered once R is idle, so the client is never
+  // called while an R jump unwinds.
+  void notify_changed();
+
+  // In plt_clear() and plt_remove(): if they fail with a notification
+  // pending, queues a task that delivers it at R's next event processing
+  // (task callbacks do not run after a top-level error). Runs no R code.
+  struct notify_on_failure
+  {
+    unigd_device* dev;
+    ~notify_on_failure();
+  };
+
+  // The display list belongs to the newest plot. False after removing the
+  // newest plot when the one before it had no snapshot to replay: the display
+  // list still holds the removed plot, so the remaining one keeps its stored
+  // drawing until the next new page.
+  bool m_newest_replayable{true};
+
   // Between mode(1) and mode(0).
   bool m_in_mode{false};
   // recordGraphics was FALSE at top level: left over from an error caught
@@ -306,6 +327,10 @@ class unigd_device : public generic_dev<unigd_device>
 
   void put(std::shared_ptr<renderers::DrawCall>&& t_dc);
   void flush_dc_buffer(bool t_silent);
+  // After a replay that an R error or interrupt ended, reset what GEonExit()
+  // would (it only runs for jumps to top level). t_record: recordGraphics
+  // before the replay.
+  void end_failed_replay(pDevDesc dd, Rboolean t_record);
 
   // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
   std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
@@ -332,7 +357,8 @@ class unigd_device : public generic_dev<unigd_device>
   void notify_if_idle();
 
   // Run t_fun(this) in a top-level R context (R_ToplevelExec), so R errors end
-  // there instead of crossing C++ frames or being dropped mid-unwind.
+  // there (printed) instead of crossing C++ frames or being dropped
+  // mid-unwind. Interrupts are handed back to R.
   template <typename T, typename F>
   std::experimental::optional<T> run_protected(F& t_fun, T t_fail);
 
