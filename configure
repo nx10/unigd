@@ -370,7 +370,7 @@ for id in $UNIGD_LIBS; do
     if [ "$kind" = required ]; then
       say ""
       say "------------------------------------------------------------------------"
-      say "ERROR: unigd requires $name, which was not found ($detail)."
+      say "ERROR: unigd requires $name ($detail)."
       say ""
       say "Install it with:"
       say ""
