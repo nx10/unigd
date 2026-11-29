@@ -1005,8 +1005,7 @@ visual_cases <- list(
       grid::viewportTransform(..., flip = grid::groupFlip(TRUE, FALSE))
     })
     grid::popViewport()
-  }, known = list(tikz = "groups: transformed through scopes"),
-  desc = "A group used translated, scaled, rotated, sheared and flipped."),
+  }, desc = "A group used translated, scaled, rotated, sheared and flipped."),
 
   vcase("eng_group_nested", "groups", function() {
     grid::grid.newpage()
@@ -1102,7 +1101,7 @@ visual_cases <- list(
     grid::grid.use("plot")
     grid::popViewport()
   }, width = 400, height = 300,
-  known = list(tikz = "masks: drawn unmasked, groups: transformed through scopes"),
+  known = list(tikz = "masks: drawn unmasked"),
   desc = "A ggplot2 plot as a group, used twice (masked, squashed and sheared)."),
 
   # ---- Stroking and filling paths ----------------------------------------
