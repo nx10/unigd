@@ -235,9 +235,11 @@ static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
 
 static void end_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
 {
-  fmt::format_to(std::back_inserter(os), evenodd_clip(t_clip)
-                                             ? R""(\end{{scope}}\end{{scope}})""
-                                             : R""(\end{{scope}})"");
+  if (evenodd_clip(t_clip))
+  {
+    fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
+  }
+  fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
 }
 
 void RendererTikZ::render(const Page& t_page, double t_scale)
