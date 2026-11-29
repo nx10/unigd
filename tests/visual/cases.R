@@ -76,6 +76,26 @@ tile_grob <- function(size) {
     vp = grid::viewport(width = grid::unit(size, "bigpts"), height = grid::unit(size, "bigpts")))
 }
 
+# One cell per compositing operator: a translucent circle (the source) on a
+# square (the destination), over a grey backdrop.
+group_grid <- function(ops, ncol) {
+  grid::grid.newpage()
+  grid::grid.rect(gp = grid::gpar(fill = "grey85", col = NA))
+  nrow <- ceiling(length(ops) / ncol)
+  for (i in seq_along(ops)) {
+    r <- (i - 1) %/% ncol
+    k <- (i - 1) %% ncol
+    grid::pushViewport(grid::viewport((k + 0.5) / ncol, 1 - (r + 0.5) / nrow, 1 / ncol,
+                                      1 / nrow))
+    grid::grid.group(
+      grid::circleGrob(0.6, 0.45, r = 0.25, gp = grid::gpar(fill = "#E0302080", col = NA)),
+      ops[i],
+      grid::rectGrob(0.4, 0.6, 0.45, 0.45, gp = grid::gpar(fill = "#2040C0", col = NA)))
+    grid::grid.text(ops[i], y = 0.08, gp = grid::gpar(fontsize = 7))
+    grid::popViewport()
+  }
+}
+
 visual_cases <- list(
 
   # ---- Lines -----------------------------------------------------------
@@ -913,21 +933,238 @@ visual_cases <- list(
   }, known = list(tikz = "patterns: not filled"),
   desc = "ggplot2 bars with a pattern fill and alpha (a mask in the tile)."),
 
-  # ---- Engine features (not implemented in unigd yet) -------------------
+  # ---- Groups and compositing -------------------------------------------
 
-  vcase("eng_group", "engine", function() {
+  vcase("eng_group", "groups", function() {
     grid::grid.newpage()
     src <- grid::circleGrob(0.6, 0.5, r = 0.25, gp = grid::gpar(fill = "steelblue"))
     dst <- grid::circleGrob(0.4, 0.5, r = 0.25, gp = grid::gpar(fill = "coral"))
     grid::grid.group(src, "xor", dst)
-  }, expect = "unsupported", desc = "Group compositing with the xor operator."),
+  }, known = list(`svg*` = "compositing: Porter-Duff operators fall back to over",
+                  tikz = "compositing: operators fall back to over"),
+  desc = "Group compositing with the xor operator."),
 
-  vcase("eng_stroke_fill_path", "engine", function() {
+  vcase("eng_group_porter_duff", "groups", function() {
+    group_grid(c("source", "over", "in", "out", "dest", "dest.over", "dest.in",
+                 "dest.out", "dest.atop", "xor"), 5)
+  }, width = 400, height = 200,
+  known = list(`svg*` = "compositing: Porter-Duff operators fall back to over",
+               tikz = "compositing: operators fall back to over"),
+  desc = "Porter-Duff operators (a translucent source circle on a square; ragg differs from R's Cairo device for clear and atop, tested in testthat)."),
+
+  vcase("eng_group_blend", "groups", function() {
+    group_grid(c("multiply", "screen", "overlay", "darken", "lighten", "color.dodge",
+                 "color.burn", "hard.light", "difference", "exclusion", "add",
+                 "saturate"), 5)
+  }, width = 400, height = 240,
+  known = list(`svg*` = "compositing: saturate falls back to over, rsvg draws add (plus-lighter) as over",
+               tikz = "compositing: operators fall back to over"),
+  desc = "Blend modes, add and saturate (soft.light, where ragg differs from R's Cairo device, is tested in testthat)."),
+
+  vcase("eng_group_shapes", "groups", function() {
+    grid::grid.newpage()
+    grid::grid.text("behind", gp = grid::gpar(fontsize = 30, col = "grey50"))
+    # Each source shape is composited on its own: the circles multiply with
+    # each other too. The destination is drawn with "over".
+    dst <- grid::gTree(children = grid::gList(
+      grid::rectGrob(0.3, 0.55, 0.4, 0.6, gp = grid::gpar(fill = "gold", col = NA)),
+      grid::rectGrob(0.45, 0.45, 0.4, 0.5, gp = grid::gpar(fill = "#40A0FF", col = NA))))
+    src <- grid::gTree(children = grid::gList(
+      grid::circleGrob(0.55, 0.5, r = 0.2, gp = grid::gpar(fill = "#E04040", col = "black",
+                                                           lwd = 4)),
+      grid::circleGrob(0.7, 0.4, r = 0.2, gp = grid::gpar(fill = "#40C040", col = NA)),
+      grid::segmentsGrob(0.1, 0.1, 0.9, 0.9, gp = grid::gpar(lwd = 6, col = "purple"))))
+    grid::grid.group(src, "multiply", dst)
+  }, known = list(tikz = "compositing: operators fall back to over"),
+  desc = "A destination and a source of several shapes (fill, stroke, line) with multiply."),
+
+  vcase("eng_group_transform", "groups", function() {
+    grid::grid.newpage()
+    g <- grid::gTree(children = grid::gList(
+      grid::rectGrob(gp = grid::gpar(fill = "steelblue", col = "black", lwd = 2)),
+      grid::circleGrob(0.3, 0.7, r = 0.2, gp = grid::gpar(fill = "gold")),
+      grid::linesGrob(c(0.1, 0.9), c(0.1, 0.4), gp = grid::gpar(lwd = 3, col = "darkred"))))
+    grid::pushViewport(grid::viewport(0.15, 0.75, 0.2, 0.3))
+    grid::grid.define(g, name = "g")
+    grid::grid.use("g")
+    grid::popViewport()
+    # Translated and scaled, rotated, sheared, flipped.
+    grid::pushViewport(grid::viewport(0.45, 0.75, 0.3, 0.2))
+    grid::grid.use("g")
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(0.8, 0.7, 0.2, 0.3, angle = 30))
+    grid::grid.use("g")
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(0.2, 0.25, 0.2, 0.3))
+    grid::grid.use("g", transform = function(...) {
+      grid::viewportTransform(..., shear = grid::groupShear(0.5, 0))
+    })
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(0.6, 0.25, 0.2, 0.3))
+    grid::grid.use("g", transform = function(...) {
+      grid::viewportTransform(..., flip = grid::groupFlip(TRUE, FALSE))
+    })
+    grid::popViewport()
+  }, known = list(tikz = "groups: transformed through scopes"),
+  desc = "A group used translated, scaled, rotated, sheared and flipped."),
+
+  vcase("eng_group_nested", "groups", function() {
+    grid::grid.newpage()
+    two <- grid::gTree(children = grid::gList(
+      grid::circleGrob(0.4, 0.5, r = 0.2, gp = grid::gpar(fill = "#E04040", col = NA)),
+      grid::circleGrob(0.6, 0.5, r = 0.2, gp = grid::gpar(fill = "#E04040", col = NA))))
+    bar <- grid::rectGrob(height = 0.15, gp = grid::gpar(fill = "navy", col = NA))
+    # The source as a group of its own: its circles are combined with "over"
+    # first, then the whole is composited with dest.out.
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.5))
+    grid::grid.group(grid::groupGrob(two), "dest.out", bar)
+    grid::popViewport()
+    # A group defined inside the source of another, and used there.
+    inner <- grid::gTree(children = grid::gList(bar,
+      grid::groupGrob(grid::circleGrob(r = 0.3, gp = grid::gpar(fill = "gold", col = NA)),
+                      "multiply", grid::rectGrob(width = 0.3, gp = grid::gpar(fill = "seagreen",
+                                                                             col = NA)))))
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.5))
+    grid::grid.group(inner, "over")
+    grid::popViewport()
+  }, known = list(`svg*` = "compositing: Porter-Duff operators fall back to over",
+                  tikz = "compositing: operators fall back to over"),
+  desc = "A source made a group of its own, and a group inside a group's source."),
+
+  vcase("eng_group_mask_clip", "groups", function() {
+    grid::grid.newpage()
+    grid::grid.text("behind", x = 0.25, gp = grid::gpar(fontsize = 24))
+    pair <- grid::gTree(children = grid::gList(
+      grid::rectGrob(0.4, 0.5, 0.5, 0.5, gp = grid::gpar(fill = "steelblue", col = NA)),
+      grid::circleGrob(0.6, 0.5, r = 0.25, gp = grid::gpar(fill = "coral", col = NA))))
+    half <- grid::rectGrob(gp = grid::gpar(fill = "#00000080", col = NA))
+    # A group in a masked viewport is masked as a whole.
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.5, mask = half))
+    grid::grid.group(pair)
+    grid::popViewport()
+    # A group in a viewport with a clipping path, and a clipped viewport in a
+    # group's source.
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.5,
+                                      clip = grid::circleGrob(r = 0.4)))
+    grid::grid.group(grid::gTree(children = grid::gList(pair,
+      grid::rectGrob(gp = grid::gpar(fill = "gold", col = NA),
+                     vp = grid::viewport(height = 0.2, clip = "on")))))
+    grid::popViewport()
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "A group masked as a whole, clipped by a path, and with clipping inside."),
+
+  vcase("eng_group_pattern", "groups", function() {
+    grid::grid.newpage()
+    # A group as the content of a tile (a hole punched with dest.out).
+    hole <- grid::groupGrob(grid::rectGrob(width = 0.4, height = 0.4,
+                                           gp = grid::gpar(fill = "black", col = NA),
+                                           vp = grid::viewport(angle = 45)),
+                            "dest.out",
+                            grid::circleGrob(r = 0.45, gp = grid::gpar(fill = "black", col = NA)),
+                            vp = grid::viewport(width = grid::unit(24, "bigpts"),
+                                                height = grid::unit(24, "bigpts")))
+    tile <- grid::pattern(hole, width = grid::unit(24, "bigpts"),
+                          height = grid::unit(24, "bigpts"), extend = "repeat")
+    grid::grid.segments(0, 0.5, 0.5, 0.5, gp = grid::gpar(col = "red", lwd = 4))
+    grid::grid.rect(x = 0.25, width = 0.4, height = 0.8, gp = grid::gpar(fill = tile, col = NA))
+    # A gradient inside a group, blended.
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.45, height = 0.8))
+    grid::grid.group(grid::circleGrob(r = 0.4, gp = grid::gpar(col = NA,
+      fill = grid::radialGradient(c("white", "orange")))), "multiply",
+      grid::rectGrob(gp = grid::gpar(col = NA, fill = grid::linearGradient(c("navy", "skyblue")))))
+    grid::popViewport()
+  }, known = list(`svg*` = "compositing: Porter-Duff operators fall back to over",
+                  tikz = "patterns: not filled, compositing: operators fall back to over"),
+  desc = "A group as a tile, and gradients in a group."),
+
+  vcase("eng_group_ggplot", "groups", function() {
+    if (!requireNamespace("ggplot2", quietly = TRUE)) {
+      grid::grid.newpage()
+      grid::grid.text("ggplot2 not installed")
+      return(invisible())
+    }
+    df <- data.frame(x = c(1, 2, 3, 4), y = c(2, 4, 3, 5))
+    p <- ggplot2::ggplot(df, ggplot2::aes(x, y)) + ggplot2::geom_col(fill = "steelblue") +
+      ggplot2::theme_classic() +
+      ggplot2::theme(plot.background = ggplot2::element_blank())
+    grid::grid.newpage()
+    # A plot as a group, drawn again squashed and sheared as its shadow.
+    grid::pushViewport(grid::viewport(0, 0, 0.6, 1, just = c(0, 0)))
+    grid::grid.define(ggplot2::ggplotGrob(p), name = "plot")
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(0, 0, 0.6, 0.3, just = c(0, 0),
+                                      mask = grid::rectGrob(gp = grid::gpar(fill = "#00000040"))))
+    grid::grid.use("plot", transform = function(...) {
+      grid::viewportTransform(..., shear = grid::groupShear(1, 0))
+    })
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(0, 0, 0.6, 1, just = c(0, 0)))
+    grid::grid.use("plot")
+    grid::popViewport()
+  }, width = 400, height = 300,
+  known = list(tikz = "masks: drawn unmasked, groups: transformed through scopes"),
+  desc = "A ggplot2 plot as a group, used twice (masked, squashed and sheared)."),
+
+  # ---- Stroking and filling paths ----------------------------------------
+
+  vcase("eng_stroke_fill_path", "paths", function() {
     grid::grid.newpage()
     g <- grid::gList(grid::circleGrob(0.4, r = 0.25), grid::circleGrob(0.6, r = 0.25))
     grid::grid.fillStroke(grid::gTree(children = g), rule = "evenodd",
                           gp = grid::gpar(fill = "plum", lwd = 3))
-  }, expect = "unsupported", desc = "grid.fillStroke() of compound paths."),
+  }, desc = "grid.fillStroke() of compound paths."),
+
+  vcase("eng_path_stroke", "paths", function() {
+    grid::grid.newpage()
+    shapes <- grid::gTree(children = grid::gList(
+      grid::rectGrob(0.15, 0.5, 0.2, 0.6),
+      grid::circleGrob(0.4, 0.5, r = 0.15),
+      grid::polygonGrob(c(0.6, 0.7, 0.65), c(0.2, 0.2, 0.8)),
+      grid::linesGrob(c(0.75, 0.85, 0.95), c(0.2, 0.8, 0.2)),
+      grid::segmentsGrob(0.05, 0.1, 0.95, 0.1),
+      grid::pathGrob(c(0.75, 0.95, 0.95, 0.75), c(0.85, 0.85, 0.95, 0.95))))
+    # One path: the gp of the path counts, not that of its shapes.
+    grid::grid.stroke(shapes, gp = grid::gpar(col = "darkblue", lwd = 4, linejoin = "mitre",
+                                              fill = "red"))
+  }, desc = "grid.stroke() of rect, circle, polygon, open polyline, segment and path in one path."),
+
+  vcase("eng_path_fill_rule", "paths", function() {
+    grid::grid.newpage()
+    # Squares in the same direction, so the rules differ.
+    sq <- function(w) grid::polygonGrob(0.5 + c(-w, w, w, -w), 0.5 + c(-w, -w, w, w) * 1.6)
+    rings <- grid::gTree(children = grid::gList(sq(0.4), sq(0.25), sq(0.1)))
+    grid::grid.fill(rings, rule = "winding", vp = grid::viewport(x = 1 / 6, width = 1 / 3),
+                    gp = grid::gpar(fill = "seagreen"))
+    grid::grid.fill(rings, rule = "evenodd", vp = grid::viewport(x = 1 / 2, width = 1 / 3),
+                    gp = grid::gpar(fill = "seagreen"))
+    grid::grid.fillStroke(grid::as.path(rings, rule = "evenodd",
+                                        gp = grid::gpar(fill = "gold", col = "black", lwd = 2)),
+                          vp = grid::viewport(x = 5 / 6, width = 1 / 3))
+  }, desc = "grid.fill() with the winding and evenodd rules, and as.path()."),
+
+  vcase("eng_path_features", "paths", function() {
+    grid::grid.newpage()
+    two <- grid::gTree(children = grid::gList(grid::circleGrob(0.4, r = 0.3),
+                                              grid::circleGrob(0.6, r = 0.3)))
+    # A gradient fill.
+    grid::grid.fill(two, rule = "evenodd", vp = grid::viewport(x = 0.17, width = 0.33),
+                    gp = grid::gpar(fill = grid::linearGradient(c("navy", "orange"))))
+    # In a masked viewport, and clipped.
+    grid::pushViewport(grid::viewport(x = 0.5, width = 0.33,
+                                      mask = grid::rectGrob(height = 0.5,
+                                                            gp = grid::gpar(fill = "black"))))
+    grid::grid.fillStroke(two, gp = grid::gpar(fill = "plum", lwd = 4))
+    grid::popViewport()
+    # In a group's source.
+    grid::pushViewport(grid::viewport(x = 0.83, width = 0.33))
+    grid::grid.group(grid::fillGrob(two, rule = "evenodd", gp = grid::gpar(fill = "coral")),
+                     "multiply", grid::rectGrob(width = 0.4, gp = grid::gpar(fill = "skyblue",
+                                                                             col = NA)))
+    grid::popViewport()
+  }, known = list(tikz = "patterns: mean colour, masks: drawn unmasked, compositing: operators fall back to over"),
+  desc = "A filled path with a gradient, one through a mask, one in a group."),
+
+  # ---- Engine features (not implemented in unigd yet) -------------------
 
   vcase("eng_glyphs", "engine", function() {
     grid::grid.newpage()

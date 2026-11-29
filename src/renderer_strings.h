@@ -25,6 +25,8 @@ class RendererStrings : public render_target, public draw_call_visitor
   void visit(const Polygon* t_polygon) override;
   void visit(const Path* t_path) override;
   void visit(const Raster* t_raster) override;
+  void visit(const StrokeFill* t_stroke_fill) override;
+  void visit(const GroupUse* t_use) override;
 
  private:
   fmt::memory_buffer os;

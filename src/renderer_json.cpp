@@ -172,8 +172,8 @@ static const char* json_extend(Pattern::Extend t_extend)
   }
 }
 
-// Clips (with their paths), patterns and masks (if any) and draw calls of a
-// page, tile or mask.
+// Clips (with their paths), patterns, masks and groups (if any) and draw
+// calls of a page, tile, mask or group.
 void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
 {
   fmt::format_to(std::back_inserter(os), "{}\"clips\": [\n {}", t_indent, t_indent);
@@ -202,6 +202,10 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
   {
     masks(t_page.dcs, t_indent);
   }
+  if (!t_page.dcs.groups().empty())
+  {
+    groups(t_page.dcs, t_indent);
+  }
 
   fmt::format_to(std::back_inserter(os), "{}\"draw_calls\": [\n {}", t_indent, t_indent);
   auto outer = std::move(m_pattern_index);
@@ -215,6 +219,12 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
   for (std::size_t i = 0; i < t_page.dcs.masks().size(); ++i)
   {
     m_mask_index.emplace(t_page.dcs.masks()[i].get(), i);
+  }
+  auto outer_groups = std::move(m_group_index);
+  m_group_index.clear();
+  for (std::size_t i = 0; i < t_page.dcs.groups().size(); ++i)
+  {
+    m_group_index.emplace(t_page.dcs.groups()[i].get(), i);
   }
   bool first = true;
   for_each_draw_call(
@@ -238,6 +248,7 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
       });
   m_pattern_index = std::move(outer);
   m_mask_index = std::move(outer_masks);
+  m_group_index = std::move(outer_groups);
   fmt::format_to(std::back_inserter(os), "\n{}]", t_indent);
 }
 
@@ -351,6 +362,52 @@ void RendererJSON::masks(const DrawStream& t_dcs, const char* t_indent)
   fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
 }
 
+// Compositing operators by their names in R (grDevices).
+static const char* json_op(Group::Op t_op)
+{
+  static const char* const names[] = {
+      "clear",      "source",     "over",       "in",         "out",
+      "atop",       "dest",       "dest.over",  "dest.in",    "dest.out",
+      "dest.atop",  "xor",        "add",        "saturate",   "multiply",
+      "screen",     "overlay",    "darken",     "lighten",    "color.dodge",
+      "color.burn", "hard.light", "soft.light", "difference", "exclusion"};
+  const int i = static_cast<int>(t_op) - Group::CLEAR;
+  return (i >= 0 && i < 25) ? names[i] : "over";
+}
+
+// Groups: their operator, destination (if any) and source, each like a page.
+void RendererJSON::groups(const DrawStream& t_dcs, const char* t_indent)
+{
+  const std::string inner = std::string(t_indent) + "   ";
+  const std::string content = inner + "   ";
+  fmt::format_to(std::back_inserter(os), "{}\"groups\": [\n {}", t_indent, t_indent);
+  const auto& gs = t_dcs.groups();
+  for (std::size_t i = 0; i < gs.size(); ++i)
+  {
+    const Group& g = *gs[i];
+    if (i > 0)
+    {
+      fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
+    }
+    fmt::format_to(std::back_inserter(os), R""({{ "id": {}, "op": "{}")"", i,
+                   json_op(g.op));
+    const auto page = [&](const char* t_name, const Page* t_page)
+    {
+      if (t_page == nullptr)
+      {
+        return;
+      }
+      fmt::format_to(std::back_inserter(os), ",\n {}\"{}\": {{\n", inner, t_name);
+      draw_calls(*t_page, content.c_str());
+      fmt::format_to(std::back_inserter(os), " }}");
+    };
+    page("destination", g.destination.get());
+    page("source", g.source.get());
+    fmt::format_to(std::back_inserter(os), " }}");
+  }
+  fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
+}
+
 // The fill, and the index of the pattern that overrides it.
 void RendererJSON::fill(color_t t_fill, const Pattern* t_pattern)
 {
@@ -451,6 +508,27 @@ void RendererJSON::visit(const Path* t_path)
   }
   fmt::format_to(std::back_inserter(os), R""(], "points": )"");
   json_verts(os, t_path->points);
+}
+
+void RendererJSON::visit(const StrokeFill* t_stroke_fill)
+{
+  fmt::format_to(std::back_inserter(os), R""("type": "stroke_fill", "clip_id": {}, )"",
+                 t_stroke_fill->clip_id);
+  fill(t_stroke_fill->fill, t_stroke_fill->pattern);
+  fmt::format_to(std::back_inserter(os), R""("line": {})"",
+                 json_lineinfo(t_stroke_fill->line));
+  outlines(*t_stroke_fill->path, " ");
+}
+
+void RendererJSON::visit(const GroupUse* t_use)
+{
+  const auto it = m_group_index.find(t_use->group);
+  const auto& t = t_use->transform;
+  fmt::format_to(
+      std::back_inserter(os),
+      R""("type": "group", "clip_id": {}, "group": {}, "transform": [ {:.4f}, {:.4f}, {:.4f}, {:.4f}, {:.2f}, {:.2f} ])"",
+      t_use->clip_id, it != m_group_index.end() ? static_cast<long>(it->second) : -1L,
+      num(t.xx), num(t.yx), num(t.xy), num(t.yy), num(t.x0), num(t.y0));
 }
 
 void RendererJSON::visit(const Raster* t_raster)

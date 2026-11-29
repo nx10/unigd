@@ -40,6 +40,8 @@ class RendererJSON : public render_target, public draw_call_visitor
   void visit(const Polygon* t_polygon) override;
   void visit(const Path* t_path) override;
   void visit(const Raster* t_raster) override;
+  void visit(const StrokeFill* t_stroke_fill) override;
+  void visit(const GroupUse* t_use) override;
 
  private:
   fmt::memory_buffer os;
@@ -48,11 +50,14 @@ class RendererJSON : public render_target, public draw_call_visitor
   std::unordered_map<const Pattern*, std::size_t> m_pattern_index;
   // Index of each mask of the stream being written.
   std::unordered_map<const Mask*, std::size_t> m_mask_index;
+  // Index of each group of the stream being written.
+  std::unordered_map<const Group*, std::size_t> m_group_index;
 
   void draw_calls(const Page& t_page, const char* t_indent);
   void outlines(const ClipPath& t_path, const char* t_indent);
   void patterns(const DrawStream& t_dcs, const char* t_indent);
   void masks(const DrawStream& t_dcs, const char* t_indent);
+  void groups(const DrawStream& t_dcs, const char* t_indent);
   void fill(color_t t_fill, const Pattern* t_pattern);
 };
 

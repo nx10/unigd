@@ -306,6 +306,13 @@ class style_reader : public draw_call_visitor
 
   void visit(const Raster*) override {}
 
+  void visit(const StrokeFill* t_dc) override
+  {
+    set(t_dc->line, true, t_dc->fill, t_dc->pattern, t_dc->path->winding ? 1 : 0);
+  }
+
+  void visit(const GroupUse*) override {}
+
  private:
   void set(const LineInfo& t_line, bool t_has_fill, color_t t_fill,
            const Pattern* t_pattern, int t_rule)
@@ -357,16 +364,29 @@ static bool css_sets(const std::string& t_css, const char* t_name)
 // with the same style become one group that carries the style, and the
 // shapes are visited with *t_grouped set. A masked draw call is masked on
 // its own (as in R's Cairo device), in a group that t_open_mask opens (false
-// if it did not).
-template <typename OpenClip, typename OpenGroup, typename OpenMask>
+// if it did not). t_clip_id(id) is the element ID of a clip. With t_blend,
+// each draw call is blended on its own (as R's Cairo device composites each
+// shape of a group's source), clipped in its own group: a clip group would
+// isolate it from what it blends with.
+template <typename ClipId, typename OpenGroup, typename OpenMask>
 static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
                              draw_call_visitor* t_renderer, bool* t_grouped,
-                             bool t_portable, OpenClip t_open_clip,
+                             bool t_portable, const char* t_blend, ClipId t_clip_id,
                              OpenGroup t_open_group, OpenMask t_open_mask)
 {
+  const auto open_clip = [&](clip_id_t t_id, bool t_first)
+  {
+    if (t_blend == nullptr)
+    {
+      fmt::format_to(std::back_inserter(os),
+                     R""({}<g clip-path="url(#{})">)""
+                     "\n",
+                     t_first ? "" : "</g>", t_clip_id(t_id));
+    }
+  };
   style_reader reader(t_portable);
   clip_id_t last_id = t_page.cps.front().id;
-  t_open_clip(last_id, true);
+  open_clip(last_id, true);
   // The draw call and the one after it, decoded into alternating views.
   DrawViews views[2];
   int cur = 0;
@@ -376,7 +396,7 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
   {
     if (dc->clip_id != last_id)
     {
-      t_open_clip(dc->clip_id, false);
+      open_clip(dc->clip_id, false);
       last_id = dc->clip_id;
     }
     const shape_style style = reader.read(dc);
@@ -386,7 +406,7 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
       return t_dc != nullptr && t_dc->clip_id == last_id && t_dc->mask == nullptr &&
              same_style(reader.read(t_dc), style);
     };
-    if (style.shape && dc->mask == nullptr && joins(next))
+    if (style.shape && dc->mask == nullptr && t_blend == nullptr && joins(next))
     {
       t_open_group(style);
       *t_grouped = true;
@@ -404,9 +424,19 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
     }
     else
     {
+      if (t_blend != nullptr)
+      {
+        fmt::format_to(std::back_inserter(os),
+                       R""(<g style="mix-blend-mode: {};" clip-path="url(#{})">)"",
+                       t_blend, t_clip_id(dc->clip_id));
+      }
       const bool masked = dc->mask != nullptr && t_open_mask(dc->mask);
       dc->visit(t_renderer);
       if (masked)
+      {
+        fmt::format_to(std::back_inserter(os), "</g>");
+      }
+      if (t_blend != nullptr)
       {
         fmt::format_to(std::back_inserter(os), "</g>");
       }
@@ -415,7 +445,10 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
     dc = next;
     cur = 1 - cur;
   }
-  fmt::format_to(std::back_inserter(os), "</g>\n");
+  if (t_blend == nullptr)
+  {
+    fmt::format_to(std::back_inserter(os), "</g>\n");
+  }
 }
 
 // Path data of the outlines of a clipping path, as R's Cairo device adds
@@ -534,16 +567,80 @@ static void write_stops(fmt::memory_buffer& os, const Pattern& t_pattern)
 
 using pattern_ids = std::unordered_map<const Pattern*, std::size_t>;
 using mask_ids = std::unordered_map<const Mask*, std::size_t>;
+using group_ids = std::unordered_map<const Group*, std::size_t>;
 
-// Definitions of the patterns and masks of t_dcs, and of those their tiles
-// and masks use, numbered in t_ids and t_mask_ids. t_draw(page, clip_prefix)
-// writes the draw calls of a tile or mask. Extends SVG lacks: "reflect" tiles
-// are mirrored in a tile of twice the size, and "none" and "pad" tiles (SVG
-// can not extend edge pixels) are drawn once.
+// The mix-blend-mode of a compositing operator, null if CSS has none.
+static const char* blend_mode(Group::Op t_op)
+{
+  switch (t_op)
+  {
+    case Group::MULTIPLY:
+      return "multiply";
+    case Group::SCREEN:
+      return "screen";
+    case Group::OVERLAY:
+      return "overlay";
+    case Group::DARKEN:
+      return "darken";
+    case Group::LIGHTEN:
+      return "lighten";
+    case Group::COLOR_DODGE:
+      return "color-dodge";
+    case Group::COLOR_BURN:
+      return "color-burn";
+    case Group::HARD_LIGHT:
+      return "hard-light";
+    case Group::SOFT_LIGHT:
+      return "soft-light";
+    case Group::DIFFERENCE:
+      return "difference";
+    case Group::EXCLUSION:
+      return "exclusion";
+    case Group::ADD:
+      return "plus-lighter";
+    default:
+      return nullptr;
+  }
+}
+
+// True if t_dcs, or a tile, mask or group it uses, uses a group.
+static bool uses_groups(const DrawStream& t_dcs)
+{
+  if (!t_dcs.groups().empty())
+  {
+    return true;
+  }
+  for (const auto& p : t_dcs.patterns())
+  {
+    if (p->content && uses_groups(p->content->dcs))
+    {
+      return true;
+    }
+  }
+  for (const auto& m : t_dcs.masks())
+  {
+    if (m->content && uses_groups(m->content->dcs))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Definitions of the patterns, masks and groups of t_dcs, and of those their
+// tiles, masks and groups use, numbered in t_ids, t_mask_ids and
+// t_group_ids. t_draw(page, clip_prefix, blend) writes the draw calls of a
+// tile, mask or group. Extends SVG lacks: "reflect" tiles are mirrored in a
+// tile of twice the size, and "none" and "pad" tiles (SVG can not extend
+// edge pixels) are drawn once. A group is a <g> (with t_group_attrs) that
+// <use> elements draw: its operator is a mix-blend-mode of each source draw
+// call in an isolated group, and operators CSS lacks fall back to "over"
+// (see fallback_layers()).
 template <typename Draw>
 static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
-                       pattern_ids* t_ids, mask_ids* t_mask_ids,
-                       const std::string& t_suffix, Draw t_draw)
+                       pattern_ids* t_ids, mask_ids* t_mask_ids, group_ids* t_group_ids,
+                       const std::string& t_suffix, const char* t_group_attrs,
+                       Draw t_draw)
 {
   for (const auto& ptr : t_dcs.patterns())
   {
@@ -554,7 +651,8 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
     }
     if (p.type == Pattern::TILING && p.content)
     {
-      write_defs(os, p.content->dcs, t_ids, t_mask_ids, t_suffix, t_draw);
+      write_defs(os, p.content->dcs, t_ids, t_mask_ids, t_group_ids, t_suffix,
+                 t_group_attrs, t_draw);
     }
     const std::size_t n = t_ids->size();
     t_ids->emplace(&p, n);
@@ -579,7 +677,7 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
               R""(<g transform="translate({:.4f},{:.4f})">)""
               "\n",
               prefix, t_suffix, t.x, t.y, t.width, t.height, -t.x, -t.y);
-          t_draw(*p.content, prefix);
+          t_draw(*p.content, prefix, nullptr);
           fmt::format_to(std::back_inserter(os), "</g>\n");
           break;
         case Pattern::REFLECT:
@@ -605,7 +703,7 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
                 "\n",
                 m[0], m[1], m[0] < 0 ? 2 * t.width : 0.0, m[1] < 0 ? 2 * t.height : 0.0,
                 prefix, t_suffix, -t.x, -t.y);
-            t_draw(*p.content, prefix);
+            t_draw(*p.content, prefix, nullptr);
             fmt::format_to(std::back_inserter(os), "</g></g>\n");
           }
           break;
@@ -623,7 +721,7 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
               R""(<g clip-path="url(#{}k{})">)""
               "\n",
               prefix, t_suffix, pw, ph, prefix, t_suffix);
-          t_draw(*p.content, prefix);
+          t_draw(*p.content, prefix, nullptr);
           fmt::format_to(std::back_inserter(os), "</g>\n");
           break;
       }
@@ -663,7 +761,8 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
     {
       continue;
     }
-    write_defs(os, m.content->dcs, t_ids, t_mask_ids, t_suffix, t_draw);
+    write_defs(os, m.content->dcs, t_ids, t_mask_ids, t_group_ids, t_suffix,
+               t_group_attrs, t_draw);
     const std::size_t n = t_mask_ids->size();
     t_mask_ids->emplace(&m, n);
     const std::string prefix = fmt::format("m{}", n);
@@ -674,8 +773,57 @@ static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
         "\n",
         prefix, t_suffix, m.content->size.x, m.content->size.y,
         m.luminance ? "luminance" : "alpha");
-    t_draw(*m.content, prefix);
+    t_draw(*m.content, prefix, nullptr);
     fmt::format_to(std::back_inserter(os), "</mask>\n");
+  }
+  for (const auto& ptr : t_dcs.groups())
+  {
+    const Group& g = *ptr;
+    if (t_group_ids->count(&g) != 0)
+    {
+      continue;
+    }
+    const char* blend = blend_mode(g.op);
+    const Page* dst = g.destination.get();
+    const Page* src = g.source.get();
+    if (blend == nullptr)
+    {
+      fallback_layers(g, &dst, &src);
+    }
+    for (const Page* p : {dst, src})
+    {
+      if (p != nullptr)
+      {
+        write_defs(os, p->dcs, t_ids, t_mask_ids, t_group_ids, t_suffix, t_group_attrs,
+                   t_draw);
+      }
+    }
+    const std::size_t n = t_group_ids->size();
+    t_group_ids->emplace(&g, n);
+    const std::string dst_prefix = fmt::format("g{}d", n);
+    const std::string src_prefix = fmt::format("g{}s", n);
+    if (dst != nullptr)
+    {
+      write_clip_defs(os, dst->cps, dst_prefix, t_suffix);
+    }
+    if (src != nullptr)
+    {
+      write_clip_defs(os, src->cps, src_prefix, t_suffix);
+    }
+    fmt::format_to(std::back_inserter(os),
+                   R""(<g id="g{}{}"{}{}>)""
+                   "\n",
+                   n, t_suffix, t_group_attrs,
+                   blend != nullptr ? R""( style="isolation: isolate;")"" : "");
+    if (dst != nullptr)
+    {
+      t_draw(*dst, dst_prefix, nullptr);
+    }
+    if (src != nullptr)
+    {
+      t_draw(*src, src_prefix, blend);
+    }
+    fmt::format_to(std::back_inserter(os), "</g>\n");
   }
 }
 
@@ -689,6 +837,7 @@ void RendererSVG::render(const Page& t_page, double t_scale)
   m_scale = t_scale;
   m_pattern_ids.clear();
   m_mask_ids.clear();
+  m_group_ids.clear();
   this->page(t_page);
 }
 
@@ -705,17 +854,12 @@ void RendererSVG::fill(fmt::memory_buffer& t_os, color_t t_fill,
   css_fill_or_omit(t_os, t_fill);
 }
 
-void RendererSVG::draw_calls(const Page& t_page, const std::string& t_clip_prefix)
+void RendererSVG::draw_calls(const Page& t_page, const std::string& t_clip_prefix,
+                             const char* t_blend)
 {
   write_draw_calls(
-      os, t_page, this, &m_grouped, false,
-      [&](clip_id_t t_id, bool t_first)
-      {
-        fmt::format_to(std::back_inserter(os),
-                       R""({}<g clip-path="url(#{}c{:d})">)""
-                       "\n",
-                       t_first ? "" : "</g>", t_clip_prefix, t_id);
-      },
+      os, t_page, this, &m_grouped, false, t_blend,
+      [&](clip_id_t t_id) { return fmt::format("{}c{:d}", t_clip_prefix, t_id); },
       [&](const shape_style& t_style)
       {
         fmt::memory_buffer style;
@@ -806,12 +950,35 @@ void RendererSVG::page(const Page& t_page)
     fmt::format_to(std::back_inserter(os), "    .httpgd .{} > * {{ {}: inherit; }}\n",
                    prop.cls, prop.name);
   }
+  // The same for group content: the copies <use> draws are not descendants
+  // of the svg element (shadow trees).
+  if (uses_groups(t_page.dcs))
+  {
+    fmt::format_to(std::back_inserter(os),
+                   "    .ug line, .ug polyline, .ug polygon, .ug path, .ug rect, "
+                   ".ug circle {{\n"
+                   "      fill: none;\n"
+                   "      stroke: #000000;\n"
+                   "      stroke-linecap: round;\n"
+                   "      stroke-linejoin: round;\n"
+                   "      stroke-miterlimit: 10.00;\n"
+                   "    }}\n"
+                   "    .ug text {{\n"
+                   "      white-space: pre;\n"
+                   "    }}\n");
+    for (const auto& prop : group_props)
+    {
+      fmt::format_to(std::back_inserter(os), "    .ug .{} > * {{ {}: inherit; }}\n",
+                     prop.cls, prop.name);
+    }
+  }
   fmt::format_to(std::back_inserter(os), "  ]]></style>\n");
 
   write_clip_defs(os, t_page.cps, "", "");
-  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, "",
-             [&](const Page& t_tile, const std::string& t_prefix)
-             { draw_calls(t_tile, t_prefix); });
+  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, &m_group_ids, "",
+             R""( class="ug")"",
+             [&](const Page& t_tile, const std::string& t_prefix, const char* t_blend)
+             { draw_calls(t_tile, t_prefix, t_blend); });
   fmt::format_to(std::back_inserter(os),
                  "</defs>\n"
                  R""(<rect width="{:.2f}" height="{:.2f}" style="stroke: none;)"",
@@ -822,7 +989,7 @@ void RendererSVG::page(const Page& t_page)
   fmt::format_to(std::back_inserter(os), R""("/>)""
                                          "\n");
 
-  draw_calls(t_page, "");
+  draw_calls(t_page, "", nullptr);
   fmt::format_to(std::back_inserter(os), "</svg>");
 }
 
@@ -1035,6 +1202,50 @@ void RendererSVG::visit(const Path* t_path)
   fmt::format_to(std::back_inserter(os), ";\"/>");
 }
 
+void RendererSVG::visit(const StrokeFill* t_stroke_fill)
+{
+  fmt::format_to(std::back_inserter(os), "<path d=\"");
+  write_outline_data(os, *t_stroke_fill->path);
+  if (m_grouped)
+  {
+    fmt::format_to(std::back_inserter(os), "\"/>");
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), "\" style=\"");
+  css_lineinfo(os, t_stroke_fill->line);
+  fill(os, t_stroke_fill->fill, t_stroke_fill->pattern);
+  fmt::format_to(std::back_inserter(os), "fill-rule: {};\"/>",
+                 t_stroke_fill->path->winding ? "nonzero" : "evenodd");
+}
+
+// SVG and Cairo matrices have the same order.
+static void write_use(fmt::memory_buffer& os, std::size_t t_id,
+                      const std::string& t_suffix, const Transform& t)
+{
+  fmt::format_to(std::back_inserter(os), R""(<use xlink:href="#g{}{}")"", t_id, t_suffix);
+  const auto zero = [](double t_v)
+  {
+    return std::fabs(t_v) < 1e-9;
+  };
+  if (!zero(t.xx - 1) || !zero(t.yx) || !zero(t.xy) || !zero(t.yy - 1) || !zero(t.x0) ||
+      !zero(t.y0))
+  {
+    fmt::format_to(std::back_inserter(os),
+                   R""( transform="matrix({:.4f},{:.4f},{:.4f},{:.4f},{:.2f},{:.2f})")"",
+                   t.xx, t.yx, t.xy, t.yy, t.x0, t.y0);
+  }
+  fmt::format_to(std::back_inserter(os), "/>");
+}
+
+void RendererSVG::visit(const GroupUse* t_use)
+{
+  const auto it = m_group_ids.find(t_use->group);
+  if (it != m_group_ids.end())
+  {
+    write_use(os, it->second, "", t_use->transform);
+  }
+}
+
 void RendererSVG::visit(const Raster* t_raster)
 {
   // If we specify the clip path inside <image>, the "transform" also
@@ -1170,6 +1381,8 @@ void RendererSVGPortable::render(const Page& t_page, double t_scale)
   m_scale = t_scale;
   m_pattern_ids.clear();
   m_mask_ids.clear();
+  m_group_ids.clear();
+  m_group_ids.clear();
   this->page(t_page);
 }
 
@@ -1187,17 +1400,12 @@ void RendererSVGPortable::fill(fmt::memory_buffer& t_os, color_t t_fill,
   att_fill_or_none(t_os, t_fill);
 }
 
-void RendererSVGPortable::draw_calls(const Page& t_page, const std::string& t_clip_prefix)
+void RendererSVGPortable::draw_calls(const Page& t_page, const std::string& t_clip_prefix,
+                                     const char* t_blend)
 {
   write_draw_calls(
-      os, t_page, this, &m_grouped, true,
-      [&](clip_id_t t_id, bool t_first)
-      {
-        fmt::format_to(std::back_inserter(os),
-                       R""({}<g clip-path="url(#{}c{:d}-{})">)""
-                       "\n",
-                       t_first ? "" : "</g>", t_clip_prefix, t_id, m_unique_id);
-      },
+      os, t_page, this, &m_grouped, true, t_blend, [&](clip_id_t t_id)
+      { return fmt::format("{}c{:d}-{}", t_clip_prefix, t_id, m_unique_id); },
       [&](const shape_style& t_style)
       {
         fmt::format_to(std::back_inserter(os), "<g ");
@@ -1246,9 +1454,9 @@ void RendererSVGPortable::page(const Page& t_page)
 
   const std::string suffix = "-" + m_unique_id;
   write_clip_defs(os, t_page.cps, "", suffix);
-  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, suffix,
-             [&](const Page& t_tile, const std::string& t_prefix)
-             { draw_calls(t_tile, t_prefix); });
+  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, &m_group_ids, suffix, "",
+             [&](const Page& t_tile, const std::string& t_prefix, const char* t_blend)
+             { draw_calls(t_tile, t_prefix, t_blend); });
   fmt::format_to(std::back_inserter(os), "</defs>\n");
   fmt::format_to(std::back_inserter(os),
                  R""(<rect width="{:.2f}" height="{:.2f}" stroke="none")"", t_page.size.x,
@@ -1256,7 +1464,7 @@ void RendererSVGPortable::page(const Page& t_page)
   att_fill_or_none(os, t_page.fill);
   fmt::format_to(std::back_inserter(os), "/>\n");
 
-  draw_calls(t_page, "");
+  draw_calls(t_page, "", nullptr);
   fmt::format_to(std::back_inserter(os), "</svg>");
 }
 
@@ -1462,6 +1670,31 @@ void RendererSVGPortable::visit(const Path* t_path)
   fmt::format_to(std::back_inserter(os), " fill-rule=\"");
   fmt::format_to(std::back_inserter(os), "{}", t_path->winding ? "nonzero" : "evenodd");
   fmt::format_to(std::back_inserter(os), "\"/>");
+}
+
+void RendererSVGPortable::visit(const StrokeFill* t_stroke_fill)
+{
+  fmt::format_to(std::back_inserter(os), "<path d=\"");
+  write_outline_data(os, *t_stroke_fill->path);
+  if (m_grouped)
+  {
+    fmt::format_to(std::back_inserter(os), "\"/>");
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), "\" ");
+  att_lineinfo(os, t_stroke_fill->line);
+  fill(os, t_stroke_fill->fill, t_stroke_fill->pattern);
+  fmt::format_to(std::back_inserter(os), R""( fill-rule="{}"/>)"",
+                 t_stroke_fill->path->winding ? "nonzero" : "evenodd");
+}
+
+void RendererSVGPortable::visit(const GroupUse* t_use)
+{
+  const auto it = m_group_ids.find(t_use->group);
+  if (it != m_group_ids.end())
+  {
+    write_use(os, it->second, "-" + m_unique_id, t_use->transform);
+  }
 }
 
 void RendererSVGPortable::visit(const Raster* t_raster)

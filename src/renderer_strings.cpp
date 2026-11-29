@@ -45,5 +45,10 @@ void RendererStrings::visit(const Path* t_path) {}
 
 void RendererStrings::visit(const Raster* t_raster) {}
 
+// Text drawn in groups is not listed, like text in tiles and masks.
+void RendererStrings::visit(const StrokeFill* t_stroke_fill) {}
+
+void RendererStrings::visit(const GroupUse* t_use) {}
+
 }  // namespace renderers
 }  // namespace unigd

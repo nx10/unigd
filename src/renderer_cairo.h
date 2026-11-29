@@ -27,6 +27,8 @@ class RendererCairo : public draw_call_visitor
   void visit(const Polygon* t_polygon) override;
   void visit(const Path* t_path) override;
   void visit(const Raster* t_raster) override;
+  void visit(const StrokeFill* t_stroke_fill) override;
+  void visit(const GroupUse* t_use) override;
 
   void render_page(const Page* t_page);
 
@@ -54,6 +56,21 @@ class RendererCairo : public draw_call_visitor
   };
 
   std::unordered_map<const Mask*, MaskPattern> m_masks;
+
+  // A group as a Cairo pattern in page coordinates (transparent if it draws
+  // nothing, null if it can not be drawn), and the box its content covers.
+  struct GroupPattern
+  {
+    cairo_pattern_t* pattern;
+    double x0, y0, x1, y1;
+  };
+
+  // Groups drawn so far and not freed yet, and how often each is still used
+  // on the page being drawn.
+  std::unordered_map<const Group*, GroupPattern> m_groups;
+  std::unordered_map<const Group*, std::size_t>* m_group_uses{nullptr};
+  // The source operator was set to "over" for the shape being drawn.
+  bool m_source_over{false};
   // The mask of the draw call being drawn (null if none), and the matrix of
   // its page.
   const MaskPattern* m_mask{nullptr};
@@ -65,6 +82,15 @@ class RendererCairo : public draw_call_visitor
   cairo_pattern_t* create_pattern(const Pattern& t_pattern);
   void create_masks(const DrawStream& t_dcs);
   MaskPattern create_mask(const Mask& t_mask);
+  GroupPattern create_group(const Group& t_group);
+  void draw_group(const GroupPattern& t_group, const Transform& t_transform);
+  // Appends the outlines of t_path to the current path.
+  void outline_path(const ClipPath& t_path);
+  // Around each fill, stroke, text, raster and group drawn: R's Cairo device
+  // draws each in a group of its own when the operator is clear or source
+  // (unbounded, see the guide). false: nothing is left to draw.
+  bool begin_op();
+  void end_op();
   // Sets the source a shape is filled with, false if it is not filled.
   bool set_fill(color_t t_fill, const Pattern* t_pattern);
   // Fill (keeps the path) and stroke of the current path, through m_mask.

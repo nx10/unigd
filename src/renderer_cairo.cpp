@@ -306,6 +306,78 @@ class content_box : public draw_call_visitor
     add(t_dc, b[0], b[1], b[2], b[3], 1);
   }
 
+  void visit(const StrokeFill* t_dc) override
+  {
+    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+    const auto point = [&](double t_x, double t_y, double t_r)
+    {
+      b[0] = std::min(b[0], t_x - t_r);
+      b[1] = std::min(b[1], t_y - t_r);
+      b[2] = std::max(b[2], t_x + t_r);
+      b[3] = std::max(b[3], t_y + t_r);
+    };
+    for_each_outline(
+        *t_dc->path,
+        [&](gvertex<double> t_c, double t_r) { point(t_c.x, t_c.y, std::max(t_r, 0.5)); },
+        [&](span<gvertex<double>> t_points, bool)
+        {
+          for (const auto& p : t_points)
+          {
+            point(p.x, p.y, 0);
+          }
+        });
+    add(t_dc, b[0], b[1], b[2], b[3], pad(t_dc->line));
+  }
+
+  void visit(const GroupUse* t_dc) override
+  {
+    double g[4];
+    group_box(*t_dc->group, g);
+    if (!(g[2] > g[0]) || !(g[3] > g[1]))
+    {
+      return;
+    }
+    const auto& t = t_dc->transform;
+    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+    for (const double x : {g[0], g[2]})
+    {
+      for (const double y : {g[1], g[3]})
+      {
+        const double u = t.xx * x + t.xy * y + t.x0;
+        const double v = t.yx * x + t.yy * y + t.y0;
+        b[0] = std::min(b[0], u);
+        b[1] = std::min(b[1], v);
+        b[2] = std::max(b[2], u);
+        b[3] = std::max(b[3], v);
+      }
+    }
+    add(t_dc, b[0], b[1], b[2], b[3], 1);
+  }
+
+  // The box a group's destination and source cover, within its page.
+  static void group_box(const Group& t_group, double* t_box)
+  {
+    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+    gvertex<double> size{0, 0};
+    for (const Page* p : {t_group.destination.get(), t_group.source.get()})
+    {
+      if (p == nullptr)
+      {
+        continue;
+      }
+      const content_box c(*p);
+      size = p->size;
+      b[0] = std::min(b[0], c.box[0]);
+      b[1] = std::min(b[1], c.box[1]);
+      b[2] = std::max(b[2], c.box[2]);
+      b[3] = std::max(b[3], c.box[3]);
+    }
+    t_box[0] = std::max(b[0], 0.0);
+    t_box[1] = std::max(b[1], 0.0);
+    t_box[2] = std::min(b[2], size.x);
+    t_box[3] = std::min(b[3], size.y);
+  }
+
  private:
   const Page& m_page;
 
@@ -490,6 +562,14 @@ bool RendererCairo::begin_mask(double t_x0, double t_y0, double t_x1, double t_y
   double b[4];
   device_box(ctm, t_x0, t_y0, t_x1, t_y1, a);
   device_box(m_page_matrix, m_mask->x0, m_mask->y0, m_mask->x1, m_mask->y1, b);
+  // Unbounded operators change what lies outside the shape too.
+  const cairo_operator_t op = cairo_get_operator(cr);
+  if (op == CAIRO_OPERATOR_CLEAR || op == CAIRO_OPERATOR_SOURCE ||
+      op == CAIRO_OPERATOR_IN || op == CAIRO_OPERATOR_OUT ||
+      op == CAIRO_OPERATOR_DEST_IN || op == CAIRO_OPERATOR_DEST_ATOP)
+  {
+    std::copy(b, b + 4, a);
+  }
   // In whole device units, with a margin for antialiasing, so the clip does
   // not cut into what is drawn.
   const double x0 = std::floor(std::max(a[0], b[0])) - 1;
@@ -520,11 +600,51 @@ void RendererCairo::end_mask()
 
 // As R's Cairo device, each fill and each stroke of a masked shape is drawn
 // in a group that is painted through the mask.
+// R's Cairo device draws each shape of a group's source with operator clear
+// or source in a group of its own that it paints with the operator, which
+// replaces all within the clip: clear leaves nothing, source the shape. That
+// is clearing the clip region, and for source drawing the shape over it.
+// Masked shapes are drawn in a group anyway, painted through the mask with
+// the operator.
+bool RendererCairo::begin_op()
+{
+  const cairo_operator_t op = cairo_get_operator(cr);
+  if (m_mask != nullptr || (op != CAIRO_OPERATOR_CLEAR && op != CAIRO_OPERATOR_SOURCE))
+  {
+    return true;
+  }
+  cairo_save(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+  cairo_paint(cr);
+  cairo_restore(cr);
+  if (op == CAIRO_OPERATOR_CLEAR)
+  {
+    return false;
+  }
+  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  m_source_over = true;
+  return true;
+}
+
+void RendererCairo::end_op()
+{
+  if (m_source_over)
+  {
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    m_source_over = false;
+  }
+}
+
 void RendererCairo::fill()
 {
+  if (!begin_op())
+  {
+    return;
+  }
   if (m_mask == nullptr)
   {
     cairo_fill_preserve(cr);
+    end_op();
     return;
   }
   double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -543,9 +663,15 @@ void RendererCairo::fill()
 
 void RendererCairo::stroke()
 {
+  if (!begin_op())
+  {
+    cairo_new_path(cr);
+    return;
+  }
   if (m_mask == nullptr)
   {
     cairo_stroke(cr);
+    end_op();
     return;
   }
   double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -586,6 +712,22 @@ void RendererCairo::render_page(const Page* t_page)
   create_patterns(t_page->dcs);
   create_masks(t_page->dcs);
   cairo_get_matrix(cr, &m_page_matrix);
+  // Groups are drawn at their first use and freed after their last one on
+  // the page, so a page does not hold all of its groups at once.
+  std::unordered_map<const Group*, std::size_t> uses;
+  if (!t_page->dcs.groups().empty())
+  {
+    for_each_draw_call(t_page->dcs,
+                       [&](const DrawCall& dc)
+                       {
+                         if (const auto* u = dynamic_cast<const GroupUse*>(&dc))
+                         {
+                           ++uses[u->group];
+                         }
+                       });
+  }
+  auto* const outer_uses = m_group_uses;
+  m_group_uses = &uses;
 
   if (!color::transparent(t_page->fill))
   {
@@ -627,6 +769,7 @@ void RendererCairo::render_page(const Page* t_page)
         dc.visit(this);
       });
   m_mask = nullptr;
+  m_group_uses = outer_uses;
 }
 
 // As R's Cairo device: a clipping path is the outlines of its shapes as one
@@ -641,8 +784,17 @@ void RendererCairo::clip(const Clip& t_clip)
     cairo_clip(cr);
     return;
   }
+  outline_path(*t_clip.path);
+  cairo_set_fill_rule(
+      cr, t_clip.path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
+  cairo_clip(cr);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+}
+
+void RendererCairo::outline_path(const ClipPath& t_path)
+{
   for_each_outline(
-      *t_clip.path,
+      t_path,
       [&](gvertex<double> t_c, double t_r)
       {
         cairo_new_sub_path(cr);
@@ -666,10 +818,6 @@ void RendererCairo::clip(const Clip& t_clip)
           cairo_close_path(cr);
         }
       });
-  cairo_set_fill_rule(
-      cr, t_clip.path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
-  cairo_clip(cr);
-  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
 }
 
 void RendererCairo::visit(const Rect* t_rect)
@@ -778,11 +926,18 @@ void RendererCairo::visit(const Text* t_text)
     }
     cairo_move_to(cr, x, y);
   }
+  if (!begin_op())
+  {
+    cairo_new_path(cr);
+    cairo_restore(cr);
+    return;
+  }
   for (const auto& p : pieces)
   {
     select(p);
     cairo_show_text(cr, p.str.c_str());
   }
+  end_op();
   if (masked)
   {
     end_mask();
@@ -1011,7 +1166,11 @@ void RendererCairo::visit(const Raster* t_raster)
     cairo_rectangle(cr, 0, 0, img_w, img_h);
   }
   cairo_clip(cr);
-  cairo_paint(cr);
+  if (begin_op())
+  {
+    cairo_paint(cr);
+    end_op();
+  }
   if (masked)
   {
     end_mask();
@@ -1019,6 +1178,248 @@ void RendererCairo::visit(const Raster* t_raster)
 
   cairo_restore(cr);
   cairo_surface_destroy(image);
+}
+
+void RendererCairo::visit(const StrokeFill* t_stroke_fill)
+{
+  cairo_new_path(cr);
+  outline_path(*t_stroke_fill->path);
+  if (set_fill(t_stroke_fill->fill, t_stroke_fill->pattern))
+  {
+    cairo_set_fill_rule(cr, t_stroke_fill->path->winding ? CAIRO_FILL_RULE_WINDING
+                                                         : CAIRO_FILL_RULE_EVEN_ODD);
+    fill();
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+  }
+  if (!color::transparent(t_stroke_fill->line.col) &&
+      t_stroke_fill->line.lty != LineInfo::LTY::BLANK)
+  {
+    set_linetype(cr, t_stroke_fill->line);
+    set_color(cr, t_stroke_fill->line.col);
+    stroke();
+  }
+  cairo_new_path(cr);
+}
+
+void RendererCairo::visit(const GroupUse* t_use)
+{
+  auto it = m_groups.find(t_use->group);
+  if (it == m_groups.end())
+  {
+    // Drawing the group draws pages: keep the state of this one.
+    const cairo_matrix_t page_matrix = m_page_matrix;
+    const MaskPattern* mask = m_mask;
+    it = m_groups.emplace(t_use->group, create_group(*t_use->group)).first;
+    m_page_matrix = page_matrix;
+    m_mask = mask;
+  }
+  draw_group(it->second, t_use->transform);
+  if (m_group_uses == nullptr)
+  {
+    return;
+  }
+  const auto u = m_group_uses->find(t_use->group);
+  if (u != m_group_uses->end() && --u->second == 0)
+  {
+    if (it->second.pattern != nullptr)
+    {
+      cairo_pattern_destroy(it->second.pattern);
+    }
+    m_groups.erase(it);
+  }
+}
+
+// As R's Cairo device: the group is painted with the transformation, and
+// with the operator in effect (over, or that of the group being drawn).
+void RendererCairo::draw_group(const GroupPattern& t_group, const Transform& t_transform)
+{
+  const GroupPattern& g = t_group;
+  const Transform& t = t_transform;
+  if (g.pattern == nullptr)
+  {
+    return;
+  }
+  cairo_matrix_t m;
+  cairo_matrix_init(&m, t.xx, t.yx, t.xy, t.yy, t.x0, t.y0);
+  // A matrix Cairo can not invert puts cr into an error state.
+  cairo_matrix_t inverse = m;
+  if (!std::isfinite(t.xx) || !std::isfinite(t.yx) || !std::isfinite(t.xy) ||
+      !std::isfinite(t.yy) || !std::isfinite(t.x0) || !std::isfinite(t.y0) ||
+      cairo_matrix_invert(&inverse) != CAIRO_STATUS_SUCCESS)
+  {
+    return;
+  }
+  cairo_save(cr);
+  cairo_transform(cr, &m);
+  const bool masked = m_mask != nullptr && begin_mask(g.x0, g.y0, g.x1, g.y1);
+  if (m_mask == nullptr || masked)
+  {
+    if (begin_op())
+    {
+      cairo_set_source(cr, g.pattern);
+      cairo_paint(cr);
+      end_op();
+    }
+    if (masked)
+    {
+      end_mask();
+    }
+  }
+  cairo_restore(cr);
+}
+
+static cairo_operator_t cairo_op(Group::Op t_op)
+{
+  switch (t_op)
+  {
+    case Group::CLEAR:
+      return CAIRO_OPERATOR_CLEAR;
+    case Group::SOURCE:
+      return CAIRO_OPERATOR_SOURCE;
+    case Group::IN:
+      return CAIRO_OPERATOR_IN;
+    case Group::OUT:
+      return CAIRO_OPERATOR_OUT;
+    case Group::ATOP:
+      return CAIRO_OPERATOR_ATOP;
+    case Group::DEST:
+      return CAIRO_OPERATOR_DEST;
+    case Group::DEST_OVER:
+      return CAIRO_OPERATOR_DEST_OVER;
+    case Group::DEST_IN:
+      return CAIRO_OPERATOR_DEST_IN;
+    case Group::DEST_OUT:
+      return CAIRO_OPERATOR_DEST_OUT;
+    case Group::DEST_ATOP:
+      return CAIRO_OPERATOR_DEST_ATOP;
+    case Group::XOR:
+      return CAIRO_OPERATOR_XOR;
+    case Group::ADD:
+      return CAIRO_OPERATOR_ADD;
+    case Group::SATURATE:
+      return CAIRO_OPERATOR_SATURATE;
+    case Group::MULTIPLY:
+      return CAIRO_OPERATOR_MULTIPLY;
+    case Group::SCREEN:
+      return CAIRO_OPERATOR_SCREEN;
+    case Group::OVERLAY:
+      return CAIRO_OPERATOR_OVERLAY;
+    case Group::DARKEN:
+      return CAIRO_OPERATOR_DARKEN;
+    case Group::LIGHTEN:
+      return CAIRO_OPERATOR_LIGHTEN;
+    case Group::COLOR_DODGE:
+      return CAIRO_OPERATOR_COLOR_DODGE;
+    case Group::COLOR_BURN:
+      return CAIRO_OPERATOR_COLOR_BURN;
+    case Group::HARD_LIGHT:
+      return CAIRO_OPERATOR_HARD_LIGHT;
+    case Group::SOFT_LIGHT:
+      return CAIRO_OPERATOR_SOFT_LIGHT;
+    case Group::DIFFERENCE:
+      return CAIRO_OPERATOR_DIFFERENCE;
+    case Group::EXCLUSION:
+      return CAIRO_OPERATOR_EXCLUSION;
+    default:
+      return CAIRO_OPERATOR_OVER;
+  }
+}
+
+// True if Cairo writes drawing with t_op to the output as vectors: PDF has
+// blend modes, PostScript only "over". Other operators make Cairo draw
+// fallback images of what they cover, at its fallback resolution.
+static bool vector_op(cairo_surface_t* t_output, Group::Op t_op)
+{
+  return t_op == Group::OVER ||
+         (cairo_surface_get_type(t_output) == CAIRO_SURFACE_TYPE_PDF &&
+          t_op >= Group::MULTIPLY && t_op <= Group::EXCLUSION);
+}
+
+// What a group draws, as a pattern in page coordinates: as R's Cairo device
+// (cairo_push_group()), the destination drawn with "over", then the source
+// with the group's operator. Instead of a group the size of the page, the
+// surface covers the box of the content, at the output's resolution, and is
+// drawn once however often the page uses it. On vector output it is vector
+// drawing too, unless the output has no such operator: then it is drawn in
+// pixels at Cairo's fallback resolution (at most max_mask_pixels), once,
+// rather than leaving Cairo a fallback image for each shape.
+RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
+{
+  GroupPattern r{nullptr, 0, 0, 0, 0};
+  double box[4];
+  content_box::group_box(t_group, box);
+  if (!(box[2] > box[0]) || !(box[3] > box[1]))
+  {
+    // Draws nothing (also through unbounded operators where it is used).
+    r.pattern = cairo_pattern_create_rgba(0, 0, 0, 0);
+    return r;
+  }
+  r.x0 = box[0];
+  r.y0 = box[1];
+  r.x1 = box[2];
+  r.y1 = box[3];
+  // Units of the surface per page unit.
+  double ppu = m_scale;
+  const bool pixels = cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE &&
+                      !vector_op(surface, t_group.op);
+  if (pixels)
+  {
+    double xppi = 0, yppi = 0;
+    cairo_surface_get_fallback_resolution(surface, &xppi, &yppi);
+    ppu = std::min(ppu * xppi / 72,
+                   std::sqrt(max_mask_pixels / ((box[2] - box[0]) * (box[3] - box[1]))));
+  }
+  ppu = std::min(ppu, (max_image_side - 2) / std::max(box[2] - box[0], box[3] - box[1]));
+  const double x0 = std::floor(box[0] * ppu);
+  const double y0 = std::floor(box[1] * ppu);
+  const int w = static_cast<int>(std::ceil(box[2] * ppu) - x0);
+  const int h = static_cast<int>(std::ceil(box[3] * ppu) - y0);
+  cairo_surface_t* target =
+      pixels ? cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h)
+             : cairo_surface_create_similar(cairo_get_target(cr),
+                                            CAIRO_CONTENT_COLOR_ALPHA, w, h);
+  if (cairo_surface_status(target) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_surface_destroy(target);
+    return r;
+  }
+  cairo_t* outer = cr;
+  cr = cairo_create(target);
+  cairo_translate(cr, -x0, -y0);
+  cairo_scale(cr, ppu, ppu);
+  // Each page in a state of its own: render_page() leaves its last clip.
+  if (t_group.destination)
+  {
+    cairo_save(cr);
+    render_page(t_group.destination.get());
+    cairo_restore(cr);
+  }
+  if (t_group.source)
+  {
+    cairo_save(cr);
+    cairo_set_operator(cr, cairo_op(t_group.op));
+    render_page(t_group.source.get());
+    cairo_restore(cr);
+  }
+  const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+  cairo_destroy(cr);
+  cr = outer;
+  if (!ok)
+  {
+    cairo_surface_destroy(target);
+    return r;
+  }
+  r.pattern = cairo_pattern_create_for_surface(target);
+  cairo_surface_destroy(target);
+  cairo_matrix_t m;
+  cairo_matrix_init(&m, ppu, 0, 0, ppu, -x0, -y0);
+  cairo_pattern_set_matrix(r.pattern, &m);
+  if (cairo_pattern_status(r.pattern) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_pattern_destroy(r.pattern);
+    r.pattern = nullptr;
+  }
+  return r;
 }
 
 // TARGETS
@@ -1088,6 +1489,14 @@ bool RendererCairo::draw(const Page& t_page, double t_scale)
     }
   }
   m_masks.clear();
+  for (const auto& entry : m_groups)
+  {
+    if (entry.second.pattern != nullptr)
+    {
+      cairo_pattern_destroy(entry.second.pattern);
+    }
+  }
+  m_groups.clear();
   return ok;
 }
 

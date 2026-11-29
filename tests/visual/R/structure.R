@@ -19,7 +19,9 @@ json_required <- list(
   path = c("clip_id", "points", "nper", "fill", "line", "rule"),
   text = c("clip_id", "x", "y", "rot", "hadj", "col", "str", "font_family",
            "fontsize", "weight", "italic"),
-  raster = c("clip_id", "x", "y", "w", "h", "rot", "raster", "interpolate")
+  raster = c("clip_id", "x", "y", "w", "h", "rot", "raster", "interpolate"),
+  stroke_fill = c("clip_id", "fill", "line", "path"),
+  group = c("clip_id", "group", "transform")
 )
 
 check_json <- function(f, expected) {

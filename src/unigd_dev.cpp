@@ -286,7 +286,7 @@ bool unigd_device::replay_in_progress()
 
 bool unigd_device::drawing_in_progress()
 {
-  if (m_in_mode || m_tile != nullptr || m_recording_clip)
+  if (m_in_mode || m_tile != nullptr || m_recording_path)
   {
     return true;
   }
@@ -909,9 +909,9 @@ void unigd_device::dev_deactivate(pDevDesc dd)
 void unigd_device::dev_mode(int mode, pDevDesc dd)
 {
   m_in_mode = (mode == 1);
-  // Drawing of a tile or clipping path stays in its buffer until it is
+  // Drawing of a tile, mask, group or path stays in its buffer until it is
   // complete.
-  if (m_target.is_void() || mode == 1 || m_tile != nullptr || m_recording_clip)
+  if (m_target.is_void() || mode == 1 || m_tile != nullptr || m_recording_path)
   {
     return;
   }
@@ -959,6 +959,7 @@ void unigd_device::dev_close(pDevDesc dd)
   m_clip_paths.clear();
   m_masks.clear();
   m_mask.reset();
+  m_groups.clear();
 }
 
 void unigd_device::dev_onExit(pDevDesc dd)
@@ -1041,8 +1042,8 @@ double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
 {
-  // Clipping inside a clipping path is not honoured (as in grid).
-  if (m_recording_clip)
+  // Clipping inside a path is not honoured (as in grid).
+  if (m_recording_path)
   {
     return;
   }
@@ -1160,14 +1161,22 @@ inline color_t gc_fill(pGEcontext gc)
   return gc->fill;
 }
 
-// Line of the outlines of a clipping path: only their geometry counts.
+// Line of the outlines of a path: only their geometry counts.
 static const renderers::LineInfo outline_line = renderers::DrawState{}.line;
 
 void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
                             pDevDesc dd)
 {
-  if (discarding() || m_recording_clip)
+  if (discarding())
   {
+    return;
+  }
+  if (m_recording_path)
+  {
+    if (m_path_lines)
+    {
+      m_dc_buffer.line(outline_line, {x1, y1}, {x2, y2}, nullptr);
+    }
     return;
   }
   m_dc_buffer.line(gc_lineinfo(gc), {x1, y1}, {x2, y2}, m_mask);
@@ -1184,7 +1193,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   {
     width = str_width(s, font, gc->ps * gc->cex, runs);
   }
-  if (discarding() || m_recording_clip)
+  if (discarding() || m_recording_path)
   {
     return;
   }
@@ -1209,7 +1218,7 @@ void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEconte
   {
     return;
   }
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     // The corners in the order R's Cairo device adds them to a path.
     const double x[4] = {x0, x1, x1, x0};
@@ -1227,7 +1236,7 @@ void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevD
   {
     return;
   }
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     m_dc_buffer.circle(outline_line, 0, nullptr, {x, y}, r, nullptr);
     return;
@@ -1241,7 +1250,7 @@ void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevD
   {
     return;
   }
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     m_dc_buffer.polygon(outline_line, 0, nullptr, n, x, y, nullptr);
     return;
@@ -1255,7 +1264,7 @@ void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDev
   {
     return;
   }
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     m_dc_buffer.polyline(outline_line, n, x, y, nullptr);
     return;
@@ -1270,7 +1279,7 @@ void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean
   {
     return;
   }
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     m_dc_buffer.path(outline_line, 0, nullptr, npoly, nper, x, y, winding, nullptr);
     return;
@@ -1283,7 +1292,7 @@ void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, doub
                               double width, double height, double rot,
                               Rboolean interpolate, pGEcontext gc, pDevDesc dd)
 {
-  if (discarding() || m_recording_clip)
+  if (discarding() || m_recording_path)
   {
     return;
   }
@@ -1335,7 +1344,7 @@ class unigd_device::definition_scope
       : m_dev(t_dev)
       , m_outer(std::move(t_dev->m_dc_buffer))
       , m_outer_tile(t_dev->m_tile)
-      , m_outer_clip(t_dev->m_recording_clip)
+      , m_outer_path(t_dev->m_recording_path)
       , m_in_mode(t_dev->m_in_mode)
       , m_exits(t_dev->m_exits)
   {
@@ -1346,7 +1355,7 @@ class unigd_device::definition_scope
   ~definition_scope()
   {
     m_dev->m_tile = m_outer_tile;
-    m_dev->m_recording_clip = m_outer_clip;
+    m_dev->m_recording_path = m_outer_path;
     if (m_dev->m_exits == m_exits)
     {
       m_dev->m_dc_buffer = std::move(m_outer);
@@ -1361,7 +1370,7 @@ class unigd_device::definition_scope
   unigd_device* m_dev;
   renderers::DrawStream m_outer;
   renderers::Page* m_outer_tile;
-  bool m_outer_clip;
+  bool m_outer_path;
   bool m_in_mode;
   unsigned m_exits;
 };
@@ -1374,7 +1383,7 @@ std::unique_ptr<renderers::Page> unigd_device::record_tile(SEXP t_fun, pDevDesc 
 
   const definition_scope scope(this);
   m_tile = tile.get();
-  m_recording_clip = false;
+  m_recording_path = false;
 
   cpp11::sexp call(cpp11::safe[Rf_lang1](t_fun));
   cpp11::safe[Rf_eval](call, R_GlobalEnv);
@@ -1472,15 +1481,17 @@ void unigd_device::dev_releasePattern(SEXP ref, pDevDesc dd)
 // rectangle (and a clip rectangle the path), R refers to it by an index, and
 // it lives until R releases it.
 
-renderers::clip_path_ptr unigd_device::record_clip_path(SEXP t_path)
+renderers::clip_path_ptr unigd_device::record_path(SEXP t_fun, bool t_winding,
+                                                   bool t_lines)
 {
   auto path = std::make_shared<renderers::ClipPath>();
-  path->winding = R_GE_clipPathFillRule(t_path) != R_GE_evenOddRule;
+  path->winding = t_winding;
 
   const definition_scope scope(this);
-  m_recording_clip = true;
+  m_recording_path = true;
+  m_path_lines = t_lines;
 
-  cpp11::sexp call(cpp11::safe[Rf_lang1](t_path));
+  cpp11::sexp call(cpp11::safe[Rf_lang1](t_fun));
   cpp11::safe[Rf_eval](call, R_GlobalEnv);
   path->outlines = std::move(m_dc_buffer);
   return path;
@@ -1513,14 +1524,15 @@ SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
 {
   // A path set while one is recorded is ignored, as R's graphics engine
   // ignores it ("device is appending path"): it would clip the page.
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     return R_NilValue;
   }
   // A new path takes the lowest free index.
+  const bool winding = R_GE_clipPathFillRule(path) != R_GE_evenOddRule;
   if (ref == R_NilValue)
   {
-    auto p = record_clip_path(path);
+    auto p = record_path(path, winding, false);
     std::size_t index = 0;
     while (index < m_clip_paths.size() && m_clip_paths[index])
     {
@@ -1546,7 +1558,7 @@ SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
     return R_NilValue;
   }
   // A path that does not exist (any more) is recorded again at its index.
-  auto p = record_clip_path(path);
+  auto p = record_path(path, winding, false);
   if (index >= m_clip_paths.size())
   {
     m_clip_paths.resize(index + 1);
@@ -1602,7 +1614,7 @@ SEXP unigd_device::dev_setMask(SEXP mask, SEXP ref, pDevDesc dd)
   }
   // A mask set while a clipping path is recorded is ignored, as R's graphics
   // engine ignores it ("device is appending path").
-  if (m_recording_clip)
+  if (m_recording_path)
   {
     return R_NilValue;
   }
@@ -1671,6 +1683,173 @@ void unigd_device::dev_releaseMask(SEXP ref, pDevDesc dd)
   }
 }
 
+// GROUPS
+
+// As R's Cairo device (cairoFns.c): a group is what its destination and
+// source draw, R refers to it by an index, and it lives until R releases it.
+
+SEXP unigd_device::dev_defineGroup(SEXP source, int op, SEXP destination, pDevDesc dd)
+{
+  // A group defined while a path is recorded is ignored, as R's graphics
+  // engine ignores it ("device is appending path").
+  if (m_recording_path)
+  {
+    return R_NilValue;
+  }
+  // The lowest free index, held while the group is recorded, so groups
+  // defined inside it get others (as R's Cairo device).
+  std::size_t index = 0;
+  while (index < m_groups.size() && m_groups[index])
+  {
+    ++index;
+  }
+  if (index == m_groups.size())
+  {
+    m_groups.emplace_back();
+  }
+  static const renderers::group_ptr pending = std::make_shared<renderers::Group>();
+  m_groups[index] = pending;
+
+  // Frees the index if recording fails.
+  struct hold
+  {
+    std::vector<renderers::group_ptr>* groups;
+    std::size_t index;
+
+    ~hold()
+    {
+      if (index < groups->size() && (*groups)[index] == pending)
+      {
+        (*groups)[index].reset();
+      }
+    }
+  } held{&m_groups, index};
+
+  auto g = std::make_shared<renderers::Group>();
+  g->op = (op >= R_GE_compositeClear && op <= R_GE_compositeExclusion)
+              ? static_cast<renderers::Group::Op>(op)
+              : renderers::Group::OVER;
+  // The destination first (drawn with "over"), then the source.
+  if (destination != R_NilValue)
+  {
+    g->destination = record_tile(destination, dd);
+  }
+  g->source = record_tile(source, dd);
+  if (index >= m_groups.size())
+  {
+    m_groups.resize(index + 1);  // released meanwhile
+  }
+  m_groups[index] = std::move(g);
+  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+}
+
+void unigd_device::dev_useGroup(SEXP ref, SEXP trans, pDevDesc dd)
+{
+  if (m_recording_path || ref == R_NilValue || TYPEOF(ref) != INTSXP ||
+      Rf_xlength(ref) < 1)
+  {
+    return;
+  }
+  const int index = INTEGER(ref)[0];
+  if (index < 0)
+  {
+    cpp11::warning("Groups exhausted");
+    return;
+  }
+  if (static_cast<std::size_t>(index) >= m_groups.size() || !m_groups[index])
+  {
+    cpp11::warning("Unknown group");
+    return;
+  }
+  if (discarding())
+  {
+    return;
+  }
+  // R's 3x3 matrix transforms row vectors: (x, y, 1) %*% trans.
+  renderers::Transform t{1, 0, 0, 1, 0, 0};
+  if (trans != R_NilValue && TYPEOF(trans) == REALSXP && Rf_xlength(trans) >= 9)
+  {
+    const double* m = REAL(trans);
+    t = {m[0], m[3], m[1], m[4], m[2], m[5]};
+  }
+  m_dc_buffer.group(m_groups[index], t, m_mask);
+}
+
+void unigd_device::dev_releaseGroup(SEXP ref, pDevDesc dd)
+{
+  // NULL releases all groups. Pages keep the groups they use.
+  if (ref == R_NilValue)
+  {
+    m_groups.clear();
+    return;
+  }
+  if (TYPEOF(ref) != INTSXP)
+  {
+    return;
+  }
+  for (R_xlen_t i = 0; i < Rf_xlength(ref); ++i)
+  {
+    const int index = INTEGER(ref)[i];
+    if (index < 0)
+    {
+      continue;  // never defined
+    }
+    if (static_cast<std::size_t>(index) < m_groups.size() && m_groups[index])
+    {
+      m_groups[index].reset();
+    }
+    else
+    {
+      cpp11::warning("Attempt to release non-existent group");
+    }
+  }
+}
+
+// STROKING AND FILLING PATHS
+
+// As R's Cairo device (cairoFns.c): what the path's function draws adds its
+// outlines to one path (as for clipping paths), which is stroked and/or
+// filled with gc.
+
+void unigd_device::stroke_fill(SEXP t_fun, int t_rule, pGEcontext gc, bool t_stroke,
+                               bool t_fill)
+{
+  // A path drawn while one is recorded is ignored, as R's graphics engine
+  // ignores it ("device is appending path").
+  if (m_recording_path)
+  {
+    return;
+  }
+  auto path = record_path(t_fun, t_rule != R_GE_evenOddRule, true);
+  if (discarding())
+  {
+    return;
+  }
+  renderers::LineInfo line = gc_lineinfo(gc);
+  if (!t_stroke)
+  {
+    line.col = renderers::color::rgba(0, 0, 0, 0);
+  }
+  static const renderers::pattern_ptr none;
+  m_dc_buffer.stroke_fill(line, t_fill ? gc_fill(gc) : renderers::color::rgba(0, 0, 0, 0),
+                          t_fill ? pattern_fill(gc) : none, path, m_mask);
+}
+
+void unigd_device::dev_stroke(SEXP path, const pGEcontext gc, pDevDesc dd)
+{
+  stroke_fill(path, R_GE_nonZeroWindingRule, gc, true, false);
+}
+
+void unigd_device::dev_fill(SEXP path, int rule, const pGEcontext gc, pDevDesc dd)
+{
+  stroke_fill(path, rule, gc, false, true);
+}
+
+void unigd_device::dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDevDesc dd)
+{
+  stroke_fill(path, rule, gc, true, true);
+}
+
 SEXP unigd_device::dev_capabilities(SEXP cap)
 {
   cpp11::writable::list c(generic_dev::dev_capabilities(cap));
@@ -1680,6 +1859,16 @@ SEXP unigd_device::dev_capabilities(SEXP cap)
   c[R_GE_capability_clippingPaths] = cpp11::writable::integers({1});
   c[R_GE_capability_masks] =
       cpp11::writable::integers({R_GE_alphaMask, R_GE_luminanceMask});
+  // All operators, as R's Cairo device (renderers without one fall back, see
+  // the guide).
+  cpp11::writable::integers ops;
+  for (int op = R_GE_compositeClear; op <= R_GE_compositeExclusion; ++op)
+  {
+    ops.push_back(op);
+  }
+  c[R_GE_capability_compositing] = ops;
+  c[R_GE_capability_transformations] = cpp11::writable::integers({1});
+  c[R_GE_capability_paths] = cpp11::writable::integers({1});
   return c;
 }
 
