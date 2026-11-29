@@ -127,3 +127,7 @@ unigd_test_define_group_ <- function(devnum, source, op, destination) {
 unigd_test_stroke_ <- function(devnum, path) {
   invisible(.Call(`_unigd_unigd_test_stroke_`, devnum, path))
 }
+
+unigd_test_set_pattern_ <- function(devnum, pattern) {
+  .Call(`_unigd_unigd_test_set_pattern_`, devnum, pattern)
+}

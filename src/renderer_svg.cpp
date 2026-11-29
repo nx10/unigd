@@ -1382,7 +1382,6 @@ void RendererSVGPortable::render(const Page& t_page, double t_scale)
   m_pattern_ids.clear();
   m_mask_ids.clear();
   m_group_ids.clear();
-  m_group_ids.clear();
   this->page(t_page);
 }
 

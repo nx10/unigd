@@ -526,3 +526,79 @@ test_that("TikZ transforms groups through scopes", {
                fixed = TRUE)
   expect_match(tex, "(0.00,0.00) rectangle (200.00,100.00);", fixed = TRUE)
 })
+
+test_that("clear and source clear outside a raster too", {
+  skip_if_not("png" %in% ugd_renderers()$id)
+  skip_if_not_installed("png")
+  ugd(width = 200, height = 100, bg = "white")
+  on.exit(dev.off())
+  grid::grid.newpage()
+  red <- function(x) {
+    grid::rasterGrob(matrix("red"), x = x, y = 0.25, width = 0.1, height = 0.2,
+                     interpolate = FALSE)
+  }
+  blue <- grid::rectGrob(gp = grid::gpar(fill = "blue", col = NA))
+  grid::grid.group(red(0.25), "source", blue, vp = grid::viewport(x = 0.25, width = 0.5))
+  grid::grid.group(red(0.25), "clear", blue, vp = grid::viewport(x = 0.75, width = 0.5))
+  img <- png::readPNG(ugd_render(as = "png"))
+  expect_equal(img[75, 25, 1:3], c(1, 0, 0))   # the raster
+  expect_equal(img[25, 50, 1:3], c(1, 1, 1))   # the destination is cleared
+  expect_equal(img[75, 125, 1:3], c(1, 1, 1))
+  expect_equal(img[25, 150, 1:3], c(1, 1, 1))
+})
+
+# Partly covered pixels across the middle row of the first 8-bit image (an
+# alpha mask) of a PDF.
+pdf_edge_pixels <- function(pdf) {
+  num <- function(head, key) {
+    m <- regmatches(head, regexpr(paste0("/", key, " [0-9]+"), head, useBytes = TRUE))
+    as.integer(sub(paste0("/", key, " "), "", m[length(m)], fixed = TRUE))
+  }
+  for (a in grepRaw("/BitsPerComponent 8", pdf, all = TRUE)) {
+    b <- pdf[max(1, a - 300):a]
+    head <- rawToChar(b[b != as.raw(0)])
+    w <- num(head, "Width")
+    h <- num(head, "Height")
+    s <- grepRaw("stream", pdf, offset = a) + 6
+    if (pdf[s] == as.raw(13)) s <- s + 1
+    if (pdf[s] == as.raw(10)) s <- s + 1
+    e <- grepRaw("endstream", pdf, offset = s) - 1
+    px <- as.integer(memDecompress(pdf[s:e], "gzip"))
+    if (length(px) < w * h) next
+    row <- px[(h %/% 2) * w + seq_len(w)]
+    return(sum(row > 10 & row < 245))
+  }
+  NA
+}
+
+test_that("PDF draws groups inside a group drawn in pixels at its resolution", {
+  skip_if_not("pdf" %in% ugd_renderers()$id)
+  ugd(width = 100, height = 100, bg = "white")
+  on.exit(dev.off())
+  grid::grid.newpage()
+  # xor: drawn in pixels (300 dpi); the square in a group of its own
+  inner <- grid::groupGrob(grid::rectGrob(width = 0.5, height = 0.5,
+                                          gp = grid::gpar(fill = "black", col = NA)))
+  grid::grid.group(inner, "xor")
+  # one partly covered pixel per edge, not an edge scaled up from 72 dpi
+  expect_lte(pdf_edge_pixels(ugd_render(as = "pdf")), 2)
+})
+
+test_that("PDF does not reuse tiles drawn in pixels for vector drawing", {
+  skip_if_not("pdf" %in% ugd_renderers()$id)
+  ugd(width = 200, height = 100, bg = "white")
+  on.exit(dev.off())
+  images <- function(both) {
+    grid::grid.newpage()
+    tile <- grid::pattern(grid::circleGrob(r = 0.3, gp = grid::gpar(fill = "navy")),
+                          width = grid::unit(10, "bigpts"), height = grid::unit(10, "bigpts"),
+                          extend = "repeat")
+    # one tile (resolved once for the viewport), first drawn for a group in
+    # pixels (xor), then for one drawn in vectors
+    grid::pushViewport(grid::viewport(gp = grid::gpar(fill = tile)))
+    grid::grid.group(grid::rectGrob(x = 0.25, width = 0.4), "xor")
+    if (both) grid::grid.group(grid::rectGrob(x = 0.75, width = 0.4), "over")
+    length(grepRaw("/Subtype /Image", ugd_render(as = "pdf"), all = TRUE))
+  }
+  expect_equal(images(TRUE), images(FALSE))
+})

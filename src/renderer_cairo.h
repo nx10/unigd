@@ -83,6 +83,26 @@ class RendererCairo : public draw_call_visitor
   void create_masks(const DrawStream& t_dcs);
   MaskPattern create_mask(const Mask& t_mask);
   GroupPattern create_group(const Group& t_group);
+  void free_patterns();
+  void free_groups();
+
+  // While drawing in pixels on vector output (a group or mask): patterns and
+  // masks of their own, freed afterwards, as tiles and masks drawn for pixels
+  // are pixels too.
+  class pixel_cache
+  {
+   public:
+    pixel_cache(RendererCairo* t_renderer, bool t_active);
+    ~pixel_cache();
+    pixel_cache(const pixel_cache&) = delete;
+    pixel_cache& operator=(const pixel_cache&) = delete;
+
+   private:
+    RendererCairo* m_renderer;
+    std::unordered_map<const Pattern*, cairo_pattern_t*> m_patterns;
+    std::unordered_map<const Mask*, MaskPattern> m_masks;
+  };
+
   void draw_group(const GroupPattern& t_group, const Transform& t_transform);
   // Appends the outlines of t_path to the current path.
   void outline_path(const ClipPath& t_path);

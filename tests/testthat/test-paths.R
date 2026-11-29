@@ -204,3 +204,27 @@ test_that("TikZ draws paths with their rule", {
                fixed = TRUE)
   expect_match(tex, "(100.00,50.00) circle (20.00);", fixed = TRUE)
 })
+
+test_that("a tile recorded while a path is recorded keeps the path's lines", {
+  skip_if_not_installed("jsonlite")
+  ugd(width = 300, height = 200)
+  d <- dev.cur()
+  on.exit(dev.off())
+  grid::grid.newpage()
+  # R's graphics engine ignores patterns and clipping paths while a path is
+  # recorded: set them directly, a tile with a clipping path of its own
+  registerS3method("drawDetails", "unigd_path_tile", function(x, recording) {
+    grid::grid.segments(0.1, 0.2, 0.9, 0.2)
+    unigd:::unigd_test_set_pattern_(d, grDevices:::.tilingPattern(function() {
+      unigd:::unigd_test_set_clip_path_(d, grDevices:::.clipPath(function() {
+        grid::grid.circle()
+        grid::grid.segments()
+      }, "winding"), NULL)
+      grid::grid.rect()
+    }, 0, 0, 10, 10, "repeat"))
+    grid::grid.segments(0.1, 0.8, 0.9, 0.8)
+  }, envir = asNamespace("grid"))
+  grid::grid.stroke(grid::grob(cl = "unigd_path_tile"))
+  doc <- json_doc()
+  expect_equal(outline_types(doc$draw_calls[[1]]), c("polyline", "polyline"))
+})

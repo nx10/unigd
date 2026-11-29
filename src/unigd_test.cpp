@@ -602,3 +602,15 @@ struct chain_task
   gc.patternFill = R_NilValue;
   gdd->dev->stroke(path, &gc, gdd->dev);
 }
+
+// Calls the setPattern callback of device `devnum` directly, past the
+// graphics engine, which ignores patterns while a path is recorded.
+[[cpp11::register]] SEXP unigd_test_set_pattern_(int devnum, SEXP pattern)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->setPattern(pattern, gdd->dev);
+}

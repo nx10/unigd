@@ -500,7 +500,11 @@ RendererCairo::MaskPattern RendererCairo::create_mask(const Mask& t_mask)
   cr = cairo_create(img);
   cairo_translate(cr, -x0, -y0);
   cairo_scale(cr, ppu, ppu);
-  render_page(&content);
+  {
+    // Patterns and masks drawn for pixels are not reused for vector drawing.
+    const pixel_cache cache(this, !image);
+    render_page(&content);
+  }
   cairo_destroy(cr);
   cr = outer;
   if (t_mask.luminance)
@@ -1165,8 +1169,11 @@ void RendererCairo::visit(const Raster* t_raster)
   {
     cairo_rectangle(cr, 0, 0, img_w, img_h);
   }
+  // Before the clip is narrowed to the image: clear and source clear all of
+  // the clip region, as R's Cairo device starts the shape's group first.
+  const bool draw = begin_op();
   cairo_clip(cr);
-  if (begin_op())
+  if (draw)
   {
     cairo_paint(cr);
     end_op();
@@ -1359,9 +1366,18 @@ RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
   r.y0 = box[1];
   r.x1 = box[2];
   r.y1 = box[3];
-  // Units of the surface per page unit.
-  double ppu = m_scale;
-  const bool pixels = pixel_group(surface, t_group.op);
+  // Units of the surface per page unit: those of the surface drawn on (more
+  // than m_scale in a group or mask drawn in pixels on vector output).
+  cairo_matrix_t ctm;
+  cairo_get_matrix(cr, &ctm);
+  double ppu = std::sqrt(std::fabs(ctm.xx * ctm.yy - ctm.xy * ctm.yx));
+  if (!(ppu > 0) || !std::isfinite(ppu))
+  {
+    ppu = m_scale;
+  }
+  const bool pixels =
+      cairo_surface_get_type(cairo_get_target(cr)) != CAIRO_SURFACE_TYPE_IMAGE &&
+      pixel_group(surface, t_group.op);
   if (pixels)
   {
     double xppi = 0, yppi = 0;
@@ -1387,6 +1403,8 @@ RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
   cr = cairo_create(target);
   cairo_translate(cr, -x0, -y0);
   cairo_scale(cr, ppu, ppu);
+  // Patterns and masks drawn for pixels are not reused for vector drawing.
+  const pixel_cache cache(this, pixels);
   // Each page in a state of its own: render_page() leaves its last clip.
   if (t_group.destination)
   {
@@ -1420,6 +1438,58 @@ RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
     r.pattern = nullptr;
   }
   return r;
+}
+
+void RendererCairo::free_patterns()
+{
+  for (const auto& entry : m_patterns)
+  {
+    if (entry.second != nullptr)
+    {
+      cairo_pattern_destroy(entry.second);
+    }
+  }
+  m_patterns.clear();
+  for (const auto& entry : m_masks)
+  {
+    if (entry.second.pattern != nullptr)
+    {
+      cairo_pattern_destroy(entry.second.pattern);
+    }
+  }
+  m_masks.clear();
+}
+
+void RendererCairo::free_groups()
+{
+  for (const auto& entry : m_groups)
+  {
+    if (entry.second.pattern != nullptr)
+    {
+      cairo_pattern_destroy(entry.second.pattern);
+    }
+  }
+  m_groups.clear();
+}
+
+RendererCairo::pixel_cache::pixel_cache(RendererCairo* t_renderer, bool t_active)
+    : m_renderer(t_active ? t_renderer : nullptr)
+{
+  if (m_renderer != nullptr)
+  {
+    m_patterns.swap(m_renderer->m_patterns);
+    m_masks.swap(m_renderer->m_masks);
+  }
+}
+
+RendererCairo::pixel_cache::~pixel_cache()
+{
+  if (m_renderer != nullptr)
+  {
+    m_renderer->free_patterns();
+    m_patterns.swap(m_renderer->m_patterns);
+    m_masks.swap(m_renderer->m_masks);
+  }
 }
 
 // TARGETS
@@ -1473,30 +1543,8 @@ bool RendererCairo::draw(const Page& t_page, double t_scale)
   const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
   cairo_destroy(cr);
   cr = nullptr;
-  for (const auto& entry : m_patterns)
-  {
-    if (entry.second != nullptr)
-    {
-      cairo_pattern_destroy(entry.second);
-    }
-  }
-  m_patterns.clear();
-  for (const auto& entry : m_masks)
-  {
-    if (entry.second.pattern != nullptr)
-    {
-      cairo_pattern_destroy(entry.second.pattern);
-    }
-  }
-  m_masks.clear();
-  for (const auto& entry : m_groups)
-  {
-    if (entry.second.pattern != nullptr)
-    {
-      cairo_pattern_destroy(entry.second.pattern);
-    }
-  }
-  m_groups.clear();
+  free_patterns();
+  free_groups();
   return ok;
 }
 

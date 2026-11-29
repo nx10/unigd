@@ -1345,6 +1345,7 @@ class unigd_device::definition_scope
       , m_outer(std::move(t_dev->m_dc_buffer))
       , m_outer_tile(t_dev->m_tile)
       , m_outer_path(t_dev->m_recording_path)
+      , m_outer_lines(t_dev->m_path_lines)
       , m_in_mode(t_dev->m_in_mode)
       , m_exits(t_dev->m_exits)
   {
@@ -1356,6 +1357,7 @@ class unigd_device::definition_scope
   {
     m_dev->m_tile = m_outer_tile;
     m_dev->m_recording_path = m_outer_path;
+    m_dev->m_path_lines = m_outer_lines;
     if (m_dev->m_exits == m_exits)
     {
       m_dev->m_dc_buffer = std::move(m_outer);
@@ -1371,6 +1373,7 @@ class unigd_device::definition_scope
   renderers::DrawStream m_outer;
   renderers::Page* m_outer_tile;
   bool m_outer_path;
+  bool m_outer_lines;
   bool m_in_mode;
   unsigned m_exits;
 };

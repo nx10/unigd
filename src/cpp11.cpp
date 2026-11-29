@@ -240,6 +240,13 @@ extern "C" SEXP _unigd_unigd_test_stroke_(SEXP devnum, SEXP path) {
     return R_NilValue;
   END_CPP11
 }
+// unigd_test.cpp
+SEXP unigd_test_set_pattern_(int devnum, SEXP pattern);
+extern "C" SEXP _unigd_unigd_test_set_pattern_(SEXP devnum, SEXP pattern) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_set_pattern_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum), cpp11::as_cpp<cpp11::decay_t<SEXP>>(pattern)));
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -270,6 +277,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_release_pattern_",     (DL_FUNC) &_unigd_unigd_test_release_pattern_,     2},
     {"_unigd_unigd_test_set_clip_path_",       (DL_FUNC) &_unigd_unigd_test_set_clip_path_,       3},
     {"_unigd_unigd_test_set_mask_",            (DL_FUNC) &_unigd_unigd_test_set_mask_,            3},
+    {"_unigd_unigd_test_set_pattern_",         (DL_FUNC) &_unigd_unigd_test_set_pattern_,         2},
     {"_unigd_unigd_test_state_changes_",       (DL_FUNC) &_unigd_unigd_test_state_changes_,       0},
     {"_unigd_unigd_test_stroke_",              (DL_FUNC) &_unigd_unigd_test_stroke_,              2},
     {"_unigd_unigd_test_task_batches_",        (DL_FUNC) &_unigd_unigd_test_task_batches_,        1},
