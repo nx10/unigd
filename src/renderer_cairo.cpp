@@ -378,8 +378,8 @@ RendererCairo::MaskPattern RendererCairo::create_mask(const Mask& t_mask)
   r.y1 = std::min(cover.box[3], content.size.y);
   if (!(r.x1 > r.x0) || !(r.y1 > r.y0))
   {
-    // Masks everything out.
-    r.x1 = r.x0;
+    // Masks everything out: an empty box, nothing is drawn through it.
+    r.x0 = r.y0 = r.x1 = r.y1 = 0;
     r.pattern = cairo_pattern_create_rgba(0, 0, 0, 0);
     return r;
   }
@@ -401,6 +401,11 @@ RendererCairo::MaskPattern RendererCairo::create_mask(const Mask& t_mask)
     cairo_surface_destroy(rec);
     cairo_matrix_init_scale(&m, m_scale, m_scale);
     cairo_pattern_set_matrix(r.pattern, &m);
+    if (cairo_pattern_status(r.pattern) != CAIRO_STATUS_SUCCESS)
+    {
+      cairo_pattern_destroy(r.pattern);
+      r.pattern = nullptr;
+    }
     return r;
   }
   // Pixels per page unit. On vector output at most max_mask_pixels, so large
@@ -475,6 +480,10 @@ static void device_box(const cairo_matrix_t& t_m, double t_x0, double t_y0, doub
 
 bool RendererCairo::begin_mask(double t_x0, double t_y0, double t_x1, double t_y1)
 {
+  if (!(m_mask->x1 > m_mask->x0) || !(m_mask->y1 > m_mask->y0))
+  {
+    return false;
+  }
   cairo_matrix_t ctm;
   cairo_get_matrix(cr, &ctm);
   double a[4];
@@ -752,6 +761,8 @@ void RendererCairo::visit(const Text* t_text)
   {
     // Bounded by the outlines of the glyphs.
     cairo_get_current_point(cr, &x, &y);
+    cairo_new_path(cr);
+    cairo_move_to(cr, x, y);
     for (const auto& p : pieces)
     {
       select(p);

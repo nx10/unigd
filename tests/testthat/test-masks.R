@@ -331,6 +331,23 @@ test_that("a render keeps its masks while drawing goes on", {
   expect_length(jsonlite::fromJSON(before, simplifyVector = FALSE)$masks, 1)
 })
 
+test_that("drawing after a replay of the open plot uses the replayed mask", {
+  skip_if_not_installed("jsonlite")
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  grid::grid.newpage()
+  grid::pushViewport(grid::viewport(mask = grid::circleGrob(r = 0.25)))
+  grid::grid.rect()
+  # the open plot is replayed at the new size and stays at it
+  expect_equal(json_doc(width = 600, height = 400)$masks[[1]]$draw_calls[[1]]$r, 100)
+  grid::grid.circle()
+  doc <- json_doc()
+  last <- doc$draw_calls[[length(doc$draw_calls)]]
+  expect_equal(last$type, "circle")
+  expect_equal(doc$masks[[last$mask + 1]]$draw_calls[[1]]$r, 100)
+  expect_length(doc$masks, 1)
+})
+
 test_that("replays start without a mask and keep the open plot's mask", {
   skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)

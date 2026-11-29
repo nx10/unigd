@@ -1798,8 +1798,9 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   {
     flush_dc_buffer(true);
   }
-  // A replay starts unmasked (R sets the masks of the plot again), and the
-  // open page keeps the mask it draws with.
+  // A replay starts unmasked (R sets the masks of the plot again). A replay of
+  // the open page leaves its mask as R set it again; otherwise the open page
+  // keeps the mask it draws with.
   const renderers::mask_ptr mask = std::move(m_mask);
   m_mask.reset();
 
@@ -1879,7 +1880,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     }
     m_target.set_index(m_target.get_newest_index());
   }
-  m_mask = mask;
+  if (!newest || !ok || interrupt)
+  {
+    m_mask = mask;
+  }
   busy.commit();
   select.restore();
   if (interrupt)

@@ -268,7 +268,10 @@ the mask in effect when it is set (so a mask set inside a masked viewport
 only shows where both do), and masks live until R releases them. Unlike R's
 Cairo-based devices, which ignore luminance masks, unigd supports both types
 in every renderer but TikZ. The SVG renderers write a `<mask>` with its
-`mask-type` and mask each shape in a group of its own. The Cairo renderers
+`mask-type` and mask each shape in a group of its own. Alpha masks need a
+viewer that supports `mask-type` (CSS Masking), as current browsers and
+librsvg do; SVG 1.1 viewers mask by luminance, so they show the shapes of an
+alpha mask drawn in dark colours faintly or not at all. The Cairo renderers
 (PNG, TIFF, PDF, PS, EPS) paint each shape through the mask, as R's Cairo
 device does. Cairo has no luminance masks, so the Cairo renderers draw a
 luminance mask in pixels, at the resolution of the output (on vector output
