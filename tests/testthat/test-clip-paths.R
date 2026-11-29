@@ -70,13 +70,16 @@ test_that("clipping paths are written to JSON with their rule and outlines", {
   # the rect of a path clip is the page
   expect_equal(c(clip$x, clip$y, clip$w, clip$h), c(0, 0, 300, 200))
   expect_equal(clip$path$rule, "evenodd")
-  outlines <- clip$path$draw_calls
+  outlines <- clip$path$outlines
   # lines and text add nothing
   expect_equal(vapply(outlines, function(d) d$type, ""), c("polygon", "circle", "polyline"))
   # a rect is a polygon with its corners in the order R gives them
   pts <- vapply(outlines[[1]]$points, function(p) c(p[[1]], p[[2]]), c(0, 0))
   expect_equal(pts, matrix(c(45, 140, 105, 140, 105, 60, 45, 60), 2))
   expect_equal(c(outlines[[2]]$x, outlines[[2]]$y, outlines[[2]]$r), c(180, 100, 20))
+  # geometry only
+  expect_equal(names(outlines[[2]]), c("type", "x", "y", "r"))
+  expect_equal(names(outlines[[3]]), c("type", "points"))
   # drawing after the viewport is popped is clipped to the page again
   expect_null(clip_of(doc, dc[[2]])$path)
 })
@@ -130,7 +133,7 @@ test_that("a clipping path in a tiling pattern clips the tile", {
     tile, width = grid::unit(50, "bigpts"), height = grid::unit(40, "bigpts"))))
   doc <- json_doc()
   p <- doc$patterns[[1]]
-  expect_equal(clip_of(p, p$draw_calls[[1]])$path$draw_calls[[1]]$type, "circle")
+  expect_equal(clip_of(p, p$draw_calls[[1]])$path$outlines[[1]]$type, "circle")
   expect_length(Filter(function(c) !is.null(c$path), doc$clips), 0)
   expect_null(clip_of(doc, doc$draw_calls[[1]])$path)
 })
@@ -235,25 +238,25 @@ test_that("clipping paths survive release, replay at a new size and page removal
   grid::grid.newpage()
   grid::pushViewport(grid::viewport(clip = grid::rectGrob(width = 0.5)))
   grid::grid.rect(gp = grid::gpar(fill = "blue"))
-  expect_equal(path_of(json_doc(page = 1))$draw_calls[[1]]$type, "circle")
-  expect_equal(path_of(json_doc(page = 2))$draw_calls[[1]]$type, "polygon")
+  expect_equal(path_of(json_doc(page = 1))$outlines[[1]]$type, "circle")
+  expect_equal(path_of(json_doc(page = 2))$outlines[[1]]$type, "polygon")
 
   # replays at a new size record the paths again
   big <- json_doc(page = 1, width = 600, height = 400)
-  expect_equal(path_of(big)$draw_calls[[1]]$r, 100)
+  expect_equal(path_of(big)$outlines[[1]]$r, 100)
   expect_true(!is.null(clip_of(big, big$draw_calls[[1]])$path))
 
   # removing the newest page replays the one before it
   ugd_remove(page = 2)
   doc <- json_doc(width = 300, height = 200)
-  expect_equal(path_of(doc)$draw_calls[[1]]$r, 50)
+  expect_equal(path_of(doc)$outlines[[1]]$r, 50)
 
   # an older page keeps its paths when a later one is removed
   grid::grid.newpage()
   grid::pushViewport(grid::viewport(clip = grid::circleGrob(r = 0.1)))
   grid::grid.rect()
   ugd_remove(page = 2)
-  expect_equal(path_of(json_doc(page = 1))$draw_calls[[1]]$r, 50)
+  expect_equal(path_of(json_doc(page = 1))$outlines[[1]]$r, 50)
   for (as in intersect(c("png", "svg", "svgp", "pdf", "tikz"), ugd_renderers()$id)) {
     expect_gt(length(ugd_render(page = 1, as = as)), 0)
   }
@@ -340,4 +343,57 @@ test_that("TikZ clips to paths", {
   # \clip takes no options, the scope has the fill rule
   expect_match(tex, "\\begin{scope}[even odd rule]\\clip (20.00,90.00) -- (100.00,90.00) -- (100.00,10.00) -- (20.00,10.00) -- cycle (90.00,50.00) circle (20.00);",
                fixed = TRUE)
+})
+
+test_that("a clipping path set while one is recorded is ignored", {
+  skip_if_not_installed("jsonlite")
+  ugd(width = 300, height = 200)
+  d <- dev.cur()
+  on.exit(dev.off())
+  grid::grid.newpage()
+  grid::grid.rect(gp = grid::gpar(fill = "red"))
+  inner <- grDevices:::.clipPath(function() grid::grid.rect(width = 0.1), "winding")
+  st <- new.env()
+  # R's graphics engine ignores it (as for R's Cairo device) ...
+  expect_warning(set_clip(function() {
+    grid::grid.circle(r = 0.2)
+    st$engine <- grDevices:::.setClipPath(inner, NULL)
+  }), "Clipping path ignored")
+  # ... and so does the device, called directly
+  set_clip(function() {
+    grid::grid.circle(r = 0.3)
+    st$device <- unigd_test_set_clip_path_(d, inner, NULL)
+  })
+  expect_null(st$engine)
+  expect_null(st$device)
+  grid::grid.circle(gp = grid::gpar(fill = "blue"))
+  doc <- json_doc()
+  # each path has only its own outlines, and the page only the outer paths
+  paths <- Filter(function(c) !is.null(c$path), doc$clips)
+  expect_equal(vapply(paths, function(c) c$path$outlines[[1]]$r, 0), c(40, 60))
+  expect_equal(lengths(lapply(paths, function(c) c$path$outlines)), c(1, 1))
+  dc <- doc$draw_calls
+  expect_equal(vapply(dc, function(d) d$type, ""), c("rect", "circle"))
+  expect_null(clip_of(doc, dc[[1]])$path)
+  expect_equal(clip_of(doc, dc[[2]])$path$outlines[[1]]$r, 60)
+})
+
+test_that("TikZ draws with the nonzero rule inside an evenodd clipping path", {
+  ugd(width = 200, height = 100)
+  on.exit(dev.off())
+  grid::grid.newpage()
+  shape <- grid::gTree(children = grid::gList(
+    grid::circleGrob(0.4, r = 0.3), grid::circleGrob(0.6, r = 0.3)))
+  grid::pushViewport(grid::viewport(clip = grid::as.path(shape, rule = "evenodd")))
+  # a self-intersecting polygon, filled with the winding rule
+  grid::grid.polygon(c(0.5, 0.62, 0.3, 0.7, 0.38), c(0.95, 0.05, 0.6, 0.6, 0.05),
+                     gp = grid::gpar(fill = "black"))
+  grid::popViewport()
+  grid::grid.rect(width = 0.1)
+  tex <- ugd_render(as = "tikz")
+  expect_match(tex, "circle (30.00);\n\\begin{scope}[nonzero rule]\n\\draw[fill=", fixed = TRUE)
+  expect_false(grepl("\\draw[even odd rule", tex, fixed = TRUE))
+  count <- function(p) lengths(regmatches(tex, gregexpr(p, tex, fixed = TRUE)))
+  expect_equal(count("\\begin{scope}"), count("\\end{scope}"))
+  expect_match(tex, "\\end{scope}\\end{scope}\\begin{scope}\\clip", fixed = TRUE)
 })

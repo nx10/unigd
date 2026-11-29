@@ -179,7 +179,13 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
 
 // Scope that clips to a clip rectangle or path. Paths are the outlines of
 // their shapes as one path, as in R's Cairo device; an empty one clips
-// everything. \clip takes no options: the fill rule is the scope's.
+// everything. \clip takes no options: the fill rule is the scope's, and an
+// inner scope resets it for what is drawn.
+static bool evenodd_clip(const Clip& t_clip)
+{
+  return t_clip.path && !t_clip.path->winding;
+}
+
 static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
 {
   if (!t_clip.path)
@@ -220,6 +226,18 @@ static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
     fmt::format_to(std::back_inserter(os), " (0,0) rectangle (0,0)");
   }
   fmt::format_to(std::back_inserter(os), ";\n");
+  if (evenodd_clip(t_clip))
+  {
+    fmt::format_to(std::back_inserter(os), R""(\begin{{scope}}[nonzero rule])""
+                                           "\n");
+  }
+}
+
+static void end_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
+{
+  fmt::format_to(std::back_inserter(os), evenodd_clip(t_clip)
+                                             ? R""(\end{{scope}}\end{{scope}})""
+                                             : R""(\end{{scope}})"");
 }
 
 void RendererTikZ::render(const Page& t_page, double t_scale)
@@ -260,7 +278,7 @@ void RendererTikZ::page(const Page& t_page)
 
   const auto& first_clip = t_page.cps.front();
   begin_clip_scope(os, first_clip);
-  auto last_clip_id = first_clip.id;
+  const Clip* last_clip = &first_clip;
   bool first = true;
   for_each_draw_call(t_page.dcs,
                      [&](const DrawCall& dc)
@@ -270,20 +288,20 @@ void RendererTikZ::page(const Page& t_page)
                          fmt::format_to(std::back_inserter(os), "\n");
                        }
                        first = false;
-                       if (dc.clip_id != last_clip_id)
+                       if (dc.clip_id != last_clip->id)
                        {
                          const auto& next_clip = *std::find_if(
                              t_page.cps.begin(), t_page.cps.end(),
                              [&](const Clip& clip) { return clip.id == dc.clip_id; });
-                         fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
+                         end_clip_scope(os, *last_clip);
                          begin_clip_scope(os, next_clip);
-                         last_clip_id = next_clip.id;
+                         last_clip = &next_clip;
                        }
                        dc.visit(this);
                      });
+  fmt::format_to(std::back_inserter(os), "\n");
+  end_clip_scope(os, *last_clip);
   fmt::format_to(std::back_inserter(os),
-                 "\n"
-                 R""(\end{{scope}})""
                  "\n"
                  R""(\end{{tikzpicture}})"");
 }

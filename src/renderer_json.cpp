@@ -189,12 +189,7 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
                    num(it->rect.height));
     if (it->path)
     {
-      const std::string inner = std::string(t_indent) + "   ";
-      fmt::format_to(std::back_inserter(os),
-                     R""(, "path": {{ "rule": "{}", "draw_calls": )"",
-                     it->path->winding ? "winding" : "evenodd");
-      draw_call_list(it->path->outlines, inner.c_str());
-      fmt::format_to(std::back_inserter(os), " }}");
+      outlines(*it->path, t_indent);
     }
     fmt::format_to(std::back_inserter(os), " }}");
   }
@@ -204,22 +199,15 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
     patterns(t_page.dcs, t_indent);
   }
 
-  fmt::format_to(std::back_inserter(os), "{}\"draw_calls\": ", t_indent);
-  draw_call_list(t_page.dcs, t_indent);
-}
-
-// The draw calls of a stream as an array.
-void RendererJSON::draw_call_list(const DrawStream& t_dcs, const char* t_indent)
-{
-  fmt::format_to(std::back_inserter(os), "[\n {}", t_indent);
+  fmt::format_to(std::back_inserter(os), "{}\"draw_calls\": [\n {}", t_indent, t_indent);
   auto outer = std::move(m_pattern_index);
   m_pattern_index.clear();
-  for (std::size_t i = 0; i < t_dcs.patterns().size(); ++i)
+  for (std::size_t i = 0; i < t_page.dcs.patterns().size(); ++i)
   {
-    m_pattern_index.emplace(t_dcs.patterns()[i].get(), i);
+    m_pattern_index.emplace(t_page.dcs.patterns()[i].get(), i);
   }
   bool first = true;
-  for_each_draw_call(t_dcs,
+  for_each_draw_call(t_page.dcs,
                      [&](const DrawCall& dc)
                      {
                        if (!first)
@@ -233,6 +221,39 @@ void RendererJSON::draw_call_list(const DrawStream& t_dcs, const char* t_indent)
                      });
   m_pattern_index = std::move(outer);
   fmt::format_to(std::back_inserter(os), "\n{}]", t_indent);
+}
+
+// The "path" of a clip: its rule and outlines (circles, polygons and open
+// polylines; the subpaths of a path are polygons).
+void RendererJSON::outlines(const ClipPath& t_path, const char* t_indent)
+{
+  fmt::format_to(std::back_inserter(os), R""(, "path": {{ "rule": "{}", "outlines": [)"",
+                 t_path.winding ? "winding" : "evenodd");
+  bool first = true;
+  const auto next = [&]()
+  {
+    fmt::format_to(std::back_inserter(os), "{}\n {}   ", first ? "" : ",", t_indent);
+    first = false;
+  };
+  for_each_outline(
+      t_path,
+      [&](gvertex<double> t_c, double t_r)
+      {
+        next();
+        fmt::format_to(
+            std::back_inserter(os),
+            R""({{ "type": "circle", "x": {:.2f}, "y": {:.2f}, "r": {:.2f} }})"",
+            num(t_c.x), num(t_c.y), num(t_r));
+      },
+      [&](span<gvertex<double>> t_points, bool t_closed)
+      {
+        next();
+        fmt::format_to(std::back_inserter(os), R""({{ "type": "{}", "points": )"",
+                       t_closed ? "polygon" : "polyline");
+        json_verts(os, t_points);
+        fmt::format_to(std::back_inserter(os), " }}");
+      });
+  fmt::format_to(std::back_inserter(os), "\n {}   ] }}", t_indent);
 }
 
 void RendererJSON::patterns(const DrawStream& t_dcs, const char* t_indent)

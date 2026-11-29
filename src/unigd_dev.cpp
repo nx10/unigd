@@ -1504,6 +1504,12 @@ void unigd_device::clip_to(const renderers::clip_path_ptr& t_path)
 
 SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
 {
+  // A path set while one is recorded is ignored, as R's graphics engine
+  // ignores it ("device is appending path"): it would clip the page.
+  if (m_recording_clip)
+  {
+    return R_NilValue;
+  }
   // A new path takes the lowest free index.
   if (ref == R_NilValue)
   {

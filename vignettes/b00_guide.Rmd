@@ -249,10 +249,11 @@ The SVG renderers write a `<clipPath>` with a `clip-rule`, the Cairo renderers
 In `"json"` output, each entry of `"clips"` has its `"id"` and a rectangle
 (`x`, `y`, `w`, `h`), which draw calls refer to by their `"clip_id"`. A clip
 to a clipping path also has a `"path"` field, with the fill `"rule"`
-(`"winding"` or `"evenodd"`) and the outlines as `"draw_calls"` (polygons,
-circles, paths and polylines; only their geometry counts, and a rectangle is a
-polygon with its corners in the order R drew them, which matters for the
-winding rule). The rectangle of such a clip is the page (or tile), so readers
+(`"winding"` or `"evenodd"`) and its `"outlines"`, each a `"type"` with its
+geometry: `"circle"` (`x`, `y`, `r`), `"polygon"` or `"polyline"` (`points`,
+filled as if closed). A rectangle is a polygon with its corners in the order R
+drew them and each subpath of a path is a polygon, so the direction of each
+outline, which matters for the winding rule, is kept. The rectangle of such a clip is the page (or tile), so readers
 that do not know clipping paths draw it unclipped. A path that R sets again
 (for example when a viewport is revisited) is the same clip, so its outlines
 are written once.

@@ -94,9 +94,12 @@ json_grobs <- function(page, W, H) {
     )
   }
   # A clipping path: its outlines as one path (the rule of the clip applies).
+  # Outlines have no style; they get a line, as the engine skips polylines
+  # without one.
+  outline_line <- list(col = "#000000", lwd = 1, lty = 0, lend = 1, ljoin = 1, lmitre = 10)
   clip_path <- function(path) {
-    grid::as.path(grid::gTree(children = do.call(grid::gList, lapply(path$draw_calls, shape))),
-                  rule = path$rule)
+    outlines <- lapply(path$outlines, function(o) shape(c(o, list(line = outline_line))))
+    grid::as.path(grid::gTree(children = do.call(grid::gList, outlines)), rule = path$rule)
   }
   one <- function(dc) {
     g <- shape(dc)

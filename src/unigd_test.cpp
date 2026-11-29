@@ -519,3 +519,15 @@ struct chain_task
   }
   gdd->dev->releaseClipPath(ref, gdd->dev);
 }
+
+// Calls the setClipPath callback of device `devnum` directly, past the
+// graphics engine's check for a path being recorded.
+[[cpp11::register]] SEXP unigd_test_set_clip_path_(int devnum, SEXP path, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->setClipPath(path, ref, gdd->dev);
+}

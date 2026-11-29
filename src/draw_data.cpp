@@ -984,11 +984,10 @@ void Page::clear()
 
 void Page::clip(grect<double> t_rect)
 {
-  const auto cps_count = cps.size();
-  if (cps_count == 0 || !cps[current_clip].equals(t_rect))
+  if (cps.empty() || !cps[current_clip].equals(t_rect))
   {
-    cps.emplace_back(Clip{(int)cps_count, t_rect});
-    current_clip = (int)cps_count;
+    current_clip = static_cast<clip_id_t>(cps.size());
+    cps.emplace_back(Clip{current_clip, t_rect});
   }
 }
 
@@ -1002,7 +1001,7 @@ void Page::clip(const clip_path_ptr& t_path)
       return;
     }
   }
-  current_clip = (int)cps.size();
+  current_clip = static_cast<clip_id_t>(cps.size());
   cps.emplace_back(Clip{current_clip, {0, 0, size.x, size.y}, t_path});
 }
 

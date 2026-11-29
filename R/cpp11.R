@@ -103,3 +103,7 @@ unigd_test_release_pattern_ <- function(devnum, ref) {
 unigd_test_release_clip_path_ <- function(devnum, ref) {
   invisible(.Call(`_unigd_unigd_test_release_clip_path_`, devnum, ref))
 }
+
+unigd_test_set_clip_path_ <- function(devnum, path, ref) {
+  .Call(`_unigd_unigd_test_set_clip_path_`, devnum, path, ref)
+}
