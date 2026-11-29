@@ -200,7 +200,8 @@ to capture its ID.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`. Fill patterns are described below.
+  are written as `null`. Fill patterns and clipping paths are described
+  below.
 
 ### Gradients and patterns
 
@@ -230,6 +231,32 @@ index), a `"type"` and an `"extend"`:
 - `"tiling"`: the tile at `x`, `y` (top left corner) with size `w`, `h`, and
   what R drew for it, like a page: `"clips"`, `"draw_calls"` and, if those use
   patterns, its own `"patterns"`, all in page coordinates.
+
+### Clipping paths
+
+Drawing can be clipped to any shape (`grid::viewport(clip = <grob>)`, with
+`grid::as.path()` for the fill rule, R >= 4.1), as in R's Cairo-based
+devices: the shapes the clipping path draws are its outlines, combined into
+one path and filled with its rule (`"winding"` or `"evenodd"`). Rectangles,
+circles, polygons, paths and polylines (filled as if closed) add to it, lines
+and rasters do not. Unlike in R's Cairo-based devices, text does not add to a
+clipping path yet. A clipping path replaces the clip rectangle of a
+viewport, and a clip rectangle replaces the clipping path, so a viewport with
+`clip = "on"` inside one with a clipping path is clipped to its rectangle only.
+The SVG renderers write a `<clipPath>` with a `clip-rule`, the Cairo renderers
+(PNG, TIFF, PDF, PS, EPS) clip as R's Cairo device, and TikZ uses `\clip`.
+
+In `"json"` output, each entry of `"clips"` has its `"id"` and a rectangle
+(`x`, `y`, `w`, `h`), which draw calls refer to by their `"clip_id"`. A clip
+to a clipping path also has a `"path"` field, with the fill `"rule"`
+(`"winding"` or `"evenodd"`) and its `"outlines"`, each a `"type"` with its
+geometry: `"circle"` (`x`, `y`, `r`), `"polygon"` or `"polyline"` (`points`,
+filled as if closed). A rectangle is a polygon with its corners in the order R
+drew them and each subpath of a path is a polygon, so the direction of each
+outline, which matters for the winding rule, is kept. The rectangle of such a clip is the page (or tile), so readers
+that do not know clipping paths draw it unclipped. A path that R sets again
+(for example when a viewport is revisited) is the same clip, so its outlines
+are written once.
 
 ### Web fonts
 

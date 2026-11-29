@@ -172,7 +172,8 @@ static const char* json_extend(Pattern::Extend t_extend)
   }
 }
 
-// Clips, patterns (if any) and draw calls of a page or tile.
+// Clips (with their paths), patterns (if any) and draw calls of a page or
+// tile.
 void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
 {
   fmt::format_to(std::back_inserter(os), "{}\"clips\": [\n {}", t_indent, t_indent);
@@ -182,10 +183,15 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
     {
       fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
     }
-    fmt::format_to(
-        std::back_inserter(os),
-        R""({{ "id": {}, "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f} }})"", it->id,
-        num(it->rect.x), num(it->rect.y), num(it->rect.width), num(it->rect.height));
+    fmt::format_to(std::back_inserter(os),
+                   R""({{ "id": {}, "x": {:.2f}, "y": {:.2f}, "w": {:.2f}, "h": {:.2f})"",
+                   it->id, num(it->rect.x), num(it->rect.y), num(it->rect.width),
+                   num(it->rect.height));
+    if (it->path)
+    {
+      outlines(*it->path, t_indent);
+    }
+    fmt::format_to(std::back_inserter(os), " }}");
   }
   fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
   if (!t_page.dcs.patterns().empty())
@@ -215,6 +221,39 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
                      });
   m_pattern_index = std::move(outer);
   fmt::format_to(std::back_inserter(os), "\n{}]", t_indent);
+}
+
+// The "path" of a clip: its rule and outlines (circles, polygons and open
+// polylines; the subpaths of a path are polygons).
+void RendererJSON::outlines(const ClipPath& t_path, const char* t_indent)
+{
+  fmt::format_to(std::back_inserter(os), R""(, "path": {{ "rule": "{}", "outlines": [)"",
+                 t_path.winding ? "winding" : "evenodd");
+  bool first = true;
+  const auto next = [&]()
+  {
+    fmt::format_to(std::back_inserter(os), "{}\n {}   ", first ? "" : ",", t_indent);
+    first = false;
+  };
+  for_each_outline(
+      t_path,
+      [&](gvertex<double> t_c, double t_r)
+      {
+        next();
+        fmt::format_to(
+            std::back_inserter(os),
+            R""({{ "type": "circle", "x": {:.2f}, "y": {:.2f}, "r": {:.2f} }})"",
+            num(t_c.x), num(t_c.y), num(t_r));
+      },
+      [&](span<gvertex<double>> t_points, bool t_closed)
+      {
+        next();
+        fmt::format_to(std::back_inserter(os), R""({{ "type": "{}", "points": )"",
+                       t_closed ? "polygon" : "polyline");
+        json_verts(os, t_points);
+        fmt::format_to(std::back_inserter(os), " }}");
+      });
+  fmt::format_to(std::back_inserter(os), "\n {}   ] }}", t_indent);
 }
 
 void RendererJSON::patterns(const DrawStream& t_dcs, const char* t_indent)

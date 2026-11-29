@@ -679,15 +679,95 @@ visual_cases <- list(
   known = list(tikz = "patterns: mean stop colour"),
   desc = "ggplot2 gradient fills of bars and the panel background."),
 
-  # ---- Engine features (not implemented in unigd yet) -------------------
+  # ---- Clipping paths ----------------------------------------------------
 
-  vcase("eng_clip_path", "engine", function() {
+  vcase("eng_clip_path", "clip paths", function() {
     grid::grid.newpage()
     grid::pushViewport(grid::viewport(clip = grid::circleGrob(r = 0.35)))
     grid::grid.rect(gp = grid::gpar(fill = "steelblue"))
     grid::grid.lines(c(0, 1), c(0, 1), gp = grid::gpar(lwd = 8, col = "white"))
     grid::popViewport()
-  }, expect = "unsupported", desc = "Circular clipping path."),
+  }, desc = "Circular clipping path."),
+
+  vcase("eng_clip_path_rule", "clip paths", function() {
+    grid::grid.newpage()
+    rules <- c("winding", "evenodd")
+    for (i in 1:2) {
+      grid::pushViewport(grid::viewport(x = (i - 0.5) / 2, width = 0.5))
+      shape <- grid::gTree(children = grid::gList(
+        grid::circleGrob(0.38, 0.5, r = 0.3), grid::circleGrob(0.62, 0.5, r = 0.3)))
+      grid::pushViewport(grid::viewport(clip = grid::as.path(shape, rule = rules[i])))
+      grid::grid.rect(gp = grid::gpar(fill = "steelblue", col = NA))
+      grid::popViewport(2)
+    }
+  }, desc = "Two overlapping circles as one clipping path: the winding rule fills the overlap, evenodd leaves it out."),
+
+  vcase("eng_clip_path_shapes", "clip paths", function() {
+    grid::grid.newpage()
+    shapes <- grid::gTree(children = grid::gList(
+      grid::rectGrob(0.15, 0.7, 0.2, 0.4),
+      grid::circleGrob(0.45, 0.7, 0.12),
+      grid::polygonGrob(c(0.65, 0.95, 0.8), c(0.5, 0.5, 0.92)),
+      grid::pathGrob(c(0.05, 0.4, 0.4, 0.05, 0.15, 0.3, 0.3, 0.15),
+                     c(0.05, 0.05, 0.4, 0.4, 0.15, 0.15, 0.3, 0.3), id = rep(1:2, each = 4)),
+      grid::linesGrob(c(0.55, 0.95, 0.75), c(0.05, 0.05, 0.4))))
+    grid::pushViewport(grid::viewport(clip = grid::as.path(shapes, rule = "evenodd")))
+    grid::grid.rect(gp = grid::gpar(fill = grid::linearGradient(c("navy", "gold")), col = NA))
+    grid::popViewport()
+  }, known = list(tikz = "patterns: mean stop colour"),
+  desc = "A rect, circle, polygon, a path with a hole and an open polyline (filled as if closed) as one evenodd clipping path, around a gradient."),
+
+  vcase("eng_clip_path_nested", "clip paths", function() {
+    grid::grid.newpage()
+    grid::pushViewport(grid::viewport(clip = grid::circleGrob(r = 0.45)))
+    grid::grid.rect(gp = grid::gpar(fill = "grey85", col = NA))
+    # A child viewport inherits the path.
+    grid::pushViewport(grid::viewport(x = 0.3, width = 0.4, height = 0.8))
+    grid::grid.rect(width = 1.2, height = 1.2, gp = grid::gpar(fill = "steelblue", col = NA))
+    grid::popViewport()
+    # A path in a child replaces the parent's.
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.4, height = 0.8,
+                                      clip = grid::rectGrob(width = 0.6, height = 0.6)))
+    grid::grid.rect(width = 1.2, height = 1.2, gp = grid::gpar(fill = "darkred", col = NA))
+    grid::popViewport()
+    # Back in the parent, its path again (reused by reference).
+    grid::grid.lines(c(0, 1), c(0.5, 0.5), gp = grid::gpar(lwd = 10, col = "gold"))
+    grid::popViewport()
+  }, desc = "Nested viewports: a child inherits the clipping path, a child's own path replaces it, popping back restores it."),
+
+  vcase("eng_clip_path_rect", "clip paths", function() {
+    grid::grid.newpage()
+    # A path inside a clip rectangle replaces the rectangle.
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.4, height = 0.5, clip = "on"))
+    grid::grid.rect(gp = grid::gpar(col = "grey50", fill = NA))
+    grid::pushViewport(grid::viewport(clip = grid::circleGrob(r = 0.7)))
+    grid::grid.rect(width = 2, height = 2, gp = grid::gpar(fill = "steelblue", col = NA))
+    grid::popViewport(2)
+    # A clip rectangle inside a path replaces the path.
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.4, clip = grid::circleGrob(r = 0.4)))
+    grid::grid.rect(gp = grid::gpar(fill = "grey85", col = NA))
+    grid::pushViewport(grid::viewport(y = 0.75, width = 1.2, height = 0.3, clip = "on"))
+    grid::grid.rect(width = 2, height = 2, gp = grid::gpar(fill = "darkred", col = NA))
+    grid::popViewport(2)
+  }, desc = "A clipping path inside a clipped viewport replaces its rectangle, and a clipped viewport inside a clipping path replaces the path (as in R's Cairo device)."),
+
+  vcase("eng_clip_path_pattern", "clip paths", function() {
+    grid::grid.newpage()
+    tile <- grid::gTree(children = grid::gList(
+      grid::rectGrob(gp = grid::gpar(fill = "navy", col = NA),
+                     vp = grid::viewport(clip = grid::circleGrob(r = 0.4)))),
+      vp = grid::viewport(width = grid::unit(24, "bigpts"), height = grid::unit(24, "bigpts")))
+    fill <- grid::pattern(tile, width = grid::unit(24, "bigpts"),
+                          height = grid::unit(24, "bigpts"), extend = "repeat")
+    grid::grid.rect(x = 0.25, width = 0.4, height = 0.8, gp = grid::gpar(fill = fill))
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.4, clip = grid::polygonGrob(
+      c(0.5, 1, 0.5, 0), c(0, 0.5, 1, 0.5))))
+    grid::grid.rect(gp = grid::gpar(fill = fill, col = NA))
+    grid::popViewport()
+  }, known = list(tikz = "patterns: not filled"),
+  desc = "A clipping path inside a pattern tile, and a pattern clipped by a path."),
+
+  # ---- Engine features (not implemented in unigd yet) -------------------
 
   vcase("eng_mask", "engine", function() {
     grid::grid.newpage()

@@ -957,6 +957,7 @@ Page Page::clone() const
   p.fill = fill;
   p.incomplete = incomplete;
   p.cps = cps;
+  p.current_clip = current_clip;
   p.dcs = dcs.clone();
   return p;
 }
@@ -969,7 +970,7 @@ Page::Page(page_id_t t_id, gvertex<double> t_size) : id(t_id), size(t_size), dcs
 void Page::put(DrawStream&& t_dcs)
 {
   incomplete = false;
-  dcs.append(std::move(t_dcs), cps.back().id);
+  dcs.append(std::move(t_dcs), current_clip);
 }
 
 void Page::clear()
@@ -977,16 +978,31 @@ void Page::clear()
   incomplete = false;
   dcs.clear();
   cps.clear();
+  current_clip = 0;
   clip({0, 0, size.x, size.y});
 }
 
 void Page::clip(grect<double> t_rect)
 {
-  const auto cps_count = cps.size();
-  if (cps_count == 0 || !cps.back().equals(t_rect))
+  if (cps.empty() || !cps[current_clip].equals(t_rect))
   {
-    cps.emplace_back(Clip{(int)cps_count, t_rect});
+    current_clip = static_cast<clip_id_t>(cps.size());
+    cps.emplace_back(Clip{current_clip, t_rect});
   }
+}
+
+void Page::clip(const clip_path_ptr& t_path)
+{
+  for (const auto& cp : cps)
+  {
+    if (cp.path == t_path)
+    {
+      current_clip = cp.id;
+      return;
+    }
+  }
+  current_clip = static_cast<clip_id_t>(cps.size());
+  cps.emplace_back(Clip{current_clip, {0, 0, size.x, size.y}, t_path});
 }
 
 }  // namespace renderers

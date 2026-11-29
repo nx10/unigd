@@ -52,10 +52,10 @@ json_grobs <- function(page, W, H) {
                              extend = p$extend)
     )
   }
-  one <- function(dc) {
+  shape <- function(dc) {
     fill <- if (is.null(dc$pattern)) dc$fill %||% NA else NULL
     gp <- json_gpar(dc$line, fill)
-    g <- switch(dc$type,
+    switch(dc$type,
       rect = grid::rectGrob(X(dc$x), Y(dc$y), u(dc$w), u(dc$h), just = c(0, 1), gp = gp),
       circle = grid::circleGrob(X(dc$x), Y(dc$y), u(dc$r), gp = gp),
       line = grid::segmentsGrob(X(dc$x0), Y(dc$y0), X(dc$x1), Y(dc$y1), gp = gp),
@@ -92,6 +92,17 @@ json_grobs <- function(page, W, H) {
         }
       }
     )
+  }
+  # A clipping path: its outlines as one path (the rule of the clip applies).
+  # Outlines have no style; they get a line, as the engine skips polylines
+  # without one.
+  outline_line <- list(col = "#000000", lwd = 1, lty = 0, lend = 1, ljoin = 1, lmitre = 10)
+  clip_path <- function(path) {
+    outlines <- lapply(path$outlines, function(o) shape(c(o, list(line = outline_line))))
+    grid::as.path(grid::gTree(children = do.call(grid::gList, outlines)), rule = path$rule)
+  }
+  one <- function(dc) {
+    g <- shape(dc)
     if (is.null(g)) return(NULL)
     vps <- list()
     # The pattern first: ragg leaves the clip of a tile set, the clip viewport
@@ -100,7 +111,9 @@ json_grobs <- function(page, W, H) {
       vps <- list(frame(gp = grid::gpar(fill = pattern_of(page$patterns[[dc$pattern + 1]]))))
     }
     c <- clip_of(dc$clip_id)
-    if (!is.null(c)) {
+    if (!is.null(c$path)) {
+      vps <- c(vps, list(frame(clip = clip_path(c$path))))
+    } else if (!is.null(c)) {
       vps <- c(vps, list(grid::viewport(u(c$x), u(H - c$y - c$h), u(c$w), u(c$h),
                                         just = c(0, 0), clip = "on"),
                          grid::viewport(u(-c$x), u(-(H - c$y - c$h)), u(W), u(H),

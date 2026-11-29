@@ -411,11 +411,50 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
   fmt::format_to(std::back_inserter(os), "</g>\n");
 }
 
+// Path data of the outlines of a clipping path, as R's Cairo device adds
+// them to a path: circles (at least 0.5 in radius) clockwise from their right.
+static void write_outline_data(fmt::memory_buffer& os, const ClipPath& t_path)
+{
+  for_each_outline(
+      t_path,
+      [&](gvertex<double> t_c, double t_r)
+      {
+        const double r = t_r > 0.5 ? t_r : 0.5;
+        fmt::format_to(std::back_inserter(os),
+                       "M{:.2f},{:.2f}A{:.2f},{:.2f} 0 1,1 {:.2f},{:.2f}"
+                       "A{:.2f},{:.2f} 0 1,1 {:.2f},{:.2f}Z",
+                       t_c.x + r, t_c.y, r, r, t_c.x - r, t_c.y, r, r, t_c.x + r, t_c.y);
+      },
+      [&](span<gvertex<double>> t_points, bool t_closed)
+      {
+        for (std::size_t i = 0; i < t_points.size(); ++i)
+        {
+          fmt::format_to(std::back_inserter(os), "{}{:.2f},{:.2f}", i == 0 ? 'M' : 'L',
+                         t_points[i].x, t_points[i].y);
+        }
+        if (t_closed && !t_points.empty())
+        {
+          os.push_back('Z');
+        }
+      });
+}
+
 static void write_clip_defs(fmt::memory_buffer& os, const std::vector<Clip>& t_cps,
                             const std::string& t_prefix, const std::string& t_suffix)
 {
   for (const auto& cp : t_cps)
   {
+    if (cp.path)
+    {
+      fmt::format_to(std::back_inserter(os), R""(<clipPath id="{}c{:d}{}"><path d=")"",
+                     t_prefix, cp.id, t_suffix);
+      write_outline_data(os, *cp.path);
+      fmt::format_to(std::back_inserter(os),
+                     R""(" clip-rule="{}"/></clipPath>)""
+                     "\n",
+                     cp.path->winding ? "nonzero" : "evenodd");
+      continue;
+    }
     fmt::format_to(
         std::back_inserter(os),
         R""(<clipPath id="{}c{:d}{}"><rect x="{:.2f}" y="{:.2f}" width="{:.2f}" height="{:.2f}"/></clipPath>)""

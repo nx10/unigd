@@ -507,3 +507,27 @@ struct chain_task
   }
   gdd->dev->releasePattern(ref, gdd->dev);
 }
+
+// Calls the releaseClipPath callback of device `devnum` (R has no R level
+// function for it; grid only releases all clipping paths).
+[[cpp11::register]] void unigd_test_release_clip_path_(int devnum, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  gdd->dev->releaseClipPath(ref, gdd->dev);
+}
+
+// Calls the setClipPath callback of device `devnum` directly, past the
+// graphics engine's check for a path being recorded.
+[[cpp11::register]] SEXP unigd_test_set_clip_path_(int devnum, SEXP path, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->setClipPath(path, ref, gdd->dev);
+}

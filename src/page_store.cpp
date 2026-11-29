@@ -215,6 +215,11 @@ void page_store::clip(ex::plot_relative_t t_index, grect<double> t_rect)
   m_write(t_index, [&](renderers::Page& t_page) { t_page.clip(t_rect); });
 }
 
+void page_store::clip(ex::plot_relative_t t_index, const renderers::clip_path_ptr& t_path)
+{
+  m_write(t_index, [&](renderers::Page& t_page) { t_page.clip(t_path); });
+}
+
 page_store::rewrite_scope::rewrite_scope(page_store& t_store, ex::plot_relative_t t_index,
                                          gvertex<double> t_size)
     : m_store(t_store)

@@ -82,6 +82,7 @@ class page_store
   void fill(ex::plot_relative_t t_index, color_t t_fill);
   void add_dc(ex::plot_relative_t t_index, renderers::DrawStream&& t_dcs, bool t_silent);
   void clip(ex::plot_relative_t t_index, grect<double> t_rect);
+  void clip(ex::plot_relative_t t_index, const renderers::clip_path_ptr& t_path);
 
   ex::device_state state();
   void set_device_active(bool t_active);

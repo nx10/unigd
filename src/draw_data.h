@@ -1,6 +1,7 @@
 #ifndef __UNIGD_DRAW_DATA_H__
 #define __UNIGD_DRAW_DATA_H__
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -244,6 +245,7 @@ struct TextFont
 
 class Page;
 class Pattern;
+class ClipPath;
 class DrawCall;
 class Rect;
 class Text;
@@ -364,16 +366,22 @@ class Raster : public DrawCall
   bool interpolate;
 };
 
+using clip_path_ptr = std::shared_ptr<const ClipPath>;
+
+// A clip region: a rectangle, or a clipping path that replaces it (as in R's
+// Cairo device, where setting either one resets the other). The rect of a
+// path clip is the page, for renderers and clients without clipping paths.
 class Clip
 {
  public:
   inline bool equals(const grect<double>& t_rect) const
   {
-    return rect_equals(t_rect, rect, 0.01);
+    return !path && rect_equals(t_rect, rect, 0.01);
   }
 
   clip_id_t id;
   grect<double> rect;
+  clip_path_ptr path{};
 };
 
 // Graphics context fields a draw stream tracks. Each draw call record syncs
@@ -555,6 +563,8 @@ class Page
   void put(DrawStream&& t_dcs);
   void clear();
   void clip(grect<double> t_rect);
+  // Clips to t_path. A path the page clipped to before keeps its clip.
+  void clip(const clip_path_ptr& t_path);
 
   page_id_t id;
   gvertex<double> size;
@@ -565,6 +575,8 @@ class Page
 
   DrawStream dcs;
   std::vector<Clip> cps;
+  // Index of the current clip in cps.
+  clip_id_t current_clip{0};
 };
 
 struct GradientStop
@@ -606,6 +618,61 @@ class Pattern
   grect<double> tile{0, 0, 0, 0};
   std::unique_ptr<Page> content{};
 };
+
+// A clipping path as R defines it (R >= 4.1), in device coordinates: the
+// outlines of what its function drew, filled with one rule, as R's Cairo
+// device appends them to one path. Rects are recorded as polygons in the
+// order of their corners (which the winding rule depends on), polylines
+// as open outlines (filled as if closed); lines, text and rasters add
+// nothing. Shared and unchanged once recorded.
+class ClipPath
+{
+ public:
+  bool winding{true};
+  DrawStream outlines{};
+};
+
+// Visits the outlines of t_path: t_circle(center, radius), and
+// t_poly(points, closed) for each polygon, polyline and subpath of a path.
+template <typename CircleFn, typename PolyFn>
+void for_each_outline(const ClipPath& t_path, CircleFn&& t_circle, PolyFn&& t_poly)
+{
+  struct visitor : draw_call_visitor
+  {
+    CircleFn& circle;
+    PolyFn& poly;
+
+    visitor(CircleFn& t_c, PolyFn& t_p) : circle(t_c), poly(t_p) {}
+
+    void visit(const Rect*) override {}
+
+    void visit(const Text*) override {}
+
+    void visit(const Line*) override {}
+
+    void visit(const Raster*) override {}
+
+    void visit(const Circle* t_dc) override { circle(t_dc->pos, t_dc->radius); }
+
+    void visit(const Polyline* t_dc) override { poly(t_dc->points, false); }
+
+    void visit(const Polygon* t_dc) override { poly(t_dc->points, true); }
+
+    void visit(const Path* t_dc) override
+    {
+      std::size_t at = 0;
+      for (const int n : t_dc->nper)
+      {
+        const std::size_t k =
+            std::min<std::size_t>(n > 0 ? n : 0, t_dc->points.size() - at);
+        poly(span<gvertex<double>>(t_dc->points.data() + at, k), true);
+        at += k;
+      }
+    }
+  } v(t_circle, t_poly);
+
+  for_each_draw_call(t_path.outlines, [&](const DrawCall& t_dc) { t_dc.visit(&v); });
+}
 
 }  // namespace renderers
 
