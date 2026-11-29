@@ -337,6 +337,7 @@ test_that("TikZ clips to paths", {
   grid::pushViewport(grid::viewport(clip = grid::as.path(shape, rule = "evenodd")))
   grid::grid.rect()
   tex <- ugd_render(as = "tikz")
-  expect_match(tex, "\\clip[even odd rule] (20.00,90.00) -- (100.00,90.00) -- (100.00,10.00) -- (20.00,10.00) -- cycle (90.00,50.00) circle (20.00);",
+  # \clip takes no options, the scope has the fill rule
+  expect_match(tex, "\\begin{scope}[even odd rule]\\clip (20.00,90.00) -- (100.00,90.00) -- (100.00,10.00) -- (20.00,10.00) -- cycle (90.00,50.00) circle (20.00);",
                fixed = TRUE)
 })

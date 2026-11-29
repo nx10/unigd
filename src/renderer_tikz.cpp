@@ -177,20 +177,21 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
   }
 }
 
-// \clip of a clip rectangle or path. Paths are the outlines of their shapes
-// as one path, as in R's Cairo device; an empty one clips everything.
-static void write_clip(fmt::memory_buffer& os, const Clip& t_clip)
+// Scope that clips to a clip rectangle or path. Paths are the outlines of
+// their shapes as one path, as in R's Cairo device; an empty one clips
+// everything. \clip takes no options: the fill rule is the scope's.
+static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
 {
   if (!t_clip.path)
   {
     fmt::format_to(std::back_inserter(os),
-                   R""(\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
+                   R""(\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
                    "\n",
                    t_clip.rect.x, t_clip.rect.y, t_clip.rect.x + t_clip.rect.width,
                    t_clip.rect.y + t_clip.rect.height);
     return;
   }
-  fmt::format_to(std::back_inserter(os), R""(\clip{})"",
+  fmt::format_to(std::back_inserter(os), R""(\begin{{scope}}{}\clip)"",
                  t_clip.path->winding ? "" : "[even odd rule]");
   bool empty = true;
   for_each_outline(
@@ -258,30 +259,28 @@ void RendererTikZ::page(const Page& t_page)
   }
 
   const auto& first_clip = t_page.cps.front();
-  fmt::format_to(std::back_inserter(os), R""(\begin{{scope}})"");
-  write_clip(os, first_clip);
+  begin_clip_scope(os, first_clip);
   auto last_clip_id = first_clip.id;
   bool first = true;
-  for_each_draw_call(
-      t_page.dcs,
-      [&](const DrawCall& dc)
-      {
-        if (!first)
-        {
-          fmt::format_to(std::back_inserter(os), "\n");
-        }
-        first = false;
-        if (dc.clip_id != last_clip_id)
-        {
-          const auto& next_clip =
-              *std::find_if(t_page.cps.begin(), t_page.cps.end(),
-                            [&](const Clip& clip) { return clip.id == dc.clip_id; });
-          fmt::format_to(std::back_inserter(os), R""(\end{{scope}}\begin{{scope}})"");
-          write_clip(os, next_clip);
-          last_clip_id = next_clip.id;
-        }
-        dc.visit(this);
-      });
+  for_each_draw_call(t_page.dcs,
+                     [&](const DrawCall& dc)
+                     {
+                       if (!first)
+                       {
+                         fmt::format_to(std::back_inserter(os), "\n");
+                       }
+                       first = false;
+                       if (dc.clip_id != last_clip_id)
+                       {
+                         const auto& next_clip = *std::find_if(
+                             t_page.cps.begin(), t_page.cps.end(),
+                             [&](const Clip& clip) { return clip.id == dc.clip_id; });
+                         fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
+                         begin_clip_scope(os, next_clip);
+                         last_clip_id = next_clip.id;
+                       }
+                       dc.visit(this);
+                     });
   fmt::format_to(std::back_inserter(os),
                  "\n"
                  R""(\end{{scope}})""
