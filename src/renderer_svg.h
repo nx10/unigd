@@ -30,6 +30,8 @@ class RendererSVG : public render_target, public draw_call_visitor
   void visit(const Polygon* t_polygon) override;
   void visit(const Path* t_path) override;
   void visit(const Raster* t_raster) override;
+  void visit(const StrokeFill* t_stroke_fill) override;
+  void visit(const GroupUse* t_use) override;
 
  private:
   fmt::memory_buffer os;
@@ -40,8 +42,12 @@ class RendererSVG : public render_target, public draw_call_visitor
   std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
   // Number in the ID of each mask the page uses.
   std::unordered_map<const Mask*, std::size_t> m_mask_ids;
+  // Number in the ID of each group the page uses.
+  std::unordered_map<const Group*, std::size_t> m_group_ids;
 
-  void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
+  // t_blend: the mix-blend-mode each draw call is drawn with, or null.
+  void draw_calls(const Page& t_page, const std::string& t_clip_prefix,
+                  const char* t_blend);
   void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;
 };
 
@@ -68,6 +74,8 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   void visit(const Polygon* t_polygon) override;
   void visit(const Path* t_path) override;
   void visit(const Raster* t_raster) override;
+  void visit(const StrokeFill* t_stroke_fill) override;
+  void visit(const GroupUse* t_use) override;
 
  private:
   fmt::memory_buffer os;
@@ -78,8 +86,12 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
   // Number in the ID of each mask the page uses.
   std::unordered_map<const Mask*, std::size_t> m_mask_ids;
+  // Number in the ID of each group the page uses.
+  std::unordered_map<const Group*, std::size_t> m_group_ids;
 
-  void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
+  // t_blend: the mix-blend-mode each draw call is drawn with, or null.
+  void draw_calls(const Page& t_page, const std::string& t_clip_prefix,
+                  const char* t_blend);
   void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;
 };
 

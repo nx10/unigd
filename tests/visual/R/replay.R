@@ -25,7 +25,10 @@ json_gpar <- function(line, fill = NA) {
              linemitre = max(1, line$lmitre))
 }
 
-# Grobs that draw a page (or tile, or mask) of the JSON output in a viewport
+json_group_count <- new.env()
+json_group_count$n <- 0L
+
+# Grobs that draw a page (or tile, mask, or group) of the JSON output in a viewport
 # of the page's size. A pattern fill is set on a viewport of that size, so grid
 # resolves it in page coordinates.
 json_grobs <- function(page, W, H) {
@@ -81,6 +84,30 @@ json_grobs <- function(page, W, H) {
                          col = dc$col, fontfamily = dc$font_family,
                          fontsize = dc$fontsize, fontface = face))
       },
+      # grid resolves a pattern of a path in the path's box: a pattern fill
+      # is a rect of the frame through the path as a clipping path instead.
+      stroke_fill = if (is.null(dc$pattern)) {
+        grid::fillStrokeGrob(outline_tree(dc$path), rule = dc$path$rule, gp = gp)
+      } else {
+        grid::gList(
+          grid::rectGrob(gp = grid::gpar(col = NA), vp = frame(clip = clip_path(dc$path))),
+          grid::strokeGrob(outline_tree(dc$path), gp = json_gpar(dc$line, NA)))
+      },
+      # Defined and used under a name of its own, with the transformation in
+      # device units (pixels at the scale of the reference).
+      group = {
+        g <- page$groups[[dc$group + 1]]
+        tree <- function(p) if (!is.null(p)) grid::gTree(children = json_grobs(p, W, H))
+        json_group_count$n <- json_group_count$n + 1L
+        name <- paste0("json_group_", json_group_count$n)
+        t <- unlist(dc$transform)
+        s <- grDevices::dev.size("px")[1] / W
+        m <- matrix(c(t[1], t[3], t[5] * s, t[2], t[4], t[6] * s, 0, 0, 1), 3)
+        grid::gTree(children = grid::gList(
+          grid::defineGrob(tree(g$source), g$op, tree(g$destination), coords = FALSE,
+                           name = name),
+          grid::useGrob(name, transform = function(...) m)))
+      },
       raster = {
         if (dc$w > 0 && dc$h > 0 && nzchar(dc$raster$data)) {
           img <- png::readPNG(jsonlite::base64_dec(dc$raster$data))
@@ -97,10 +124,11 @@ json_grobs <- function(page, W, H) {
   # Outlines have no style; they get a line, as the engine skips polylines
   # without one.
   outline_line <- list(col = "#000000", lwd = 1, lty = 0, lend = 1, ljoin = 1, lmitre = 10)
-  clip_path <- function(path) {
+  outline_tree <- function(path) {
     outlines <- lapply(path$outlines, function(o) shape(c(o, list(line = outline_line))))
-    grid::as.path(grid::gTree(children = do.call(grid::gList, outlines)), rule = path$rule)
+    grid::gTree(children = do.call(grid::gList, outlines))
   }
+  clip_path <- function(path) grid::as.path(outline_tree(path), rule = path$rule)
   one <- function(dc) {
     g <- shape(dc)
     if (is.null(g)) return(NULL)

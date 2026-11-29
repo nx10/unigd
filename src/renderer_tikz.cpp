@@ -186,22 +186,12 @@ static bool evenodd_clip(const Clip& t_clip)
   return t_clip.path && !t_clip.path->winding;
 }
 
-static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
+// The outlines of t_path as one TikZ path; false if there are none.
+static bool write_outlines(fmt::memory_buffer& os, const ClipPath& t_path)
 {
-  if (!t_clip.path)
-  {
-    fmt::format_to(std::back_inserter(os),
-                   R""(\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
-                   "\n",
-                   t_clip.rect.x, t_clip.rect.y, t_clip.rect.x + t_clip.rect.width,
-                   t_clip.rect.y + t_clip.rect.height);
-    return;
-  }
-  fmt::format_to(std::back_inserter(os), R""(\begin{{scope}}{}\clip)"",
-                 t_clip.path->winding ? "" : "[even odd rule]");
   bool empty = true;
   for_each_outline(
-      *t_clip.path,
+      t_path,
       [&](gvertex<double> t_c, double t_r)
       {
         fmt::format_to(std::back_inserter(os), " ({:.2f},{:.2f}) circle ({:.2f})", t_c.x,
@@ -221,7 +211,23 @@ static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
           fmt::format_to(std::back_inserter(os), " -- cycle");
         }
       });
-  if (empty)
+  return !empty;
+}
+
+static void begin_clip_scope(fmt::memory_buffer& os, const Clip& t_clip)
+{
+  if (!t_clip.path)
+  {
+    fmt::format_to(std::back_inserter(os),
+                   R""(\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
+                   "\n",
+                   t_clip.rect.x, t_clip.rect.y, t_clip.rect.x + t_clip.rect.width,
+                   t_clip.rect.y + t_clip.rect.height);
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), R""(\begin{{scope}}{}\clip)"",
+                 t_clip.path->winding ? "" : "[even odd rule]");
+  if (!write_outlines(os, *t_clip.path))
   {
     fmt::format_to(std::back_inserter(os), " (0,0) rectangle (0,0)");
   }
@@ -278,6 +284,14 @@ void RendererTikZ::page(const Page& t_page)
                    t_page.size.x, t_page.size.y);
   }
 
+  draw_calls(t_page);
+  fmt::format_to(std::back_inserter(os),
+                 "\n"
+                 R""(\end{{tikzpicture}})"");
+}
+
+void RendererTikZ::draw_calls(const Page& t_page)
+{
   const auto& first_clip = t_page.cps.front();
   begin_clip_scope(os, first_clip);
   const Clip* last_clip = &first_clip;
@@ -305,9 +319,6 @@ void RendererTikZ::page(const Page& t_page)
                      });
   fmt::format_to(std::back_inserter(os), "\n");
   end_clip_scope(os, *last_clip);
-  fmt::format_to(std::back_inserter(os),
-                 "\n"
-                 R""(\end{{tikzpicture}})"");
 }
 
 void RendererTikZ::visit(const Rect* t_rect)
@@ -437,6 +448,58 @@ void RendererTikZ::visit(const Path* t_path)
     }
   }
   fmt::format_to(std::back_inserter(os), ";");
+}
+
+void RendererTikZ::visit(const StrokeFill* t_stroke_fill)
+{
+  fmt::memory_buffer path;
+  if (!write_outlines(path, *t_stroke_fill->path))
+  {
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), R""(\draw[)"");
+  if (!t_stroke_fill->path->winding)
+  {
+    fmt::format_to(std::back_inserter(os), "even odd rule,");
+  }
+  tex_fill_or_omit(os, fallback_fill(t_stroke_fill->fill, t_stroke_fill->pattern));
+  tex_lineinfo(os, t_stroke_fill->line);
+  fmt::format_to(std::back_inserter(os), "]{};",
+                 std::string_view(path.data(), path.size()));
+}
+
+// The group's content in a scope that transforms the canvas (strokes and text
+// too, as R's Cairo device). TikZ has no compositing operators: see
+// fallback_layers().
+void RendererTikZ::visit(const GroupUse* t_use)
+{
+  const Page* dst = nullptr;
+  const Page* src = nullptr;
+  fallback_layers(*t_use->group, &dst, &src);
+  if (dst == nullptr && src == nullptr)
+  {
+    return;
+  }
+  // The picture's y axis points up: flip the transformation's (no -0).
+  const auto& t = t_use->transform;
+  const auto neg = [](double t_v)
+  {
+    return t_v == 0 ? 0.0 : -t_v;
+  };
+  fmt::format_to(
+      std::back_inserter(os),
+      R""(\begin{{scope}}[transform canvas={{cm={{{:.4f},{:.4f},{:.4f},{:.4f},({:.2f},{:.2f})}}}}])""
+      "\n",
+      t.xx, neg(t.yx), neg(t.xy), t.yy, t.x0, t.y0);
+  for (const Page* p : {dst, src})
+  {
+    if (p != nullptr)
+    {
+      draw_calls(*p);
+      fmt::format_to(std::back_inserter(os), "\n");
+    }
+  }
+  fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
 }
 
 void RendererTikZ::visit(const Raster* t_raster)

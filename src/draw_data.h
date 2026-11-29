@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "geom.h"
@@ -247,6 +248,7 @@ class Page;
 class Pattern;
 class ClipPath;
 class Mask;
+class Group;
 class DrawCall;
 class Rect;
 class Text;
@@ -256,6 +258,8 @@ class Polyline;
 class Polygon;
 class Path;
 class Raster;
+class StrokeFill;
+class GroupUse;
 
 struct draw_call_visitor
 {
@@ -267,6 +271,8 @@ struct draw_call_visitor
   virtual void visit(const Polygon* t_polygon) = 0;
   virtual void visit(const Path* t_path) = 0;
   virtual void visit(const Raster* t_raster) = 0;
+  virtual void visit(const StrokeFill* t_stroke_fill) = 0;
+  virtual void visit(const GroupUse* t_use) = 0;
 };
 
 class DrawCall
@@ -368,6 +374,38 @@ class Raster : public DrawCall
   bool interpolate;
 };
 
+// Affine transformation in Cairo's order: x' = xx x + xy y + x0,
+// y' = yx x + yy y + y0.
+struct Transform
+{
+  double xx, yx, xy, yy, x0, y0;
+};
+
+// The outlines of a path (stroke(), fill() and fillStroke(), R >= 4.2),
+// stroked with line and filled with the path's rule, as R's Cairo device
+// draws a path: like a Path draw call, so a transparent line or fill draws
+// nothing.
+class StrokeFill : public DrawCall
+{
+ public:
+  void visit(draw_call_visitor* t_visitor) const override;
+
+  LineInfo line;
+  color_t fill;
+  const Pattern* pattern;  // overrides fill if set
+  const ClipPath* path;
+};
+
+// A group drawn with a transformation (useGroup(), R >= 4.2).
+class GroupUse : public DrawCall
+{
+ public:
+  void visit(draw_call_visitor* t_visitor) const override;
+
+  const Group* group;
+  Transform transform;
+};
+
 using clip_path_ptr = std::shared_ptr<const ClipPath>;
 
 // A clip region: a rectangle, or a clipping path that replaces it (as in R's
@@ -405,6 +443,7 @@ struct DrawState
 
 using pattern_ptr = std::shared_ptr<const Pattern>;
 using mask_ptr = std::shared_ptr<const Mask>;
+using group_ptr = std::shared_ptr<const Group>;
 
 // Storage unit of a draw stream. Records never span chunks.
 struct DrawChunk
@@ -423,8 +462,9 @@ struct DrawChunk
 // graphics context field where it changes, then one per draw call with its
 // geometry. Consecutive circles, rects or lines without a change between
 // them share a record. Full chunks are immutable and shared by copies.
-// Fills can reference a pattern and draw calls a mask: the stream holds the
-// patterns and masks its records use, by index.
+// Fills can reference a pattern, draw calls a mask, and paths and group uses
+// their outlines and group: the stream holds the patterns, masks, paths and
+// groups its records use, by index.
 class DrawStream
 {
  public:
@@ -458,6 +498,10 @@ class DrawStream
             double t_width, span<FontRun> t_fallback, const mask_ptr& t_mask);
   void raster(const unsigned int* t_raster, gvertex<int> t_wh, grect<double> t_rect,
               double t_rot, bool t_interpolate, const mask_ptr& t_mask);
+  void stroke_fill(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
+                   const clip_path_ptr& t_path, const mask_ptr& t_mask);
+  void group(const group_ptr& t_group, const Transform& t_transform,
+             const mask_ptr& t_mask);
 
   // Moves the draw calls of t_src (which has no clip records) to the end, in
   // clip t_clip.
@@ -474,6 +518,12 @@ class DrawStream
 
   // The masks the draw calls of this stream use.
   const std::vector<mask_ptr>& masks() const { return m_masks; }
+
+  // The outlines its stroke and fill paths draw.
+  const std::vector<clip_path_ptr>& paths() const { return m_paths; }
+
+  // The groups it uses.
+  const std::vector<group_ptr>& groups() const { return m_groups; }
 
  private:
   friend class DrawCursor;
@@ -494,6 +544,10 @@ class DrawStream
   std::unordered_map<const Pattern*, int32_t> m_pattern_index{};
   std::vector<mask_ptr> m_masks{};
   std::unordered_map<const Mask*, int32_t> m_mask_index{};
+  std::vector<clip_path_ptr> m_paths{};
+  std::unordered_map<const ClipPath*, int32_t> m_path_index{};
+  std::vector<group_ptr> m_groups{};
+  std::unordered_map<const Group*, int32_t> m_group_index{};
 
   uint8_t* reserve(std::size_t t_size);
   void commit(const uint8_t* t_end);
@@ -522,6 +576,8 @@ struct DrawViews
   Polygon polygon;
   Path path;
   Raster raster;
+  StrokeFill stroke_fill;
+  GroupUse use;
 };
 
 // Forward pass over the draw calls of a stream.
@@ -644,18 +700,97 @@ class Mask
   std::unique_ptr<Page> content{};
 };
 
-// A clipping path as R defines it (R >= 4.1), in device coordinates: the
-// outlines of what its function drew, filled with one rule, as R's Cairo
-// device appends them to one path. Rects are recorded as polygons in the
-// order of their corners (which the winding rule depends on), polylines
-// as open outlines (filled as if closed); lines, text and rasters add
-// nothing. Shared and unchanged once recorded.
+// A group as R defines it (R >= 4.2): what its source drew, composited with
+// op onto what its destination drew (if any), each as a page of the device's
+// size without background. As in R's Cairo device, the destination is drawn
+// with "over", then each fill and stroke of the source with op. Shared and
+// unchanged once recorded.
+class Group
+{
+ public:
+  // Values as in R_ext/GraphicsEngine.h.
+  enum Op
+  {
+    CLEAR = 1,
+    SOURCE,
+    OVER,
+    IN,
+    OUT,
+    ATOP,
+    DEST,
+    DEST_OVER,
+    DEST_IN,
+    DEST_OUT,
+    DEST_ATOP,
+    XOR,
+    ADD,
+    SATURATE,
+    MULTIPLY,
+    SCREEN,
+    OVERLAY,
+    DARKEN,
+    LIGHTEN,
+    COLOR_DODGE,
+    COLOR_BURN,
+    HARD_LIGHT,
+    SOFT_LIGHT,
+    DIFFERENCE,
+    EXCLUSION
+  };
+
+  Op op{OVER};
+  std::unique_ptr<Page> destination{};  // null if none
+  std::unique_ptr<Page> source{};
+};
+
+// A clipping path (R >= 4.1), or the path of stroke(), fill() or
+// fillStroke() (R >= 4.2), in device coordinates: the outlines of what its
+// function drew, with one fill rule, as R's Cairo device appends them to one
+// path. Rects are recorded as polygons in the order of their corners (which
+// the winding rule depends on), polylines as open outlines (filled as if
+// closed), and lines too in stroked and filled paths (in clipping paths they
+// have no area); text and rasters add nothing. Shared and unchanged once
+// recorded.
 class ClipPath
 {
  public:
   bool winding{true};
   DrawStream outlines{};
 };
+
+// The pages of t_group that a renderer without its operator draws, in this
+// order and with "over" (exact if the source draws one shape): the
+// destination (if any) and the source, except that clear draws neither (but
+// the destination if the source draws nothing), source only the source, dest
+// only the destination, and dest.over the source first. Pages not to draw
+// are null.
+inline void fallback_layers(const Group& t_group, const Page** t_dst, const Page** t_src)
+{
+  *t_dst = t_group.destination.get();
+  *t_src = t_group.source.get();
+  const bool src_draws = *t_src != nullptr && !(*t_src)->dcs.empty();
+  switch (t_group.op)
+  {
+    case Group::CLEAR:
+      *t_src = nullptr;
+      if (src_draws)
+      {
+        *t_dst = nullptr;
+      }
+      break;
+    case Group::SOURCE:
+      *t_dst = nullptr;
+      break;
+    case Group::DEST:
+      *t_src = nullptr;
+      break;
+    case Group::DEST_OVER:
+      std::swap(*t_dst, *t_src);
+      break;
+    default:
+      break;
+  }
+}
 
 // Visits the outlines of t_path: t_circle(center, radius), and
 // t_poly(points, closed) for each polygon, polyline and subpath of a path.
@@ -673,11 +808,19 @@ void for_each_outline(const ClipPath& t_path, CircleFn&& t_circle, PolyFn&& t_po
 
     void visit(const Text*) override {}
 
-    void visit(const Line*) override {}
-
     void visit(const Raster*) override {}
 
+    void visit(const StrokeFill*) override {}
+
+    void visit(const GroupUse*) override {}
+
     void visit(const Circle* t_dc) override { circle(t_dc->pos, t_dc->radius); }
+
+    void visit(const Line* t_dc) override
+    {
+      const gvertex<double> points[2] = {t_dc->orig, t_dc->dest};
+      poly(span<gvertex<double>>(points, 2), false);
+    }
 
     void visit(const Polyline* t_dc) override { poly(t_dc->points, false); }
 

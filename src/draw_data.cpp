@@ -47,7 +47,11 @@ enum : uint8_t
   OP_PATH,
   // Aligned: u8 interpolate, u8 pad x 2, i32 w, i32 h, u32 pad, f64 x y width
   // height rot at 16, w * h pixels at 56.
-  OP_RASTER
+  OP_RASTER,
+  // i32 index into the stream's paths.
+  OP_STROKE_FILL,
+  // i32 index into the stream's groups, f64 xx yx xy yy x0 y0.
+  OP_GROUP
 };
 
 // Chunk sizes: the first chunk is small, later ones grow with the stream.
@@ -56,6 +60,8 @@ constexpr std::size_t full_chunk = 64 * 1024;
 constexpr std::size_t max_run = 0xFFFF;
 constexpr std::size_t text_header = 1 + 5 * 8 + 3 * 4;
 constexpr std::size_t raster_header = 56;
+constexpr std::size_t stroke_fill_size = 1 + 4;
+constexpr std::size_t group_size = 1 + 4 + 6 * 8;
 
 static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= 8, "chunks must be 8-byte aligned");
 
@@ -184,6 +190,10 @@ static std::size_t record_size(const uint8_t* t_p)
       return raster_header +
              raster_pixels(read<int32_t>(t_p + 4), read<int32_t>(t_p + 8)) *
                  sizeof(uint32_t);
+    case OP_STROKE_FILL:
+      return stroke_fill_size;
+    case OP_GROUP:
+      return group_size;
     default:
       return 0;
   }
@@ -245,6 +255,10 @@ DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
     m_pattern_index = std::move(t_other.m_pattern_index);
     m_masks = std::move(t_other.m_masks);
     m_mask_index = std::move(t_other.m_mask_index);
+    m_paths = std::move(t_other.m_paths);
+    m_path_index = std::move(t_other.m_path_index);
+    m_groups = std::move(t_other.m_groups);
+    m_group_index = std::move(t_other.m_group_index);
     t_other.clear();
   }
   return *this;
@@ -271,6 +285,10 @@ DrawStream DrawStream::clone() const
   s.m_pattern_index = m_pattern_index;
   s.m_masks = m_masks;
   s.m_mask_index = m_mask_index;
+  s.m_paths = m_paths;
+  s.m_path_index = m_path_index;
+  s.m_groups = m_groups;
+  s.m_group_index = m_group_index;
   return s;
 }
 
@@ -290,6 +308,10 @@ void DrawStream::clear()
   m_pattern_index.clear();
   m_masks.clear();
   m_mask_index.clear();
+  m_paths.clear();
+  m_path_index.clear();
+  m_groups.clear();
+  m_group_index.clear();
 }
 
 void DrawStream::seal()
@@ -396,6 +418,23 @@ void DrawStream::sync_line(const LineInfo& t_line)
   }
 }
 
+// Index of t_ptr in a stream's table, added if it is not there yet.
+template <typename T>
+static int32_t table_index(std::vector<std::shared_ptr<const T>>& t_table,
+                           std::unordered_map<const T*, int32_t>& t_index,
+                           const std::shared_ptr<const T>& t_ptr)
+{
+  const auto it = t_index.find(t_ptr.get());
+  if (it != t_index.end())
+  {
+    return it->second;
+  }
+  const auto index = static_cast<int32_t>(t_table.size());
+  t_table.push_back(t_ptr);
+  t_index.emplace(t_ptr.get(), index);
+  return index;
+}
+
 void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
 {
   if (m_state.fill != t_fill)
@@ -403,25 +442,12 @@ void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
     m_state.fill = t_fill;
     set<int32_t>(OP_FILL, t_fill);
   }
-  int32_t index = -1;
   if (t_pattern && m_state.pattern >= 0 && m_patterns[m_state.pattern] == t_pattern)
   {
     return;
   }
-  if (t_pattern)
-  {
-    const auto it = m_pattern_index.find(t_pattern.get());
-    if (it != m_pattern_index.end())
-    {
-      index = it->second;
-    }
-    else
-    {
-      index = static_cast<int32_t>(m_patterns.size());
-      m_patterns.push_back(t_pattern);
-      m_pattern_index.emplace(t_pattern.get(), index);
-    }
-  }
+  const int32_t index =
+      t_pattern ? table_index(m_patterns, m_pattern_index, t_pattern) : -1;
   if (m_state.pattern != index)
   {
     m_state.pattern = index;
@@ -435,21 +461,7 @@ void DrawStream::sync_mask(const mask_ptr& t_mask)
   {
     return;
   }
-  int32_t index = -1;
-  if (t_mask)
-  {
-    const auto it = m_mask_index.find(t_mask.get());
-    if (it != m_mask_index.end())
-    {
-      index = it->second;
-    }
-    else
-    {
-      index = static_cast<int32_t>(m_masks.size());
-      m_masks.push_back(t_mask);
-      m_mask_index.emplace(t_mask.get(), index);
-    }
-  }
+  const int32_t index = t_mask ? table_index(m_masks, m_mask_index, t_mask) : -1;
   if (m_state.mask != index)
   {
     m_state.mask = index;
@@ -703,6 +715,33 @@ void DrawStream::raster(const unsigned int* t_raster, gvertex<int> t_wh,
   ++m_count;
 }
 
+void DrawStream::stroke_fill(const LineInfo& t_line, color_t t_fill,
+                             const pattern_ptr& t_pattern, const clip_path_ptr& t_path,
+                             const mask_ptr& t_mask)
+{
+  sync_mask(t_mask);
+  sync_line(t_line);
+  sync_fill(t_fill, t_pattern);
+  uint8_t* p = record(stroke_fill_size, false);
+  p[0] = OP_STROKE_FILL;
+  commit(write<int32_t>(p + 1, table_index(m_paths, m_path_index, t_path)));
+  ++m_count;
+}
+
+void DrawStream::group(const group_ptr& t_group, const Transform& t_transform,
+                       const mask_ptr& t_mask)
+{
+  sync_mask(t_mask);
+  uint8_t* p = record(group_size, false);
+  p[0] = OP_GROUP;
+  uint8_t* q = write<int32_t>(p + 1, table_index(m_groups, m_group_index, t_group));
+  const double m[6] = {t_transform.xx, t_transform.yx, t_transform.xy,
+                       t_transform.yy, t_transform.x0, t_transform.y0};
+  std::memcpy(q, m, sizeof(m));
+  commit(q + sizeof(m));
+  ++m_count;
+}
+
 void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
 {
   DrawState s;
@@ -782,6 +821,25 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
         case OP_RASTER:
           copy_record(p, size, true);
           break;
+        case OP_STROKE_FILL:
+        {
+          sync_line(s.line);
+          sync_fill(s.fill, pattern());
+          const auto& path = t_src.m_paths[read<int32_t>(p + 1)];
+          uint8_t* q = record(size, false);
+          q[0] = OP_STROKE_FILL;
+          commit(write<int32_t>(q + 1, table_index(m_paths, m_path_index, path)));
+          break;
+        }
+        case OP_GROUP:
+        {
+          const auto& group = t_src.m_groups[read<int32_t>(p + 1)];
+          uint8_t* q = record(size, false);
+          std::memcpy(q, p, size);
+          write<int32_t>(q + 1, table_index(m_groups, m_group_index, group));
+          commit(q + size);
+          break;
+        }
         default:
           break;
       }
@@ -971,6 +1029,28 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         v.interpolate = p[1] != 0;
         return &v;
       }
+      case OP_STROKE_FILL:
+      {
+        StrokeFill& v = t_views.stroke_fill;
+        v.clip_id = s.clip;
+        v.mask = mask();
+        v.line = s.line;
+        v.fill = s.fill;
+        v.pattern = pattern();
+        v.path = m_stream->m_paths[read<int32_t>(p + 1)].get();
+        return &v;
+      }
+      case OP_GROUP:
+      {
+        GroupUse& v = t_views.use;
+        double m[6];
+        std::memcpy(m, p + 5, sizeof(m));
+        v.clip_id = s.clip;
+        v.mask = mask();
+        v.group = m_stream->m_groups[read<int32_t>(p + 1)].get();
+        v.transform = {m[0], m[1], m[2], m[3], m[4], m[5]};
+        return &v;
+      }
       default:
         // Not reached for streams this file wrote.
         m_p = m_end;
@@ -1015,6 +1095,16 @@ void Path::visit(draw_call_visitor* t_visitor) const
 }
 
 void Raster::visit(draw_call_visitor* t_visitor) const
+{
+  t_visitor->visit(this);
+}
+
+void StrokeFill::visit(draw_call_visitor* t_visitor) const
+{
+  t_visitor->visit(this);
+}
+
+void GroupUse::visit(draw_call_visitor* t_visitor) const
 {
   t_visitor->visit(this);
 }

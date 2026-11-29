@@ -200,8 +200,8 @@ to capture its ID.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`. Fill patterns, clipping paths and masks are
-  described below.
+  are written as `null`. Fill patterns, clipping paths, masks, groups and
+  stroked and filled paths are described below.
 
 ### Gradients and patterns
 
@@ -230,7 +230,8 @@ index), a `"type"` and an `"extend"`:
   circle of radius `r2` at (`cx2`, `cy2`), with `"stops"`.
 - `"tiling"`: the tile at `x`, `y` (top left corner) with size `w`, `h`, and
   what R drew for it, like a page: `"clips"`, `"draw_calls"` and, if those use
-  them, its own `"patterns"` and `"masks"`, all in page coordinates.
+  them, its own `"patterns"`, `"masks"` and `"groups"`, all in page
+  coordinates.
 
 ### Clipping paths
 
@@ -284,9 +285,76 @@ In `"json"` output, a masked draw call has a `"mask"` field: the index of its
 mask in the page's `"masks"` array, which is only written when the page uses
 masks. Each mask has its `"id"` (that index), its `"type"` (`"alpha"` or
 `"luminance"`) and what R drew for it, like a page: `"clips"`,
-`"draw_calls"` and, if those use them, its own `"patterns"` and `"masks"`, all
-in page coordinates. Tiling patterns and masks can have masks of their own in
-the same way.
+`"draw_calls"` and, if those use them, its own `"patterns"`, `"masks"` and
+`"groups"`, all in page coordinates. Tiling patterns and masks can have masks
+of their own in the same way.
+
+### Groups and compositing
+
+Groups (`grid::grid.group()`, `grid::grid.define()` and `grid::grid.use()`,
+R >= 4.2) draw a source, and optionally a destination, in isolation,
+composite them with an operator, and draw the result with an affine
+transformation (for example when a group is used in a viewport of another
+place, size or angle). As in R's Cairo-based devices, the destination is drawn
+with `"over"`, then each fill and each stroke of the source is composited onto
+what is there with the operator (so a source of overlapping shapes is not
+composited as a whole; make it a group of its own for that), `"clear"` and
+`"source"` replace everything within the clip, not only what the shape
+covers (R >= 4.3), groups live until R releases them, and a group is masked and
+clipped where it is used. `dev.capabilities()` reports all 25 operators, as R's
+Cairo-based devices do. Which ones a renderer draws:
+
+- Cairo renderers (PNG, TIFF, PDF, PS, EPS): all, as R's Cairo device. A group
+  is drawn once per page, however often it is used, on a surface the size of
+  what it covers (R's Cairo device takes a surface the size of the page for
+  each group). Transformed groups are drawn from that surface, so on image
+  output, as in R's Cairo device, a group scaled up looks like a scaled up
+  image. On vector output a group stays vector drawing, except on PDF, where
+  a group with an operator PDF lacks (all but `"over"` and the blend modes) is
+  drawn in pixels once, at Cairo's fallback resolution of 300 dpi (at most
+  4096 x 4096 pixels), instead of Cairo's fallback image for each shape. PS
+  and EPS can not composite; there Cairo draws fallback images, as in R's
+  Cairo device.
+- SVG renderers: a group is a `<g>` in `<defs>` that `<use>` elements draw
+  with a `transform` (with unique IDs in the portable renderers). The blend
+  modes (`"multiply"` to `"exclusion"`) are a CSS `mix-blend-mode` of each
+  source shape in an isolated group, and `"add"` is `mix-blend-mode:
+  plus-lighter` (current browsers; librsvg draws it as `"over"`). The
+  Porter-Duff operators SVG lacks fall back as in 'svglite': `"clear"` draws
+  nothing (the destination if the source draws nothing), `"source"` only the
+  source, `"dest"` only the destination, `"dest.over"` the source below the
+  destination, and the others (`"in"`, `"out"`, `"atop"`, `"dest.in"`,
+  `"dest.out"`, `"dest.atop"`, `"xor"`, `"saturate"`) draw the source over the
+  destination. These fallbacks are exact for a source of one shape.
+- TikZ: groups are drawn where they are used, in a scope that transforms the
+  canvas; operators fall back as in SVG, blend modes and `"add"` included.
+
+In `"json"` output, a group used has a draw call of type `"group"`, with its
+`"clip_id"`, the index of the group in the page's `"groups"` array (written
+only when the page uses groups) and its `"transform"`, an affine
+transformation `[xx, yx, xy, yy, x0, y0]` (as in Cairo and SVG's `matrix()`:
+a point (x, y) is drawn at (xx x + xy y + x0, yx x + yy y + y0)), and a
+`"mask"` if it is masked. Each group has its `"id"` (that index), its `"op"`
+(the operator's name in R, for example `"over"`, `"dest.out"` or
+`"color.dodge"`), its `"source"` and, if it has one, its `"destination"`,
+each what R drew for it like a page: `"clips"`, `"draw_calls"` and, if those
+use them, its own `"patterns"`, `"masks"` and `"groups"`, in page coordinates.
+
+### Stroking and filling paths
+
+A path made of the outlines of several shapes can be stroked, filled or both
+(`grid::grid.stroke()`, `grid::grid.fill()` and `grid::grid.fillStroke()`,
+with `grid::as.path()` for the fill rule, R >= 4.2). As in R's Cairo-based
+devices, the shapes add their outlines to one path as for clipping paths
+(lines add to it too, open), which is drawn with the graphical parameters of
+the path, not those of its shapes. Text does not add to the path yet. The SVG
+renderers write a `<path>`, the Cairo renderers draw it as R's Cairo device,
+and TikZ uses `\draw`.
+
+In `"json"` output, such a path is a draw call of type `"stroke_fill"`, with
+its `"clip_id"`, `"fill"` (and `"pattern"`), `"line"` and a `"path"` with
+the fill `"rule"` and the `"outlines"`, as for clipping paths. A stroked path
+has a transparent fill (`"#00000000"`), a filled one a transparent line color.
 
 ### Web fonts
 

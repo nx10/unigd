@@ -115,3 +115,19 @@ unigd_test_release_mask_ <- function(devnum, ref) {
 unigd_test_set_mask_ <- function(devnum, mask, ref) {
   .Call(`_unigd_unigd_test_set_mask_`, devnum, mask, ref)
 }
+
+unigd_test_release_group_ <- function(devnum, ref) {
+  invisible(.Call(`_unigd_unigd_test_release_group_`, devnum, ref))
+}
+
+unigd_test_define_group_ <- function(devnum, source, op, destination) {
+  .Call(`_unigd_unigd_test_define_group_`, devnum, source, op, destination)
+}
+
+unigd_test_stroke_ <- function(devnum, path) {
+  invisible(.Call(`_unigd_unigd_test_stroke_`, devnum, path))
+}
+
+unigd_test_set_pattern_ <- function(devnum, pattern) {
+  .Call(`_unigd_unigd_test_set_pattern_`, devnum, pattern)
+}

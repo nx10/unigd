@@ -555,3 +555,62 @@ struct chain_task
   }
   return gdd->dev->setMask(mask, ref, gdd->dev);
 }
+
+// Calls the releaseGroup callback of device `devnum` (R has no R level
+// function for it; grid only releases all groups).
+[[cpp11::register]] void unigd_test_release_group_(int devnum, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  gdd->dev->releaseGroup(ref, gdd->dev);
+}
+
+// Calls the defineGroup callback of device `devnum` directly, past the
+// graphics engine's check for a path being recorded.
+[[cpp11::register]] SEXP unigd_test_define_group_(int devnum, SEXP source, int op,
+                                                  SEXP destination)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->defineGroup(source, op, destination, gdd->dev);
+}
+
+// Calls the stroke callback of device `devnum` directly (with the current
+// graphics context of grid's default gpar), past the graphics engine's check
+// for a path being recorded.
+[[cpp11::register]] void unigd_test_stroke_(int devnum, SEXP path)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  R_GE_gcontext gc{};
+  gc.col = R_RGB(0, 0, 0);
+  gc.fill = R_TRANWHITE;
+  gc.lwd = 1;
+  gc.lty = 0;
+  gc.lend = GE_ROUND_CAP;
+  gc.ljoin = GE_ROUND_JOIN;
+  gc.lmitre = 10;
+  gc.patternFill = R_NilValue;
+  gdd->dev->stroke(path, &gc, gdd->dev);
+}
+
+// Calls the setPattern callback of device `devnum` directly, past the
+// graphics engine, which ignores patterns while a path is recorded.
+[[cpp11::register]] SEXP unigd_test_set_pattern_(int devnum, SEXP pattern)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->setPattern(pattern, gdd->dev);
+}
