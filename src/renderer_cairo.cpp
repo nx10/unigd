@@ -25,6 +25,8 @@ constexpr double MATH_PI{3.14159265358979323846};
 
 // Cairo image surfaces are limited to 32767 px per side.
 constexpr int max_image_side = 32767;
+// Pixels of a mask drawn in pixels on vector output.
+constexpr double max_mask_pixels = 4096.0 * 4096.0;
 
 inline void set_color(cairo_t* cr, color_t col)
 {
@@ -201,6 +203,355 @@ void RendererCairo::create_patterns(const DrawStream& t_dcs)
   }
 }
 
+// Alpha of a luminance mask: the luminance of its premultiplied colour (as in
+// SVG, with the coefficients of feColorMatrix luminanceToAlpha).
+static cairo_surface_t* luminance_to_alpha(cairo_surface_t* t_argb)
+{
+  cairo_surface_flush(t_argb);
+  const int w = cairo_image_surface_get_width(t_argb);
+  const int h = cairo_image_surface_get_height(t_argb);
+  cairo_surface_t* a8 = cairo_image_surface_create(CAIRO_FORMAT_A8, w, h);
+  if (cairo_surface_status(a8) != CAIRO_STATUS_SUCCESS)
+  {
+    return a8;
+  }
+  cairo_surface_flush(a8);
+  const unsigned char* src = cairo_image_surface_get_data(t_argb);
+  unsigned char* dst = cairo_image_surface_get_data(a8);
+  const int src_stride = cairo_image_surface_get_stride(t_argb);
+  const int dst_stride = cairo_image_surface_get_stride(a8);
+  for (int y = 0; y < h; ++y)
+  {
+    const auto* row =
+        reinterpret_cast<const uint32_t*>(src + std::ptrdiff_t{src_stride} * y);
+    unsigned char* out = dst + std::ptrdiff_t{dst_stride} * y;
+    for (int x = 0; x < w; ++x)
+    {
+      const uint32_t px = row[x];
+      const double l = 0.2125 * ((px >> 16) & 0xFF) + 0.7154 * ((px >> 8) & 0xFF) +
+                       0.0721 * (px & 0xFF);
+      out[x] = static_cast<unsigned char>(std::min(std::lround(l), 255L));
+    }
+  }
+  cairo_surface_mark_dirty(a8);
+  return a8;
+}
+
+// A box (page coordinates) that holds what the draw calls of a page draw,
+// within their clip rectangles: their geometry, widened by strokes (mitres
+// and square caps included) and text by its width and size in any direction.
+class content_box : public draw_call_visitor
+{
+ public:
+  explicit content_box(const Page& t_page) : m_page(t_page)
+  {
+    for_each_draw_call(t_page.dcs, [&](const DrawCall& t_dc) { t_dc.visit(this); });
+  }
+
+  // x0, y0, x1, y1; x1 < x0 if nothing is drawn.
+  double box[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+
+  void visit(const Rect* t_dc) override
+  {
+    const auto& r = t_dc->rect;
+    add(t_dc, r.x, r.y, r.x + r.width, r.y + r.height, pad(t_dc->line));
+  }
+
+  void visit(const Circle* t_dc) override
+  {
+    const double r = std::max(t_dc->radius, 0.5);
+    add(t_dc, t_dc->pos.x - r, t_dc->pos.y - r, t_dc->pos.x + r, t_dc->pos.y + r,
+        pad(t_dc->line));
+  }
+
+  void visit(const Line* t_dc) override
+  {
+    add(t_dc, std::min(t_dc->orig.x, t_dc->dest.x), std::min(t_dc->orig.y, t_dc->dest.y),
+        std::max(t_dc->orig.x, t_dc->dest.x), std::max(t_dc->orig.y, t_dc->dest.y),
+        pad(t_dc->line));
+  }
+
+  void visit(const Polyline* t_dc) override { points(t_dc, t_dc->points, t_dc->line); }
+
+  void visit(const Polygon* t_dc) override { points(t_dc, t_dc->points, t_dc->line); }
+
+  void visit(const Path* t_dc) override { points(t_dc, t_dc->points, t_dc->line); }
+
+  void visit(const Text* t_dc) override
+  {
+    const double r = std::fabs(t_dc->text.txtwidth_px) + t_dc->text.fontsize;
+    add(t_dc, t_dc->pos.x - r, t_dc->pos.y - r, t_dc->pos.x + r, t_dc->pos.y + r, 1);
+  }
+
+  void visit(const Raster* t_dc) override
+  {
+    // Rotated about its bottom left corner.
+    const auto& r = t_dc->rect;
+    const double a = -t_dc->rot * MATH_PI / 180;
+    const double c = std::cos(a);
+    const double s = std::sin(a);
+    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+    for (const double u : {0.0, r.width})
+    {
+      for (const double v : {0.0, -r.height})
+      {
+        const double x = r.x + u * c - v * s;
+        const double y = r.y + r.height + u * s + v * c;
+        b[0] = std::min(b[0], x);
+        b[1] = std::min(b[1], y);
+        b[2] = std::max(b[2], x);
+        b[3] = std::max(b[3], y);
+      }
+    }
+    add(t_dc, b[0], b[1], b[2], b[3], 1);
+  }
+
+ private:
+  const Page& m_page;
+
+  static double pad(const LineInfo& t_line)
+  {
+    const double lwd = std::max(t_line.lwd, 0.01) / 96.0 * 72;
+    return lwd / 2 * std::max(t_line.lmitre, 1.5) + 1;
+  }
+
+  void points(const DrawCall* t_dc, span<gvertex<double>> t_points,
+              const LineInfo& t_line)
+  {
+    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+    for (const auto& p : t_points)
+    {
+      b[0] = std::min(b[0], p.x);
+      b[1] = std::min(b[1], p.y);
+      b[2] = std::max(b[2], p.x);
+      b[3] = std::max(b[3], p.y);
+    }
+    add(t_dc, b[0], b[1], b[2], b[3], pad(t_line));
+  }
+
+  void add(const DrawCall* t_dc, double t_x0, double t_y0, double t_x1, double t_y1,
+           double t_pad)
+  {
+    double x0 = t_x0 - t_pad;
+    double y0 = t_y0 - t_pad;
+    double x1 = t_x1 + t_pad;
+    double y1 = t_y1 + t_pad;
+    for (const auto& cp : m_page.cps)
+    {
+      if (cp.id == t_dc->clip_id)
+      {
+        x0 = std::max(x0, cp.rect.x);
+        y0 = std::max(y0, cp.rect.y);
+        x1 = std::min(x1, cp.rect.x + cp.rect.width);
+        y1 = std::min(y1, cp.rect.y + cp.rect.height);
+        break;
+      }
+    }
+    if (!(x1 > x0) || !(y1 > y0))
+    {
+      return;
+    }
+    box[0] = std::min(box[0], x0);
+    box[1] = std::min(box[1], y0);
+    box[2] = std::max(box[2], x1);
+    box[3] = std::max(box[3], y1);
+  }
+};
+
+// What a mask draws, as a pattern in page coordinates. Alpha masks stay
+// vector drawing on vector output. On image output, and for luminance masks
+// (which Cairo has no operator for), the content is drawn in pixels, at the
+// output's resolution (Cairo's fallback resolution on vector output), on a
+// surface the size of the box it covers.
+RendererCairo::MaskPattern RendererCairo::create_mask(const Mask& t_mask)
+{
+  MaskPattern r{nullptr, 0, 0, 0, 0};
+  if (!t_mask.content)
+  {
+    return r;
+  }
+  const Page& content = *t_mask.content;
+  const content_box cover(content);
+  r.x0 = std::max(cover.box[0], 0.0);
+  r.y0 = std::max(cover.box[1], 0.0);
+  r.x1 = std::min(cover.box[2], content.size.x);
+  r.y1 = std::min(cover.box[3], content.size.y);
+  if (!(r.x1 > r.x0) || !(r.y1 > r.y0))
+  {
+    // Masks everything out.
+    r.x1 = r.x0;
+    r.pattern = cairo_pattern_create_rgba(0, 0, 0, 0);
+    return r;
+  }
+  cairo_surface_t* target = cairo_get_target(cr);
+  const bool image = cairo_surface_get_type(target) == CAIRO_SURFACE_TYPE_IMAGE;
+  cairo_t* outer = cr;
+  cairo_matrix_t m;
+  if (!image && !t_mask.luminance)
+  {
+    const cairo_rectangle_t ext{0, 0, content.size.x * m_scale, content.size.y * m_scale};
+    cairo_surface_t* rec =
+        cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, &ext);
+    cr = cairo_create(rec);
+    cairo_scale(cr, m_scale, m_scale);
+    render_page(&content);
+    cairo_destroy(cr);
+    cr = outer;
+    r.pattern = cairo_pattern_create_for_surface(rec);
+    cairo_surface_destroy(rec);
+    cairo_matrix_init_scale(&m, m_scale, m_scale);
+    cairo_pattern_set_matrix(r.pattern, &m);
+    return r;
+  }
+  // Pixels per page unit. On vector output at most max_mask_pixels, so large
+  // pages do not take gigabytes.
+  double ppu = m_scale;
+  if (!image)
+  {
+    double xppi = 0, yppi = 0;
+    cairo_surface_get_fallback_resolution(target, &xppi, &yppi);
+    ppu = std::min(ppu * xppi / 72,
+                   std::sqrt(max_mask_pixels / ((r.x1 - r.x0) * (r.y1 - r.y0))));
+  }
+  ppu = std::min(ppu, (max_image_side - 2) / std::max(r.x1 - r.x0, r.y1 - r.y0));
+  const double x0 = std::floor(r.x0 * ppu);
+  const double y0 = std::floor(r.y0 * ppu);
+  cairo_surface_t* img =
+      cairo_image_surface_create(t_mask.luminance ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_A8,
+                                 static_cast<int>(std::ceil(r.x1 * ppu) - x0),
+                                 static_cast<int>(std::ceil(r.y1 * ppu) - y0));
+  cr = cairo_create(img);
+  cairo_translate(cr, -x0, -y0);
+  cairo_scale(cr, ppu, ppu);
+  render_page(&content);
+  cairo_destroy(cr);
+  cr = outer;
+  if (t_mask.luminance)
+  {
+    cairo_surface_t* a8 = luminance_to_alpha(img);
+    cairo_surface_destroy(img);
+    img = a8;
+  }
+  r.pattern = cairo_pattern_create_for_surface(img);
+  cairo_surface_destroy(img);
+  cairo_matrix_init(&m, ppu, 0, 0, ppu, -x0, -y0);
+  cairo_pattern_set_matrix(r.pattern, &m);
+  if (cairo_pattern_status(r.pattern) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_pattern_destroy(r.pattern);
+    r.pattern = nullptr;
+  }
+  return r;
+}
+
+void RendererCairo::create_masks(const DrawStream& t_dcs)
+{
+  for (const auto& mask : t_dcs.masks())
+  {
+    if (m_masks.count(mask.get()) == 0)
+    {
+      m_masks[mask.get()] = create_mask(*mask);
+    }
+  }
+}
+
+// The device box of the user box t_x0, t_y0, t_x1, t_y1 under t_m.
+static void device_box(const cairo_matrix_t& t_m, double t_x0, double t_y0, double t_x1,
+                       double t_y1, double* t_box)
+{
+  const double xs[4] = {t_x0, t_x1, t_x1, t_x0};
+  const double ys[4] = {t_y0, t_y0, t_y1, t_y1};
+  for (int i = 0; i < 4; ++i)
+  {
+    double x = xs[i];
+    double y = ys[i];
+    cairo_matrix_transform_point(&t_m, &x, &y);
+    t_box[0] = i == 0 ? x : std::min(t_box[0], x);
+    t_box[1] = i == 0 ? y : std::min(t_box[1], y);
+    t_box[2] = i == 0 ? x : std::max(t_box[2], x);
+    t_box[3] = i == 0 ? y : std::max(t_box[3], y);
+  }
+}
+
+bool RendererCairo::begin_mask(double t_x0, double t_y0, double t_x1, double t_y1)
+{
+  cairo_matrix_t ctm;
+  cairo_get_matrix(cr, &ctm);
+  double a[4];
+  double b[4];
+  device_box(ctm, t_x0, t_y0, t_x1, t_y1, a);
+  device_box(m_page_matrix, m_mask->x0, m_mask->y0, m_mask->x1, m_mask->y1, b);
+  // In whole device units, with a margin for antialiasing, so the clip does
+  // not cut into what is drawn.
+  const double x0 = std::floor(std::max(a[0], b[0])) - 1;
+  const double y0 = std::floor(std::max(a[1], b[1])) - 1;
+  const double x1 = std::ceil(std::min(a[2], b[2])) + 1;
+  const double y1 = std::ceil(std::min(a[3], b[3])) + 1;
+  if (!(x1 - x0 > 2) || !(y1 - y0 > 2))
+  {
+    return false;
+  }
+  cairo_save(cr);
+  cairo_identity_matrix(cr);
+  cairo_new_path(cr);
+  cairo_rectangle(cr, x0, y0, x1 - x0, y1 - y0);
+  cairo_clip(cr);
+  cairo_set_matrix(cr, &ctm);
+  cairo_push_group(cr);
+  return true;
+}
+
+void RendererCairo::end_mask()
+{
+  cairo_pop_group_to_source(cr);
+  cairo_set_matrix(cr, &m_page_matrix);
+  cairo_mask(cr, m_mask->pattern);
+  cairo_restore(cr);
+}
+
+// As R's Cairo device, each fill and each stroke of a masked shape is drawn
+// in a group that is painted through the mask.
+void RendererCairo::fill()
+{
+  if (m_mask == nullptr)
+  {
+    cairo_fill_preserve(cr);
+    return;
+  }
+  double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  cairo_fill_extents(cr, &x0, &y0, &x1, &y1);
+  cairo_path_t* path = cairo_copy_path(cr);
+  if (begin_mask(x0, y0, x1, y1))
+  {
+    cairo_append_path(cr, path);
+    cairo_fill(cr);
+    end_mask();
+  }
+  cairo_new_path(cr);
+  cairo_append_path(cr, path);
+  cairo_path_destroy(path);
+}
+
+void RendererCairo::stroke()
+{
+  if (m_mask == nullptr)
+  {
+    cairo_stroke(cr);
+    return;
+  }
+  double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  cairo_stroke_extents(cr, &x0, &y0, &x1, &y1);
+  cairo_path_t* path = cairo_copy_path(cr);
+  if (begin_mask(x0, y0, x1, y1))
+  {
+    cairo_append_path(cr, path);
+    cairo_stroke(cr);
+    end_mask();
+  }
+  cairo_new_path(cr);
+  cairo_path_destroy(path);
+}
+
 bool RendererCairo::set_fill(color_t t_fill, const Pattern* t_pattern)
 {
   if (t_pattern != nullptr)
@@ -224,6 +575,8 @@ bool RendererCairo::set_fill(color_t t_fill, const Pattern* t_pattern)
 void RendererCairo::render_page(const Page* t_page)
 {
   create_patterns(t_page->dcs);
+  create_masks(t_page->dcs);
+  cairo_get_matrix(cr, &m_page_matrix);
 
   if (!color::transparent(t_page->fill))
   {
@@ -252,8 +605,19 @@ void RendererCairo::render_page(const Page* t_page)
 
           last_clip_id = next_clip.id;
         }
+        // A mask that can not be drawn is left out.
+        m_mask = nullptr;
+        if (dc.mask != nullptr)
+        {
+          const auto it = m_masks.find(dc.mask);
+          if (it != m_masks.end() && it->second.pattern != nullptr)
+          {
+            m_mask = &it->second;
+          }
+        }
         dc.visit(this);
       });
+  m_mask = nullptr;
 }
 
 // As R's Cairo device: a clipping path is the outlines of its shapes as one
@@ -308,13 +672,13 @@ void RendererCairo::visit(const Rect* t_rect)
 
   if (set_fill(t_rect->fill, t_rect->pattern))
   {
-    cairo_fill_preserve(cr);
+    fill();
   }
   if (!color::transparent(t_rect->line.col) && t_rect->line.lty != LineInfo::LTY::BLANK)
   {
     set_linetype(cr, t_rect->line);
     set_color(cr, t_rect->line.col);
-    cairo_stroke(cr);
+    stroke();
   }
 }
 
@@ -381,10 +745,36 @@ void RendererCairo::visit(const Text* t_text)
     cairo_rel_move_to(cr, -advance * t_text->hadj, 0);
   }
   set_color(cr, t_text->col);
+  double x = 0;
+  double y = 0;
+  bool masked = false;
+  if (m_mask != nullptr)
+  {
+    // Bounded by the outlines of the glyphs.
+    cairo_get_current_point(cr, &x, &y);
+    for (const auto& p : pieces)
+    {
+      select(p);
+      cairo_text_path(cr, p.str.c_str());
+    }
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    cairo_fill_extents(cr, &x0, &y0, &x1, &y1);
+    masked = begin_mask(x0, y0, x1, y1);
+    if (!masked)
+    {
+      cairo_restore(cr);
+      return;
+    }
+    cairo_move_to(cr, x, y);
+  }
   for (const auto& p : pieces)
   {
     select(p);
     cairo_show_text(cr, p.str.c_str());
+  }
+  if (masked)
+  {
+    end_mask();
   }
 
   cairo_restore(cr);
@@ -398,14 +788,14 @@ void RendererCairo::visit(const Circle* t_circle)
 
   if (set_fill(t_circle->fill, t_circle->pattern))
   {
-    cairo_fill_preserve(cr);
+    fill();
   }
   if (!color::transparent(t_circle->line.col) &&
       t_circle->line.lty != LineInfo::LTY::BLANK)
   {
     set_linetype(cr, t_circle->line);
     set_color(cr, t_circle->line.col);
-    cairo_stroke(cr);
+    stroke();
   }
 }
 
@@ -421,7 +811,7 @@ void RendererCairo::visit(const Line* t_line)
   set_linetype(cr, t_line->line);
   cairo_move_to(cr, t_line->orig.x, t_line->orig.y);
   cairo_line_to(cr, t_line->dest.x, t_line->dest.y);
-  cairo_stroke(cr);
+  stroke();
 }
 
 void RendererCairo::visit(const Polyline* t_polyline)
@@ -446,7 +836,7 @@ void RendererCairo::visit(const Polyline* t_polyline)
       cairo_line_to(cr, it->x, it->y);
     }
   }
-  cairo_stroke(cr);
+  stroke();
 }
 
 void RendererCairo::visit(const Polygon* t_polygon)
@@ -467,14 +857,14 @@ void RendererCairo::visit(const Polygon* t_polygon)
 
   if (set_fill(t_polygon->fill, t_polygon->pattern))
   {
-    cairo_fill_preserve(cr);
+    fill();
   }
   if (!color::transparent(t_polygon->line.col) &&
       t_polygon->line.lty != LineInfo::LTY::BLANK)
   {
     set_linetype(cr, t_polygon->line);
     set_color(cr, t_polygon->line.col);
-    cairo_stroke(cr);
+    stroke();
   }
 }
 
@@ -507,14 +897,14 @@ void RendererCairo::visit(const Path* t_path)
   {
     cairo_set_fill_rule(
         cr, t_path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
-    cairo_fill_preserve(cr);
+    fill();
     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
   }
   if (!color::transparent(t_path->line.col) && t_path->line.lty != LineInfo::LTY::BLANK)
   {
     set_linetype(cr, t_path->line);
     set_color(cr, t_path->line.col);
-    cairo_stroke(cr);
+    stroke();
   }
 }
 
@@ -598,8 +988,23 @@ void RendererCairo::visit(const Raster* t_raster)
 
   cairo_new_path(cr);
   cairo_rectangle(cr, 0, 0, img_w, img_h);
+  const bool masked = m_mask != nullptr && begin_mask(0, 0, img_w, img_h);
+  if (m_mask != nullptr && !masked)
+  {
+    cairo_restore(cr);
+    cairo_surface_destroy(image);
+    return;
+  }
+  if (masked)
+  {
+    cairo_rectangle(cr, 0, 0, img_w, img_h);
+  }
   cairo_clip(cr);
   cairo_paint(cr);
+  if (masked)
+  {
+    end_mask();
+  }
 
   cairo_restore(cr);
   cairo_surface_destroy(image);
@@ -664,6 +1069,14 @@ bool RendererCairo::draw(const Page& t_page, double t_scale)
     }
   }
   m_patterns.clear();
+  for (const auto& entry : m_masks)
+  {
+    if (entry.second.pattern != nullptr)
+    {
+      cairo_pattern_destroy(entry.second.pattern);
+    }
+  }
+  m_masks.clear();
   return ok;
 }
 

@@ -46,10 +46,13 @@ class RendererJSON : public render_target, public draw_call_visitor
   double m_scale;
   // Index of each pattern of the stream being written.
   std::unordered_map<const Pattern*, std::size_t> m_pattern_index;
+  // Index of each mask of the stream being written.
+  std::unordered_map<const Mask*, std::size_t> m_mask_index;
 
   void draw_calls(const Page& t_page, const char* t_indent);
   void outlines(const ClipPath& t_path, const char* t_indent);
   void patterns(const DrawStream& t_dcs, const char* t_indent);
+  void masks(const DrawStream& t_dcs, const char* t_indent);
   void fill(color_t t_fill, const Pattern* t_pattern);
 };
 

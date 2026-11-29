@@ -355,12 +355,14 @@ static bool css_sets(const std::string& t_css, const char* t_name)
 
 // Writes the draw calls of t_page in clip groups. Runs of two or more shapes
 // with the same style become one group that carries the style, and the
-// shapes are visited with *t_grouped set.
-template <typename OpenClip, typename OpenGroup>
+// shapes are visited with *t_grouped set. A masked draw call is masked on
+// its own (as in R's Cairo device), in a group that t_open_mask opens (false
+// if it did not).
+template <typename OpenClip, typename OpenGroup, typename OpenMask>
 static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
                              draw_call_visitor* t_renderer, bool* t_grouped,
                              bool t_portable, OpenClip t_open_clip,
-                             OpenGroup t_open_group)
+                             OpenGroup t_open_group, OpenMask t_open_mask)
 {
   style_reader reader(t_portable);
   clip_id_t last_id = t_page.cps.front().id;
@@ -381,10 +383,10 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
     const DrawCall* next = cursor.next(views[1 - cur]);
     const auto joins = [&](const DrawCall* t_dc)
     {
-      return t_dc != nullptr && t_dc->clip_id == last_id &&
+      return t_dc != nullptr && t_dc->clip_id == last_id && t_dc->mask == nullptr &&
              same_style(reader.read(t_dc), style);
     };
-    if (style.shape && joins(next))
+    if (style.shape && dc->mask == nullptr && joins(next))
     {
       t_open_group(style);
       *t_grouped = true;
@@ -402,7 +404,12 @@ static void write_draw_calls(fmt::memory_buffer& os, const Page& t_page,
     }
     else
     {
+      const bool masked = dc->mask != nullptr && t_open_mask(dc->mask);
       dc->visit(t_renderer);
+      if (masked)
+      {
+        fmt::format_to(std::back_inserter(os), "</g>");
+      }
       os.push_back('\n');
     }
     dc = next;
@@ -525,15 +532,18 @@ static void write_stops(fmt::memory_buffer& os, const Pattern& t_pattern)
   }
 }
 
-// Definitions of the patterns of t_dcs, and of the patterns their tiles
-// use, numbered in t_ids. t_draw(page, clip_prefix) writes the draw calls of
-// a tile. Extends SVG lacks: "reflect" tiles are mirrored in a tile of twice
-// the size, and "none" and "pad" tiles (SVG can not extend edge pixels) are
-// drawn once.
+using pattern_ids = std::unordered_map<const Pattern*, std::size_t>;
+using mask_ids = std::unordered_map<const Mask*, std::size_t>;
+
+// Definitions of the patterns and masks of t_dcs, and of those their tiles
+// and masks use, numbered in t_ids and t_mask_ids. t_draw(page, clip_prefix)
+// writes the draw calls of a tile or mask. Extends SVG lacks: "reflect" tiles
+// are mirrored in a tile of twice the size, and "none" and "pad" tiles (SVG
+// can not extend edge pixels) are drawn once.
 template <typename Draw>
-static void write_pattern_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
-                               std::unordered_map<const Pattern*, std::size_t>* t_ids,
-                               const std::string& t_suffix, Draw t_draw)
+static void write_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
+                       pattern_ids* t_ids, mask_ids* t_mask_ids,
+                       const std::string& t_suffix, Draw t_draw)
 {
   for (const auto& ptr : t_dcs.patterns())
   {
@@ -544,7 +554,7 @@ static void write_pattern_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
     }
     if (p.type == Pattern::TILING && p.content)
     {
-      write_pattern_defs(os, p.content->dcs, t_ids, t_suffix, t_draw);
+      write_defs(os, p.content->dcs, t_ids, t_mask_ids, t_suffix, t_draw);
     }
     const std::size_t n = t_ids->size();
     t_ids->emplace(&p, n);
@@ -644,6 +654,29 @@ static void write_pattern_defs(fmt::memory_buffer& os, const DrawStream& t_dcs,
         std::back_inserter(os), "{}\n",
         p.type == Pattern::LINEAR_GRADIENT ? "</linearGradient>" : "</radialGradient>");
   }
+  // A mask covers the page (the default mask region would cut off strokes
+  // and empty boxes), in the user space of what it masks.
+  for (const auto& ptr : t_dcs.masks())
+  {
+    const Mask& m = *ptr;
+    if (t_mask_ids->count(&m) != 0 || !m.content)
+    {
+      continue;
+    }
+    write_defs(os, m.content->dcs, t_ids, t_mask_ids, t_suffix, t_draw);
+    const std::size_t n = t_mask_ids->size();
+    t_mask_ids->emplace(&m, n);
+    const std::string prefix = fmt::format("m{}", n);
+    write_clip_defs(os, m.content->cps, prefix, t_suffix);
+    fmt::format_to(
+        std::back_inserter(os),
+        R""(<mask id="{}{}" maskUnits="userSpaceOnUse" x="0" y="0" width="{:.2f}" height="{:.2f}" mask-type="{}">)""
+        "\n",
+        prefix, t_suffix, m.content->size.x, m.content->size.y,
+        m.luminance ? "luminance" : "alpha");
+    t_draw(*m.content, prefix);
+    fmt::format_to(std::back_inserter(os), "</mask>\n");
+  }
 }
 
 RendererSVG::RendererSVG(extra_css_ptr t_extra_css)
@@ -655,6 +688,7 @@ void RendererSVG::render(const Page& t_page, double t_scale)
 {
   m_scale = t_scale;
   m_pattern_ids.clear();
+  m_mask_ids.clear();
   this->page(t_page);
 }
 
@@ -707,6 +741,16 @@ void RendererSVG::draw_calls(const Page& t_page, const std::string& t_clip_prefi
           }
         }
         fmt::format_to(std::back_inserter(os), "\" style=\"{}\">\n", css);
+      },
+      [&](const Mask* t_mask)
+      {
+        const auto it = m_mask_ids.find(t_mask);
+        if (it == m_mask_ids.end())
+        {
+          return false;
+        }
+        fmt::format_to(std::back_inserter(os), R""(<g mask="url(#m{})">)"", it->second);
+        return true;
       });
 }
 
@@ -765,9 +809,9 @@ void RendererSVG::page(const Page& t_page)
   fmt::format_to(std::back_inserter(os), "  ]]></style>\n");
 
   write_clip_defs(os, t_page.cps, "", "");
-  write_pattern_defs(os, t_page.dcs, &m_pattern_ids, "",
-                     [&](const Page& t_tile, const std::string& t_prefix)
-                     { draw_calls(t_tile, t_prefix); });
+  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, "",
+             [&](const Page& t_tile, const std::string& t_prefix)
+             { draw_calls(t_tile, t_prefix); });
   fmt::format_to(std::back_inserter(os),
                  "</defs>\n"
                  R""(<rect width="{:.2f}" height="{:.2f}" style="stroke: none;)"",
@@ -1125,6 +1169,7 @@ void RendererSVGPortable::render(const Page& t_page, double t_scale)
   m_unique_id = unigd::uuid::uuid();
   m_scale = t_scale;
   m_pattern_ids.clear();
+  m_mask_ids.clear();
   this->page(t_page);
 }
 
@@ -1167,6 +1212,17 @@ void RendererSVGPortable::draw_calls(const Page& t_page, const std::string& t_cl
                          t_style.rule == 1 ? "nonzero" : "evenodd");
         }
         fmt::format_to(std::back_inserter(os), ">\n");
+      },
+      [&](const Mask* t_mask)
+      {
+        const auto it = m_mask_ids.find(t_mask);
+        if (it == m_mask_ids.end())
+        {
+          return false;
+        }
+        fmt::format_to(std::back_inserter(os), R""(<g mask="url(#m{}-{})">)"", it->second,
+                       m_unique_id);
+        return true;
       });
 }
 
@@ -1190,9 +1246,9 @@ void RendererSVGPortable::page(const Page& t_page)
 
   const std::string suffix = "-" + m_unique_id;
   write_clip_defs(os, t_page.cps, "", suffix);
-  write_pattern_defs(os, t_page.dcs, &m_pattern_ids, suffix,
-                     [&](const Page& t_tile, const std::string& t_prefix)
-                     { draw_calls(t_tile, t_prefix); });
+  write_defs(os, t_page.dcs, &m_pattern_ids, &m_mask_ids, suffix,
+             [&](const Page& t_tile, const std::string& t_prefix)
+             { draw_calls(t_tile, t_prefix); });
   fmt::format_to(std::back_inserter(os), "</defs>\n");
   fmt::format_to(std::back_inserter(os),
                  R""(<rect width="{:.2f}" height="{:.2f}" stroke="none")"", t_page.size.x,

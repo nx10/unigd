@@ -25,8 +25,8 @@ json_gpar <- function(line, fill = NA) {
              linemitre = max(1, line$lmitre))
 }
 
-# Grobs that draw a page (or tile) of the JSON output in a viewport of the
-# page's size. A pattern fill is set on a viewport of that size, so grid
+# Grobs that draw a page (or tile, or mask) of the JSON output in a viewport
+# of the page's size. A pattern fill is set on a viewport of that size, so grid
 # resolves it in page coordinates.
 json_grobs <- function(page, W, H) {
   u <- function(v) grid::unit(v, "bigpts")
@@ -109,6 +109,13 @@ json_grobs <- function(page, W, H) {
     # sets it again.
     if (!is.null(dc$pattern)) {
       vps <- list(frame(gp = grid::gpar(fill = pattern_of(page$patterns[[dc$pattern + 1]]))))
+    }
+    # The mask first, so its content is not clipped; the viewports inside
+    # inherit it.
+    if (!is.null(dc$mask)) {
+      m <- page$masks[[dc$mask + 1]]
+      mask <- grid::as.mask(grid::gTree(children = json_grobs(m, W, H)), m$type)
+      vps <- c(list(frame(mask = mask)), vps)
     }
     c <- clip_of(dc$clip_id)
     if (!is.null(c$path)) {

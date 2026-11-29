@@ -767,20 +767,153 @@ visual_cases <- list(
   }, known = list(tikz = "patterns: not filled"),
   desc = "A clipping path inside a pattern tile, and a pattern clipped by a path."),
 
-  # ---- Engine features (not implemented in unigd yet) -------------------
+  # ---- Masks ------------------------------------------------------------
 
-  vcase("eng_mask", "engine", function() {
+  vcase("eng_mask", "masks", function() {
     grid::grid.newpage()
-    m <- grid::rectGrob(gp = grid::gpar(
-      fill = grid::linearGradient(c("black", "transparent")), col = NA))
-    grid::pushViewport(grid::viewport(mask = grid::circleGrob(r = 0.35,
-                                      gp = grid::gpar(fill = "black"))))
-    grid::grid.rect(gp = grid::gpar(fill = "darkred"))
+    m <- grid::gTree(children = grid::gList(
+      grid::circleGrob(0.35, 0.5, r = 0.3, gp = grid::gpar(fill = "black", col = NA)),
+      grid::rectGrob(0.78, 0.5, 0.3, 0.8, gp = grid::gpar(fill = "#00000080", col = NA))))
+    grid::pushViewport(grid::viewport(mask = m))
+    grid::grid.rect(gp = grid::gpar(fill = "darkred", col = NA))
+    grid::grid.lines(c(0, 1), c(0, 1), gp = grid::gpar(lwd = 8, col = "white"))
     grid::popViewport()
-    grid::pushViewport(grid::viewport(x = 0.85, width = 0.25, mask = m))
-    grid::grid.rect(gp = grid::gpar(fill = "navy"))
+    grid::grid.circle(0.92, 0.1, r = 0.05, gp = grid::gpar(fill = "navy"))
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "Alpha mask: a circle and a half transparent band."),
+
+  vcase("eng_mask_luminance", "masks", function() {
+    grid::grid.newpage()
+    m <- grid::gTree(children = grid::gList(
+      grid::rectGrob(gp = grid::gpar(fill = "black", col = NA)),
+      grid::circleGrob(0.3, 0.5, r = 0.3, gp = grid::gpar(fill = "white", col = NA)),
+      grid::rectGrob(0.75, 0.5, 0.35, 0.7, gp = grid::gpar(fill = "grey50", col = NA)),
+      grid::rectGrob(0.75, 0.5, 0.15, 0.3, gp = grid::gpar(fill = "#FFFFFF80", col = NA))))
+    grid::pushViewport(grid::viewport(mask = grid::as.mask(m, "luminance")))
+    grid::grid.rect(gp = grid::gpar(fill = "steelblue", col = NA))
+    grid::grid.rect(width = 0.9, height = 0.9, gp = grid::gpar(fill = NA, lwd = 4))
     grid::popViewport()
-  }, expect = "unsupported", desc = "Alpha masks (circle and gradient)."),
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "Luminance mask: white, grey and half transparent white on black."),
+
+  vcase("eng_mask_shapes", "masks", function() {
+    grid::grid.newpage()
+    band <- grid::rectGrob(height = 0.5, gp = grid::gpar(fill = "black", col = NA))
+    grid::pushViewport(grid::viewport(mask = band))
+    grid::grid.rect(0.15, 0.5, 0.2, 0.8, gp = grid::gpar(fill = "gold", lwd = 3))
+    grid::grid.circle(0.4, 0.5, r = 0.15, gp = grid::gpar(fill = NA, col = "navy", lwd = 4))
+    grid::grid.polygon(c(0.55, 0.7, 0.625), c(0.1, 0.1, 0.9),
+                       gp = grid::gpar(fill = "seagreen", col = NA))
+    grid::grid.path(c(0.75, 0.95, 0.95, 0.75, 0.8, 0.9, 0.9, 0.8),
+                    c(0.1, 0.1, 0.9, 0.9, 0.3, 0.3, 0.7, 0.7), id = rep(1:2, each = 4),
+                    rule = "evenodd", gp = grid::gpar(fill = "purple", col = NA))
+    grid::grid.lines(c(0.05, 0.95), c(0.05, 0.95), gp = grid::gpar(lwd = 3))
+    grid::grid.raster(checker(), x = 0.5, y = 0.85, width = 0.1, height = 0.25,
+                      interpolate = FALSE)
+    grid::popViewport()
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "Each kind of shape (fill, stroke, polygon, path, line, raster) through a mask."),
+
+  vcase("eng_mask_gradient", "masks", function() {
+    grid::grid.newpage()
+    fade <- grid::rectGrob(gp = grid::gpar(col = NA,
+      fill = grid::linearGradient(c("black", "transparent"))))
+    glow <- grid::circleGrob(r = 0.45, gp = grid::gpar(col = NA,
+      fill = grid::radialGradient(c("white", "black"))))
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.45, mask = fade))
+    grid::grid.rect(gp = grid::gpar(fill = "darkgreen", col = NA))
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.45,
+                                      mask = grid::as.mask(glow, "luminance")))
+    grid::grid.rect(gp = grid::gpar(fill = "purple", col = NA))
+    grid::popViewport()
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "An alpha mask with a linear gradient, a luminance mask with a radial one."),
+
+  vcase("eng_mask_clip", "masks", function() {
+    grid::grid.newpage()
+    fade <- grid::rectGrob(gp = grid::gpar(col = NA, fill = grid::linearGradient(
+      c("black", "transparent"), x1 = 0, y1 = 0.5, x2 = 1, y2 = 0.5)))
+    # A clipping path and a mask on one viewport.
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.45, mask = fade,
+                                      clip = grid::circleGrob(r = 0.4)))
+    grid::grid.rect(gp = grid::gpar(fill = "firebrick", col = NA))
+    grid::popViewport()
+    # A clipped viewport inside a masked one.
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.45, mask = grid::circleGrob(
+      r = 0.45, gp = grid::gpar(fill = "black", col = NA))))
+    grid::pushViewport(grid::viewport(height = 0.5, clip = "on"))
+    grid::grid.rect(height = 2, gp = grid::gpar(fill = "navy", col = NA))
+    grid::popViewport(2)
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "A mask with a clipping path, and a clipped viewport in a masked one."),
+
+  vcase("eng_mask_pattern", "masks", function() {
+    grid::grid.newpage()
+    # A mask inside a tile.
+    tile <- grid::gTree(children = grid::gList(
+      grid::rectGrob(gp = grid::gpar(fill = "navy", col = NA))),
+      vp = grid::viewport(width = grid::unit(24, "bigpts"), height = grid::unit(24, "bigpts"),
+                          mask = grid::circleGrob(r = 0.4, gp = grid::gpar(fill = "black"))))
+    dots <- grid::pattern(tile, width = grid::unit(24, "bigpts"),
+                          height = grid::unit(24, "bigpts"), extend = "repeat")
+    grid::grid.rect(x = 0.25, width = 0.4, height = 0.8, gp = grid::gpar(fill = dots))
+    # A mask drawn with a pattern, masking a gradient.
+    stripe <- grid::pattern(grid::rectGrob(width = grid::unit(6, "bigpts"),
+                                           gp = grid::gpar(fill = "black", col = NA)),
+                            width = grid::unit(12, "bigpts"),
+                            height = grid::unit(12, "bigpts"), extend = "repeat")
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.4, height = 0.8,
+                                      mask = grid::rectGrob(gp = grid::gpar(fill = stripe,
+                                                                            col = NA))))
+    grid::grid.rect(gp = grid::gpar(fill = grid::linearGradient(c("gold", "firebrick")),
+                                    col = NA))
+    grid::popViewport()
+  }, known = list(tikz = "patterns: not filled, masks: drawn unmasked"),
+  desc = "A mask inside a pattern tile, and a mask drawn with a pattern."),
+
+  vcase("eng_mask_nested", "masks", function() {
+    grid::grid.newpage()
+    circle <- grid::circleGrob(r = 0.45, gp = grid::gpar(fill = "black", col = NA))
+    band <- grid::rectGrob(height = 0.4, gp = grid::gpar(fill = "black", col = NA))
+    grid::pushViewport(grid::viewport(x = 0.25, width = 0.45, mask = circle))
+    grid::grid.rect(gp = grid::gpar(fill = "grey80", col = NA))
+    # A mask set in a masked viewport is drawn through the outer mask.
+    grid::pushViewport(grid::viewport(mask = band))
+    grid::grid.rect(gp = grid::gpar(fill = "darkorange", col = NA))
+    grid::pushViewport(grid::viewport(width = 0.3, height = 0.3, mask = "none"))
+    grid::grid.rect(gp = grid::gpar(fill = "black", col = NA))
+    grid::popViewport()
+    # The band again, by reference.
+    grid::grid.rect(width = 0.15, gp = grid::gpar(fill = "navy", col = NA))
+    grid::popViewport(2)
+    # A mask whose content is masked.
+    m <- grid::gTree(children = grid::gList(circle), vp = grid::viewport(mask = band))
+    grid::pushViewport(grid::viewport(x = 0.75, width = 0.45, mask = m))
+    grid::grid.rect(gp = grid::gpar(fill = "seagreen", col = NA))
+    grid::popViewport()
+  }, known = list(tikz = "masks: drawn unmasked"),
+  desc = "Nested viewports with masks, mask = \"none\", and a mask with a mask inside."),
+
+  vcase("eng_mask_ggplot", "masks", function() {
+    if (!requireNamespace("ggplot2", quietly = TRUE)) {
+      grid::grid.newpage()
+      grid::grid.text("ggplot2 not installed")
+      return(invisible())
+    }
+    df <- data.frame(x = c("a", "b", "c"), y = c(3, 5, 2))
+    hatch <- grid::pattern(grid::rectGrob(width = grid::unit(4, "bigpts"),
+                                          gp = grid::gpar(fill = "navy", col = NA)),
+                           width = grid::unit(8, "bigpts"),
+                           height = grid::unit(8, "bigpts"), extend = "repeat")
+    # ggplot2 draws a pattern with alpha through an alpha mask in its tile.
+    print(ggplot2::ggplot(df, ggplot2::aes(x, y)) +
+            ggplot2::geom_col(fill = hatch, alpha = 0.4) +
+            ggplot2::theme_minimal())
+  }, known = list(tikz = "patterns: not filled"),
+  desc = "ggplot2 bars with a pattern fill and alpha (a mask in the tile)."),
+
+  # ---- Engine features (not implemented in unigd yet) -------------------
 
   vcase("eng_group", "engine", function() {
     grid::grid.newpage()

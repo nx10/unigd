@@ -45,12 +45,36 @@ class RendererCairo : public draw_call_visitor
   // Device units per point.
   double m_scale{1};
 
+  // A mask as a Cairo pattern in page coordinates (null if it can not be
+  // drawn), and the box its content covers.
+  struct MaskPattern
+  {
+    cairo_pattern_t* pattern;
+    double x0, y0, x1, y1;
+  };
+
+  std::unordered_map<const Mask*, MaskPattern> m_masks;
+  // The mask of the draw call being drawn (null if none), and the matrix of
+  // its page.
+  const MaskPattern* m_mask{nullptr};
+  cairo_matrix_t m_page_matrix{};
+
   // Sets t_clip as the clip region (within the current one).
   void clip(const Clip& t_clip);
   void create_patterns(const DrawStream& t_dcs);
   cairo_pattern_t* create_pattern(const Pattern& t_pattern);
+  void create_masks(const DrawStream& t_dcs);
+  MaskPattern create_mask(const Mask& t_mask);
   // Sets the source a shape is filled with, false if it is not filled.
   bool set_fill(color_t t_fill, const Pattern* t_pattern);
+  // Fill (keeps the path) and stroke of the current path, through m_mask.
+  void fill();
+  void stroke();
+  // Draws what follows into a group, masked by m_mask in end_mask(). The
+  // group is bounded by the box (user coordinates) of what is drawn and the
+  // mask's content; false (and nothing to end) if those do not meet.
+  bool begin_mask(double t_x0, double t_y0, double t_x1, double t_y1);
+  void end_mask();
 };
 
 class RendererCairoPng : public render_target, public RendererCairo

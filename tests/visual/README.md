@@ -8,7 +8,7 @@ package build (`.Rbuildignore`), so CRAN never runs it.
 
 1. **Cases** (`cases.R`): small deterministic plots, one feature each (line
    types, fill rules, text rotation, rasters, clipping, ...). Cases that use
-   graphics engine features unigd does not implement yet (masks, groups,
+   graphics engine features unigd does not implement yet (groups and
    glyphs) are marked `expect = "unsupported"`; their
    status is reported, never counted as a failure. `known` tags a case with
    known bugs per renderer so the report can tell expected from new failures.
