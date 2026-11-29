@@ -45,6 +45,8 @@ class RendererCairo : public draw_call_visitor
   // Device units per point.
   double m_scale{1};
 
+  // Sets t_clip as the clip region (within the current one).
+  void clip(const Clip& t_clip);
   void create_patterns(const DrawStream& t_dcs);
   cairo_pattern_t* create_pattern(const Pattern& t_pattern);
   // Sets the source a shape is filled with, false if it is not filled.

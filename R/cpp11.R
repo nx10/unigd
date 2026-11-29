@@ -99,3 +99,7 @@ unigd_test_api_revision_ <- function() {
 unigd_test_release_pattern_ <- function(devnum, ref) {
   invisible(.Call(`_unigd_unigd_test_release_pattern_`, devnum, ref))
 }
+
+unigd_test_release_clip_path_ <- function(devnum, ref) {
+  invisible(.Call(`_unigd_unigd_test_release_clip_path_`, devnum, ref))
+}

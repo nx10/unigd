@@ -234,10 +234,7 @@ void RendererCairo::render_page(const Page* t_page)
   }
 
   const auto& first_clip = t_page->cps.front();
-  cairo_new_path(cr);
-  cairo_rectangle(cr, first_clip.rect.x, first_clip.rect.y, first_clip.rect.width,
-                  first_clip.rect.height);
-  cairo_clip(cr);
+  clip(first_clip);
   auto last_clip_id = first_clip.id;
   for_each_draw_call(
       t_page->dcs,
@@ -251,15 +248,55 @@ void RendererCairo::render_page(const Page* t_page)
 
           cairo_reset_clip(
               cr);  // todo: cairo docs discourages this (but R grDevices does it)
-          cairo_new_path(cr);
-          cairo_rectangle(cr, next_clip.rect.x, next_clip.rect.y, next_clip.rect.width,
-                          next_clip.rect.height);
-          cairo_clip(cr);
+          clip(next_clip);
 
           last_clip_id = next_clip.id;
         }
         dc.visit(this);
       });
+}
+
+// As R's Cairo device: a clipping path is the outlines of its shapes as one
+// path, filled with its rule.
+void RendererCairo::clip(const Clip& t_clip)
+{
+  cairo_new_path(cr);
+  if (!t_clip.path)
+  {
+    cairo_rectangle(cr, t_clip.rect.x, t_clip.rect.y, t_clip.rect.width,
+                    t_clip.rect.height);
+    cairo_clip(cr);
+    return;
+  }
+  for_each_outline(
+      *t_clip.path,
+      [&](gvertex<double> t_c, double t_r)
+      {
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, t_c.x, t_c.y, t_r > 0.5 ? t_r : 0.5, 0.0, 2 * MATH_PI);
+      },
+      [&](span<gvertex<double>> t_points, bool t_closed)
+      {
+        for (std::size_t i = 0; i < t_points.size(); ++i)
+        {
+          if (i == 0)
+          {
+            cairo_move_to(cr, t_points[i].x, t_points[i].y);
+          }
+          else
+          {
+            cairo_line_to(cr, t_points[i].x, t_points[i].y);
+          }
+        }
+        if (t_closed && !t_points.empty())
+        {
+          cairo_close_path(cr);
+        }
+      });
+  cairo_set_fill_rule(
+      cr, t_clip.path->winding ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
+  cairo_clip(cr);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
 }
 
 void RendererCairo::visit(const Rect* t_rect)

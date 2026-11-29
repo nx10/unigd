@@ -286,7 +286,7 @@ bool unigd_device::replay_in_progress()
 
 bool unigd_device::drawing_in_progress()
 {
-  if (m_in_mode || m_tile != nullptr)
+  if (m_in_mode || m_tile != nullptr || m_recording_clip)
   {
     return true;
   }
@@ -909,8 +909,9 @@ void unigd_device::dev_deactivate(pDevDesc dd)
 void unigd_device::dev_mode(int mode, pDevDesc dd)
 {
   m_in_mode = (mode == 1);
-  // Drawing of a tile stays in its buffer until the tile is complete.
-  if (m_target.is_void() || mode == 1 || m_tile != nullptr)
+  // Drawing of a tile or clipping path stays in its buffer until it is
+  // complete.
+  if (m_target.is_void() || mode == 1 || m_tile != nullptr || m_recording_clip)
   {
     return;
   }
@@ -955,6 +956,7 @@ void unigd_device::dev_close(pDevDesc dd)
   // cleanup r session data
   m_history.clear();
   m_patterns.clear();
+  m_clip_paths.clear();
 }
 
 void unigd_device::dev_onExit(pDevDesc dd)
@@ -1037,6 +1039,11 @@ double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
 {
+  // Clipping inside a clipping path is not honoured (as in grid).
+  if (m_recording_clip)
+  {
+    return;
+  }
   if (m_tile != nullptr)
   {
     if (!m_dc_buffer.empty())
@@ -1151,10 +1158,13 @@ inline color_t gc_fill(pGEcontext gc)
   return gc->fill;
 }
 
+// Line of the outlines of a clipping path: only their geometry counts.
+static const renderers::LineInfo outline_line = renderers::DrawState{}.line;
+
 void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
                             pDevDesc dd)
 {
-  if (discarding())
+  if (discarding() || m_recording_clip)
   {
     return;
   }
@@ -1172,7 +1182,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   {
     width = str_width(s, font, gc->ps * gc->cex, runs);
   }
-  if (discarding())
+  if (discarding() || m_recording_clip)
   {
     return;
   }
@@ -1197,6 +1207,14 @@ void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEconte
   {
     return;
   }
+  if (m_recording_clip)
+  {
+    // The corners in the order R's Cairo device adds them to a path.
+    const double x[4] = {x0, x1, x1, x0};
+    const double y[4] = {y0, y0, y1, y1};
+    m_dc_buffer.polygon(outline_line, 0, nullptr, 4, x, y);
+    return;
+  }
   m_dc_buffer.rect(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc),
                    normalize_rect(x0, y0, x1, y1));
 }
@@ -1205,6 +1223,11 @@ void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevD
 {
   if (discarding())
   {
+    return;
+  }
+  if (m_recording_clip)
+  {
+    m_dc_buffer.circle(outline_line, 0, nullptr, {x, y}, r);
     return;
   }
   m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), {x, y}, r);
@@ -1216,6 +1239,11 @@ void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevD
   {
     return;
   }
+  if (m_recording_clip)
+  {
+    m_dc_buffer.polygon(outline_line, 0, nullptr, n, x, y);
+    return;
+  }
   m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), n, x, y);
 }
 
@@ -1225,7 +1253,7 @@ void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDev
   {
     return;
   }
-  m_dc_buffer.polyline(gc_lineinfo(gc), n, x, y);
+  m_dc_buffer.polyline(m_recording_clip ? outline_line : gc_lineinfo(gc), n, x, y);
 }
 
 void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
@@ -1233,6 +1261,11 @@ void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean
 {
   if (discarding())
   {
+    return;
+  }
+  if (m_recording_clip)
+  {
+    m_dc_buffer.path(outline_line, 0, nullptr, npoly, nper, x, y, winding);
     return;
   }
   m_dc_buffer.path(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), npoly, nper, x, y,
@@ -1243,7 +1276,7 @@ void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, doub
                               double width, double height, double rot,
                               Rboolean interpolate, pGEcontext gc, pDevDesc dd)
 {
-  if (discarding())
+  if (discarding() || m_recording_clip)
   {
     return;
   }
@@ -1288,34 +1321,53 @@ static renderers::Pattern::Extend pattern_extend(int t_extend)
   }
 }
 
+class unigd_device::definition_scope
+{
+ public:
+  explicit definition_scope(unigd_device* t_dev)
+      : m_dev(t_dev)
+      , m_outer(std::move(t_dev->m_dc_buffer))
+      , m_outer_tile(t_dev->m_tile)
+      , m_outer_clip(t_dev->m_recording_clip)
+      , m_in_mode(t_dev->m_in_mode)
+      , m_exits(t_dev->m_exits)
+  {
+  }
+
+  // Restores the outer drawing, also if the R code failed, unless
+  // dev_onExit() dropped it since.
+  ~definition_scope()
+  {
+    m_dev->m_tile = m_outer_tile;
+    m_dev->m_recording_clip = m_outer_clip;
+    if (m_dev->m_exits == m_exits)
+    {
+      m_dev->m_dc_buffer = std::move(m_outer);
+      m_dev->m_in_mode = m_in_mode;
+    }
+  }
+
+  definition_scope(const definition_scope&) = delete;
+  definition_scope& operator=(const definition_scope&) = delete;
+
+ private:
+  unigd_device* m_dev;
+  renderers::DrawStream m_outer;
+  renderers::Page* m_outer_tile;
+  bool m_outer_clip;
+  bool m_in_mode;
+  unsigned m_exits;
+};
+
 std::unique_ptr<renderers::Page> unigd_device::record_tile(SEXP t_fun, pDevDesc dd)
 {
   std::unique_ptr<renderers::Page> tile(new renderers::Page(
       0, {std::fabs(dd->right - dd->left), std::fabs(dd->bottom - dd->top)}));
   tile->fill = renderers::color::rgba(255, 255, 255, 0);
 
-  // Restores the drawing of the page (or outer tile), also if the function
-  // fails, unless dev_onExit() dropped it since.
-  struct scope
-  {
-    unigd_device* dev;
-    renderers::DrawStream outer;
-    renderers::Page* outer_tile;
-    bool in_mode;
-    unsigned exits;
-
-    ~scope()
-    {
-      dev->m_tile = outer_tile;
-      if (dev->m_exits == exits)
-      {
-        dev->m_dc_buffer = std::move(outer);
-        dev->m_in_mode = in_mode;
-      }
-    }
-  } restore{this, std::move(m_dc_buffer), m_tile, m_in_mode, m_exits};
-
+  const definition_scope scope(this);
   m_tile = tile.get();
+  m_recording_clip = false;
 
   cpp11::sexp call(cpp11::safe[Rf_lang1](t_fun));
   cpp11::safe[Rf_eval](call, R_GlobalEnv);
@@ -1407,11 +1459,128 @@ void unigd_device::dev_releasePattern(SEXP ref, pDevDesc dd)
   }
 }
 
+// CLIPPING PATHS
+
+// As R's Cairo device (cairoFns.c): a clipping path replaces the clip
+// rectangle (and a clip rectangle the path), R refers to it by an index, and
+// it lives until R releases it.
+
+renderers::clip_path_ptr unigd_device::record_clip_path(SEXP t_path)
+{
+  auto path = std::make_shared<renderers::ClipPath>();
+  path->winding = R_GE_clipPathFillRule(t_path) != R_GE_evenOddRule;
+
+  const definition_scope scope(this);
+  m_recording_clip = true;
+
+  cpp11::sexp call(cpp11::safe[Rf_lang1](t_path));
+  cpp11::safe[Rf_eval](call, R_GlobalEnv);
+  path->outlines = std::move(m_dc_buffer);
+  return path;
+}
+
+void unigd_device::clip_to(const renderers::clip_path_ptr& t_path)
+{
+  if (m_tile != nullptr)
+  {
+    if (!m_dc_buffer.empty())
+    {
+      m_tile->put(std::move(m_dc_buffer));
+    }
+    m_tile->clip(t_path);
+    return;
+  }
+  if (m_target.is_void())
+  {
+    return;
+  }
+  // Buffered calls belong to the previous clip region.
+  if (!m_dc_buffer.empty())
+  {
+    flush_dc_buffer(true);
+  }
+  m_data_store->clip(m_target.get_index(), t_path);
+}
+
+SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
+{
+  // A new path takes the lowest free index.
+  if (ref == R_NilValue)
+  {
+    auto p = record_clip_path(path);
+    std::size_t index = 0;
+    while (index < m_clip_paths.size() && m_clip_paths[index])
+    {
+      ++index;
+    }
+    if (index == m_clip_paths.size())
+    {
+      m_clip_paths.emplace_back();
+    }
+    m_clip_paths[index] = p;
+    clip_to(p);
+    return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+  }
+  if (TYPEOF(ref) != INTSXP || Rf_xlength(ref) < 1 || INTEGER(ref)[0] < 0)
+  {
+    return R_NilValue;
+  }
+  // Reusing a path gives no new reference.
+  const auto index = static_cast<std::size_t>(INTEGER(ref)[0]);
+  if (index < m_clip_paths.size() && m_clip_paths[index])
+  {
+    clip_to(m_clip_paths[index]);
+    return R_NilValue;
+  }
+  // A path that does not exist (any more) is recorded again at its index.
+  auto p = record_clip_path(path);
+  if (index >= m_clip_paths.size())
+  {
+    m_clip_paths.resize(index + 1);
+  }
+  m_clip_paths[index] = p;
+  clip_to(p);
+  cpp11::warning("Attempt to reuse non-existent clipping path");
+  return R_NilValue;
+}
+
+void unigd_device::dev_releaseClipPath(SEXP ref, pDevDesc dd)
+{
+  // NULL releases all clipping paths. Pages keep the paths they clip to.
+  if (ref == R_NilValue)
+  {
+    m_clip_paths.clear();
+    return;
+  }
+  if (TYPEOF(ref) != INTSXP)
+  {
+    return;
+  }
+  for (R_xlen_t i = 0; i < Rf_xlength(ref); ++i)
+  {
+    const int index = INTEGER(ref)[i];
+    if (index < 0)
+    {
+      continue;  // never set
+    }
+    if (static_cast<std::size_t>(index) < m_clip_paths.size() && m_clip_paths[index])
+    {
+      m_clip_paths[index].reset();
+    }
+    else
+    {
+      cpp11::warning("Attempt to release non-existent clipping path");
+    }
+  }
+}
+
 SEXP unigd_device::dev_capabilities(SEXP cap)
 {
   cpp11::writable::list c(generic_dev::dev_capabilities(cap));
   c[R_GE_capability_patterns] = cpp11::writable::integers(
       {R_GE_linearGradientPattern, R_GE_radialGradientPattern, R_GE_tilingPattern});
+  // Either fill rule (R_GE_clipPathFillRule).
+  c[R_GE_capability_clippingPaths] = cpp11::writable::integers({1});
   return c;
 }
 

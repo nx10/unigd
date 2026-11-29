@@ -230,6 +230,8 @@ class unigd_device : public generic_dev<unigd_device>
   void dev_onExit(pDevDesc dd) override;
   SEXP dev_setPattern(SEXP pattern, pDevDesc dd) override;
   void dev_releasePattern(SEXP ref, pDevDesc dd) override;
+  SEXP dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd) override;
+  void dev_releaseClipPath(SEXP ref, pDevDesc dd) override;
   SEXP dev_capabilities(SEXP cap) override;
 
  private:
@@ -419,17 +421,36 @@ class unigd_device : public generic_dev<unigd_device>
   // The content of the tiling pattern being recorded: drawing and clipping go
   // there instead of to the page.
   renderers::Page* m_tile{nullptr};
+  // Clipping paths R has set and not released, by the index R refers to
+  // them with.
+  std::vector<renderers::clip_path_ptr> m_clip_paths;
+  // A clipping path is being recorded: what is drawn goes to its outlines in
+  // m_dc_buffer, clipping is ignored.
+  bool m_recording_clip{false};
   // Calls of dev_onExit(), which cleans up after an error that reached top
-  // level: the drawing a failed tile would restore is dropped as well.
+  // level: the drawing a failed tile or clipping path would restore is
+  // dropped as well.
   unsigned m_exits{0};
 
-  // Draw calls are dropped: no page to draw on and no tile being recorded.
-  bool discarding() const { return m_tile == nullptr && m_target.is_void(); }
+  // Draw calls are dropped: no page to draw on and no tile or clipping path
+  // being recorded.
+  bool discarding() const
+  {
+    return m_tile == nullptr && !m_recording_clip && m_target.is_void();
+  }
+
+  // Sets the drawing of the page (or of an outer definition) aside while R
+  // code draws a definition.
+  class definition_scope;
 
   // The pattern gc fills with, or null.
   const renderers::pattern_ptr& pattern_fill(pGEcontext gc) const;
   // Runs the drawing function of a tiling pattern and returns what it drew.
   std::unique_ptr<renderers::Page> record_tile(SEXP t_fun, pDevDesc dd);
+  // Runs the drawing function of a clipping path and returns the path.
+  renderers::clip_path_ptr record_clip_path(SEXP t_path);
+  // Clips what is drawn next (on the page or tile) to t_path.
+  void clip_to(const renderers::clip_path_ptr& t_path);
 };
 
 }  // namespace unigd

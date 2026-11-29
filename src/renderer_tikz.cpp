@@ -177,6 +177,50 @@ static inline void tex_lineinfo(fmt::memory_buffer& os, const LineInfo& line)
   }
 }
 
+// \clip of a clip rectangle or path. Paths are the outlines of their shapes
+// as one path, as in R's Cairo device; an empty one clips everything.
+static void write_clip(fmt::memory_buffer& os, const Clip& t_clip)
+{
+  if (!t_clip.path)
+  {
+    fmt::format_to(std::back_inserter(os),
+                   R""(\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
+                   "\n",
+                   t_clip.rect.x, t_clip.rect.y, t_clip.rect.x + t_clip.rect.width,
+                   t_clip.rect.y + t_clip.rect.height);
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), R""(\clip{})"",
+                 t_clip.path->winding ? "" : "[even odd rule]");
+  bool empty = true;
+  for_each_outline(
+      *t_clip.path,
+      [&](gvertex<double> t_c, double t_r)
+      {
+        fmt::format_to(std::back_inserter(os), " ({:.2f},{:.2f}) circle ({:.2f})", t_c.x,
+                       t_c.y, t_r > 0.5 ? t_r : 0.5);
+        empty = false;
+      },
+      [&](span<gvertex<double>> t_points, bool t_closed)
+      {
+        for (std::size_t i = 0; i < t_points.size(); ++i)
+        {
+          fmt::format_to(std::back_inserter(os), "{}({:.2f},{:.2f})",
+                         i == 0 ? " " : " -- ", t_points[i].x, t_points[i].y);
+          empty = false;
+        }
+        if (t_closed && !t_points.empty())
+        {
+          fmt::format_to(std::back_inserter(os), " -- cycle");
+        }
+      });
+  if (empty)
+  {
+    fmt::format_to(std::back_inserter(os), " (0,0) rectangle (0,0)");
+  }
+  fmt::format_to(std::back_inserter(os), ";\n");
+}
+
 void RendererTikZ::render(const Page& t_page, double t_scale)
 {
   m_scale = t_scale;
@@ -214,12 +258,8 @@ void RendererTikZ::page(const Page& t_page)
   }
 
   const auto& first_clip = t_page.cps.front();
-  fmt::format_to(std::back_inserter(os),
-                 R""(\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
-                 "\n",
-                 first_clip.rect.x, first_clip.rect.y,
-                 first_clip.rect.x + first_clip.rect.width,
-                 first_clip.rect.y + first_clip.rect.height);
+  fmt::format_to(std::back_inserter(os), R""(\begin{{scope}})"");
+  write_clip(os, first_clip);
   auto last_clip_id = first_clip.id;
   bool first = true;
   for_each_draw_call(
@@ -236,12 +276,8 @@ void RendererTikZ::page(const Page& t_page)
           const auto& next_clip =
               *std::find_if(t_page.cps.begin(), t_page.cps.end(),
                             [&](const Clip& clip) { return clip.id == dc.clip_id; });
-          fmt::format_to(
-              std::back_inserter(os),
-              R""(\end{{scope}}\begin{{scope}}\clip ({:.2f},{:.2f}) rectangle ({:.2f},{:.2f});)""
-              "\n",
-              next_clip.rect.x, next_clip.rect.y, next_clip.rect.x + next_clip.rect.width,
-              next_clip.rect.y + next_clip.rect.height);
+          fmt::format_to(std::back_inserter(os), R""(\end{{scope}}\begin{{scope}})"");
+          write_clip(os, next_clip);
           last_clip_id = next_clip.id;
         }
         dc.visit(this);

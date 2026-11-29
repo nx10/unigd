@@ -48,6 +48,7 @@ class RendererJSON : public render_target, public draw_call_visitor
   std::unordered_map<const Pattern*, std::size_t> m_pattern_index;
 
   void draw_calls(const Page& t_page, const char* t_indent);
+  void draw_call_list(const DrawStream& t_dcs, const char* t_indent);
   void patterns(const DrawStream& t_dcs, const char* t_indent);
   void fill(color_t t_fill, const Pattern* t_pattern);
 };
