@@ -957,6 +957,8 @@ void unigd_device::dev_close(pDevDesc dd)
   m_history.clear();
   m_patterns.clear();
   m_clip_paths.clear();
+  m_masks.clear();
+  m_mask.reset();
 }
 
 void unigd_device::dev_onExit(pDevDesc dd)
@@ -1168,7 +1170,7 @@ void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEconte
   {
     return;
   }
-  m_dc_buffer.line(gc_lineinfo(gc), {x1, y1}, {x2, y2});
+  m_dc_buffer.line(gc_lineinfo(gc), {x1, y1}, {x2, y2}, m_mask);
 }
 
 void unigd_device::dev_text(double x, double y, const char* str, double rot, double hadj,
@@ -1196,8 +1198,8 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   m_dc_buffer.text(
       gc->col,
       {font.weight, is_italic(gc->fontface), font.name, font.features_css, font.generic},
-      gc->cex * gc->ps, {x, y}, s, rot, hadj, width,
-      {font_runs.data(), font_runs.size()});
+      gc->cex * gc->ps, {x, y}, s, rot, hadj, width, {font_runs.data(), font_runs.size()},
+      m_mask);
 }
 
 void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
@@ -1212,11 +1214,11 @@ void unigd_device::dev_rect(double x0, double y0, double x1, double y1, pGEconte
     // The corners in the order R's Cairo device adds them to a path.
     const double x[4] = {x0, x1, x1, x0};
     const double y[4] = {y0, y0, y1, y1};
-    m_dc_buffer.polygon(outline_line, 0, nullptr, 4, x, y);
+    m_dc_buffer.polygon(outline_line, 0, nullptr, 4, x, y, nullptr);
     return;
   }
   m_dc_buffer.rect(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc),
-                   normalize_rect(x0, y0, x1, y1));
+                   normalize_rect(x0, y0, x1, y1), m_mask);
 }
 
 void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd)
@@ -1227,10 +1229,10 @@ void unigd_device::dev_circle(double x, double y, double r, pGEcontext gc, pDevD
   }
   if (m_recording_clip)
   {
-    m_dc_buffer.circle(outline_line, 0, nullptr, {x, y}, r);
+    m_dc_buffer.circle(outline_line, 0, nullptr, {x, y}, r, nullptr);
     return;
   }
-  m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), {x, y}, r);
+  m_dc_buffer.circle(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), {x, y}, r, m_mask);
 }
 
 void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
@@ -1241,10 +1243,10 @@ void unigd_device::dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevD
   }
   if (m_recording_clip)
   {
-    m_dc_buffer.polygon(outline_line, 0, nullptr, n, x, y);
+    m_dc_buffer.polygon(outline_line, 0, nullptr, n, x, y, nullptr);
     return;
   }
-  m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), n, x, y);
+  m_dc_buffer.polygon(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), n, x, y, m_mask);
 }
 
 void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDevDesc dd)
@@ -1253,7 +1255,12 @@ void unigd_device::dev_polyline(int n, double* x, double* y, pGEcontext gc, pDev
   {
     return;
   }
-  m_dc_buffer.polyline(m_recording_clip ? outline_line : gc_lineinfo(gc), n, x, y);
+  if (m_recording_clip)
+  {
+    m_dc_buffer.polyline(outline_line, n, x, y, nullptr);
+    return;
+  }
+  m_dc_buffer.polyline(gc_lineinfo(gc), n, x, y, m_mask);
 }
 
 void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
@@ -1265,11 +1272,11 @@ void unigd_device::dev_path(double* x, double* y, int npoly, int* nper, Rboolean
   }
   if (m_recording_clip)
   {
-    m_dc_buffer.path(outline_line, 0, nullptr, npoly, nper, x, y, winding);
+    m_dc_buffer.path(outline_line, 0, nullptr, npoly, nper, x, y, winding, nullptr);
     return;
   }
   m_dc_buffer.path(gc_lineinfo(gc), gc_fill(gc), pattern_fill(gc), npoly, nper, x, y,
-                   winding);
+                   winding, m_mask);
 }
 
 void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, double y,
@@ -1284,7 +1291,7 @@ void unigd_device::dev_raster(unsigned int* raster, int w, int h, double x, doub
   const double abs_width = std::fabs(width);
 
   m_dc_buffer.raster(raster, {w, h}, {x, y - abs_height, abs_width, abs_height}, rot,
-                     interpolate);
+                     interpolate, m_mask);
 }
 
 // PATTERNS
@@ -1580,6 +1587,90 @@ void unigd_device::dev_releaseClipPath(SEXP ref, pDevDesc dd)
   }
 }
 
+// MASKS
+
+// As R's Cairo device (cairoFns.c): a mask is what its function draws, drawn
+// with the mask in effect, R refers to it by an index, and it lives until R
+// releases it. Unlike R's Cairo device, luminance masks are supported too.
+
+SEXP unigd_device::dev_setMask(SEXP mask, SEXP ref, pDevDesc dd)
+{
+  if (mask == R_NilValue)
+  {
+    m_mask.reset();
+    return R_NilValue;
+  }
+  // A mask set while a clipping path is recorded is ignored, as R's graphics
+  // engine ignores it ("device is appending path").
+  if (m_recording_clip)
+  {
+    return R_NilValue;
+  }
+  if (ref != R_NilValue && TYPEOF(ref) == INTSXP && Rf_xlength(ref) > 0)
+  {
+    const int index = INTEGER(ref)[0];
+    if (index < 0)
+    {
+      m_mask.reset();
+      return cpp11::safe[Rf_ScalarInteger](index);
+    }
+    // Reusing a mask gives its reference again.
+    if (static_cast<std::size_t>(index) < m_masks.size() && m_masks[index])
+    {
+      m_mask = m_masks[index];
+      return cpp11::safe[Rf_ScalarInteger](index);
+    }
+    // A mask that does not exist (any more) is recorded again as a new one.
+  }
+  auto m = std::make_shared<renderers::Mask>();
+  m->luminance = R_GE_maskType(mask) == R_GE_luminanceMask;
+  m->content = record_tile(mask, dd);
+  // The lowest free index, as R's Cairo device.
+  std::size_t index = 0;
+  while (index < m_masks.size() && m_masks[index])
+  {
+    ++index;
+  }
+  if (index == m_masks.size())
+  {
+    m_masks.emplace_back();
+  }
+  m_masks[index] = m;
+  m_mask = std::move(m);
+  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+}
+
+void unigd_device::dev_releaseMask(SEXP ref, pDevDesc dd)
+{
+  // NULL releases all masks and ends masking. Pages keep the masks they use.
+  if (ref == R_NilValue)
+  {
+    m_masks.clear();
+    m_mask.reset();
+    return;
+  }
+  if (TYPEOF(ref) != INTSXP)
+  {
+    return;
+  }
+  for (R_xlen_t i = 0; i < Rf_xlength(ref); ++i)
+  {
+    const int index = INTEGER(ref)[i];
+    if (index < 0)
+    {
+      continue;  // never set
+    }
+    if (static_cast<std::size_t>(index) < m_masks.size() && m_masks[index])
+    {
+      m_masks[index].reset();
+    }
+    else
+    {
+      cpp11::warning("Attempt to release non-existent mask");
+    }
+  }
+}
+
 SEXP unigd_device::dev_capabilities(SEXP cap)
 {
   cpp11::writable::list c(generic_dev::dev_capabilities(cap));
@@ -1587,6 +1678,8 @@ SEXP unigd_device::dev_capabilities(SEXP cap)
       {R_GE_linearGradientPattern, R_GE_radialGradientPattern, R_GE_tilingPattern});
   // Either fill rule (R_GE_clipPathFillRule).
   c[R_GE_capability_clippingPaths] = cpp11::writable::integers({1});
+  c[R_GE_capability_masks] =
+      cpp11::writable::integers({R_GE_alphaMask, R_GE_luminanceMask});
   return c;
 }
 
@@ -1705,6 +1798,11 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   {
     flush_dc_buffer(true);
   }
+  // A replay starts unmasked (R sets the masks of the plot again). A replay of
+  // the open page leaves its mask as R set it again; otherwise the open page
+  // keeps the mask it draws with.
+  const renderers::mask_ptr mask = std::move(m_mask);
+  m_mask.reset();
 
   debug_print("[render_page] index=%i\n", index);
 
@@ -1781,6 +1879,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
       jump_token = nullptr;
     }
     m_target.set_index(m_target.get_newest_index());
+  }
+  if (!newest || !ok || interrupt)
+  {
+    m_mask = mask;
   }
   busy.commit();
   select.restore();
@@ -1908,6 +2010,7 @@ bool unigd_device::plt_remove(int index)
       replaying = true;
       const Rboolean record = desc2GEDesc(dd)->recordGraphics;
       resize_device_to_page(dd);
+      m_mask.reset();
       // recreate state of the element before last
       try
       {

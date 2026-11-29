@@ -31,6 +31,7 @@ enum : uint8_t
   OP_FONT,      // i32 weight, u8 italic, u32 x 3 lengths, family features generic
   OP_FONTSIZE,  // f64
   OP_PATTERN,   // i32 index into the stream's patterns, -1 if none
+  OP_MASK,      // i32 index into the stream's masks, -1 if none
   // Runs: u16 count, then count items of f64 fields.
   OP_RECTS = 32,  // x y width height
   OP_CIRCLES,     // x y radius
@@ -154,6 +155,9 @@ static const uint8_t* read_state(const uint8_t* t_p, DrawState* t_state)
     case OP_PATTERN:
       t_state->pattern = read<int32_t>(p);
       return p + 4;
+    case OP_MASK:
+      t_state->mask = read<int32_t>(p);
+      return p + 4;
     default:
       return nullptr;
   }
@@ -239,6 +243,8 @@ DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
     m_run_at = t_other.m_run_at;
     m_patterns = std::move(t_other.m_patterns);
     m_pattern_index = std::move(t_other.m_pattern_index);
+    m_masks = std::move(t_other.m_masks);
+    m_mask_index = std::move(t_other.m_mask_index);
     t_other.clear();
   }
   return *this;
@@ -263,6 +269,8 @@ DrawStream DrawStream::clone() const
   s.m_run_at = m_run_at;
   s.m_patterns = m_patterns;
   s.m_pattern_index = m_pattern_index;
+  s.m_masks = m_masks;
+  s.m_mask_index = m_mask_index;
   return s;
 }
 
@@ -280,6 +288,8 @@ void DrawStream::clear()
   m_run_op = 0;
   m_patterns.clear();
   m_pattern_index.clear();
+  m_masks.clear();
+  m_mask_index.clear();
 }
 
 void DrawStream::seal()
@@ -419,6 +429,34 @@ void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
   }
 }
 
+void DrawStream::sync_mask(const mask_ptr& t_mask)
+{
+  if (t_mask && m_state.mask >= 0 && m_masks[m_state.mask] == t_mask)
+  {
+    return;
+  }
+  int32_t index = -1;
+  if (t_mask)
+  {
+    const auto it = m_mask_index.find(t_mask.get());
+    if (it != m_mask_index.end())
+    {
+      index = it->second;
+    }
+    else
+    {
+      index = static_cast<int32_t>(m_masks.size());
+      m_masks.push_back(t_mask);
+      m_mask_index.emplace(t_mask.get(), index);
+    }
+  }
+  if (m_state.mask != index)
+  {
+    m_state.mask = index;
+    set<int32_t>(OP_MASK, index);
+  }
+}
+
 void DrawStream::sync_font(const TextFont& t_font, double t_fontsize)
 {
   TextFont& f = m_state.font;
@@ -506,8 +544,10 @@ void DrawStream::copy_record(const uint8_t* t_record, std::size_t t_size, bool t
 }
 
 void DrawStream::rect(const LineInfo& t_line, color_t t_fill,
-                      const pattern_ptr& t_pattern, grect<double> t_rect)
+                      const pattern_ptr& t_pattern, grect<double> t_rect,
+                      const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   sync_fill(t_fill, t_pattern);
   const double g[4] = {t_rect.x, t_rect.y, t_rect.width, t_rect.height};
@@ -517,8 +557,9 @@ void DrawStream::rect(const LineInfo& t_line, color_t t_fill,
 
 void DrawStream::circle(const LineInfo& t_line, color_t t_fill,
                         const pattern_ptr& t_pattern, gvertex<double> t_pos,
-                        double t_radius)
+                        double t_radius, const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   sync_fill(t_fill, t_pattern);
   const double g[3] = {t_pos.x, t_pos.y, t_radius};
@@ -527,8 +568,9 @@ void DrawStream::circle(const LineInfo& t_line, color_t t_fill,
 }
 
 void DrawStream::line(const LineInfo& t_line, gvertex<double> t_orig,
-                      gvertex<double> t_dest)
+                      gvertex<double> t_dest, const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   const double g[4] = {t_orig.x, t_orig.y, t_dest.x, t_dest.y};
   items(OP_LINES, reinterpret_cast<const uint8_t*>(g), 1);
@@ -546,8 +588,9 @@ static uint8_t* write_points(uint8_t* t_p, std::size_t t_n, const double* t_x,
 }
 
 void DrawStream::polyline(const LineInfo& t_line, int t_n, const double* t_x,
-                          const double* t_y)
+                          const double* t_y, const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   const auto n = static_cast<std::size_t>(std::max(t_n, 0));
   uint8_t* p = record(8 + n * sizeof(gvertex<double>), true);
@@ -560,8 +603,9 @@ void DrawStream::polyline(const LineInfo& t_line, int t_n, const double* t_x,
 
 void DrawStream::polygon(const LineInfo& t_line, color_t t_fill,
                          const pattern_ptr& t_pattern, int t_n, const double* t_x,
-                         const double* t_y)
+                         const double* t_y, const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   sync_fill(t_fill, t_pattern);
   const auto n = static_cast<std::size_t>(std::max(t_n, 0));
@@ -575,8 +619,10 @@ void DrawStream::polygon(const LineInfo& t_line, color_t t_fill,
 
 void DrawStream::path(const LineInfo& t_line, color_t t_fill,
                       const pattern_ptr& t_pattern, int t_npoly, const int* t_nper,
-                      const double* t_x, const double* t_y, bool t_winding)
+                      const double* t_x, const double* t_y, bool t_winding,
+                      const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_line(t_line);
   sync_fill(t_fill, t_pattern);
   const auto npoly = static_cast<std::size_t>(std::max(t_npoly, 0));
@@ -604,8 +650,10 @@ void DrawStream::path(const LineInfo& t_line, color_t t_fill,
 
 void DrawStream::text(color_t t_col, const TextFont& t_font, double t_fontsize,
                       gvertex<double> t_pos, std::string_view t_str, double t_rot,
-                      double t_hadj, double t_width, span<FontRun> t_fallback)
+                      double t_hadj, double t_width, span<FontRun> t_fallback,
+                      const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   sync_col(t_col);
   sync_font(t_font, t_fontsize);
   std::size_t runs_size = 0;
@@ -633,8 +681,10 @@ void DrawStream::text(color_t t_col, const TextFont& t_font, double t_fontsize,
 }
 
 void DrawStream::raster(const unsigned int* t_raster, gvertex<int> t_wh,
-                        grect<double> t_rect, double t_rot, bool t_interpolate)
+                        grect<double> t_rect, double t_rot, bool t_interpolate,
+                        const mask_ptr& t_mask)
 {
+  sync_mask(t_mask);
   const std::size_t n = raster_pixels(t_wh.x, t_wh.y);
   uint8_t* p = record(raster_header + n * sizeof(uint32_t), true);
   p[0] = OP_RASTER;
@@ -660,6 +710,11 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
   {
     static const pattern_ptr none;
     return s.pattern >= 0 ? t_src.m_patterns[s.pattern] : none;
+  };
+  const auto mask = [&]() -> const mask_ptr&
+  {
+    static const mask_ptr none;
+    return s.mask >= 0 ? t_src.m_masks[s.mask] : none;
   };
   // Keeps the chunk alive that s.font views.
   std::shared_ptr<const DrawChunk> font_chunk;
@@ -696,6 +751,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
         break;  // not reached for streams this file wrote
       }
       sync_clip(t_clip);
+      sync_mask(mask());
       switch (op)
       {
         case OP_RECTS:
@@ -767,6 +823,10 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
   {
     return s.pattern >= 0 ? m_stream->m_patterns[s.pattern].get() : nullptr;
   };
+  const auto mask = [&]() -> const Mask*
+  {
+    return s.mask >= 0 ? m_stream->m_masks[s.mask].get() : nullptr;
+  };
   for (;;)
   {
     if (m_left > 0)
@@ -781,6 +841,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         {
           Rect& v = t_views.rect;
           v.clip_id = s.clip;
+          v.mask = mask();
           v.line = s.line;
           v.fill = s.fill;
           v.pattern = pattern();
@@ -791,6 +852,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         {
           Circle& v = t_views.circle;
           v.clip_id = s.clip;
+          v.mask = mask();
           v.line = s.line;
           v.fill = s.fill;
           v.pattern = pattern();
@@ -802,6 +864,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         {
           Line& v = t_views.line;
           v.clip_id = s.clip;
+          v.mask = mask();
           v.line = s.line;
           v.orig = {g[0], g[1]};
           v.dest = {g[2], g[3]};
@@ -843,6 +906,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         const uint32_t len = read<uint32_t>(p + 41);
         const uint8_t* str = p + text_header;
         v.clip_id = s.clip;
+        v.mask = mask();
         v.col = s.line.col;
         v.pos = {g[0], g[1]};
         v.rot = g[2];
@@ -858,6 +922,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
       {
         Polyline& v = t_views.polyline;
         v.clip_id = s.clip;
+        v.mask = mask();
         v.line = s.line;
         v.points = {reinterpret_cast<const gvertex<double>*>(p + 8),
                     read<uint32_t>(p + 4)};
@@ -867,6 +932,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
       {
         Polygon& v = t_views.polygon;
         v.clip_id = s.clip;
+        v.mask = mask();
         v.line = s.line;
         v.fill = s.fill;
         v.pattern = pattern();
@@ -880,6 +946,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         const uint32_t npoly = read<uint32_t>(p + 4);
         const uint32_t n = read<uint32_t>(p + 8);
         v.clip_id = s.clip;
+        v.mask = mask();
         v.line = s.line;
         v.fill = s.fill;
         v.pattern = pattern();
@@ -895,6 +962,7 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         double g[5];
         std::memcpy(g, p + 16, sizeof(g));
         v.clip_id = s.clip;
+        v.mask = mask();
         v.wh = {read<int32_t>(p + 4), read<int32_t>(p + 8)};
         v.raster = {reinterpret_cast<const unsigned int*>(p + raster_header),
                     raster_pixels(v.wh.x, v.wh.y)};

@@ -38,6 +38,8 @@ class RendererSVG : public render_target, public draw_call_visitor
   bool m_grouped{false};  // inside a style group: write geometry only
   // Number in the ID of each pattern the page uses.
   std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
+  // Number in the ID of each mask the page uses.
+  std::unordered_map<const Mask*, std::size_t> m_mask_ids;
 
   void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
   void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;
@@ -74,6 +76,8 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   bool m_grouped{false};  // inside a style group: write geometry only
   // Number in the ID of each pattern the page uses.
   std::unordered_map<const Pattern*, std::size_t> m_pattern_ids;
+  // Number in the ID of each mask the page uses.
+  std::unordered_map<const Mask*, std::size_t> m_mask_ids;
 
   void draw_calls(const Page& t_page, const std::string& t_clip_prefix);
   void fill(fmt::memory_buffer& t_os, color_t t_fill, const Pattern* t_pattern) const;

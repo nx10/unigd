@@ -246,6 +246,7 @@ struct TextFont
 class Page;
 class Pattern;
 class ClipPath;
+class Mask;
 class DrawCall;
 class Rect;
 class Text;
@@ -275,6 +276,7 @@ class DrawCall
   virtual void visit(draw_call_visitor* t_visitor) const = 0;
 
   clip_id_t clip_id = 0;
+  const Mask* mask = nullptr;  // masks the draw call if set
 };
 
 class Text : public DrawCall
@@ -395,11 +397,14 @@ struct DrawState
   color_t fill{0};
   // Index of the fill pattern in the stream's patterns, -1 if none.
   int32_t pattern{-1};
+  // Index of the mask in the stream's masks, -1 if none.
+  int32_t mask{-1};
   TextFont font{400, false, {}, {}, {}};
   double fontsize{12.0};
 };
 
 using pattern_ptr = std::shared_ptr<const Pattern>;
+using mask_ptr = std::shared_ptr<const Mask>;
 
 // Storage unit of a draw stream. Records never span chunks.
 struct DrawChunk
@@ -418,8 +423,8 @@ struct DrawChunk
 // graphics context field where it changes, then one per draw call with its
 // geometry. Consecutive circles, rects or lines without a change between
 // them share a record. Full chunks are immutable and shared by copies.
-// Fills can reference a pattern: the stream holds the patterns its records
-// use, by index.
+// Fills can reference a pattern and draw calls a mask: the stream holds the
+// patterns and masks its records use, by index.
 class DrawStream
 {
  public:
@@ -433,23 +438,26 @@ class DrawStream
   // Copy that shares the full chunks.
   DrawStream clone() const;
 
-  // t_pattern (may be null) overrides t_fill.
+  // t_pattern (may be null) overrides t_fill. t_mask (may be null) masks the
+  // draw call.
   void rect(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
-            grect<double> t_rect);
+            grect<double> t_rect, const mask_ptr& t_mask);
   void circle(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
-              gvertex<double> t_pos, double t_radius);
-  void line(const LineInfo& t_line, gvertex<double> t_orig, gvertex<double> t_dest);
-  void polyline(const LineInfo& t_line, int t_n, const double* t_x, const double* t_y);
+              gvertex<double> t_pos, double t_radius, const mask_ptr& t_mask);
+  void line(const LineInfo& t_line, gvertex<double> t_orig, gvertex<double> t_dest,
+            const mask_ptr& t_mask);
+  void polyline(const LineInfo& t_line, int t_n, const double* t_x, const double* t_y,
+                const mask_ptr& t_mask);
   void polygon(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
-               int t_n, const double* t_x, const double* t_y);
+               int t_n, const double* t_x, const double* t_y, const mask_ptr& t_mask);
   void path(const LineInfo& t_line, color_t t_fill, const pattern_ptr& t_pattern,
             int t_npoly, const int* t_nper, const double* t_x, const double* t_y,
-            bool t_winding);
+            bool t_winding, const mask_ptr& t_mask);
   void text(color_t t_col, const TextFont& t_font, double t_fontsize,
             gvertex<double> t_pos, std::string_view t_str, double t_rot, double t_hadj,
-            double t_width, span<FontRun> t_fallback);
+            double t_width, span<FontRun> t_fallback, const mask_ptr& t_mask);
   void raster(const unsigned int* t_raster, gvertex<int> t_wh, grect<double> t_rect,
-              double t_rot, bool t_interpolate);
+              double t_rot, bool t_interpolate, const mask_ptr& t_mask);
 
   // Moves the draw calls of t_src (which has no clip records) to the end, in
   // clip t_clip.
@@ -463,6 +471,9 @@ class DrawStream
 
   // The patterns the fills of this stream use.
   const std::vector<pattern_ptr>& patterns() const { return m_patterns; }
+
+  // The masks the draw calls of this stream use.
+  const std::vector<mask_ptr>& masks() const { return m_masks; }
 
  private:
   friend class DrawCursor;
@@ -481,6 +492,8 @@ class DrawStream
   std::size_t m_run_at{0};
   std::vector<pattern_ptr> m_patterns{};
   std::unordered_map<const Pattern*, int32_t> m_pattern_index{};
+  std::vector<mask_ptr> m_masks{};
+  std::unordered_map<const Mask*, int32_t> m_mask_index{};
 
   uint8_t* reserve(std::size_t t_size);
   void commit(const uint8_t* t_end);
@@ -492,6 +505,7 @@ class DrawStream
   void sync_line(const LineInfo& t_line);
   void sync_fill(color_t t_fill, const pattern_ptr& t_pattern);
   void sync_font(const TextFont& t_font, double t_fontsize);
+  void sync_mask(const mask_ptr& t_mask);
   void items(uint8_t t_op, const uint8_t* t_items, std::size_t t_n);
   uint8_t* record(std::size_t t_size, bool t_aligned);
   void copy_record(const uint8_t* t_record, std::size_t t_size, bool t_aligned);
@@ -616,6 +630,17 @@ class Pattern
   // Tiling patterns: the tile, and what R drew for it as a page of the
   // device's size without background.
   grect<double> tile{0, 0, 0, 0};
+  std::unique_ptr<Page> content{};
+};
+
+// A mask as R defines it (R >= 4.1): what its function drew, as a page of the
+// device's size without background (like the content of a tiling pattern).
+// The alpha of the content, or its luminance for luminance masks (R >= 4.2),
+// masks each draw call that uses it. Shared and unchanged once recorded.
+class Mask
+{
+ public:
+  bool luminance{false};
   std::unique_ptr<Page> content{};
 };
 

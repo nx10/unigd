@@ -531,3 +531,27 @@ struct chain_task
   }
   return gdd->dev->setClipPath(path, ref, gdd->dev);
 }
+
+// Calls the releaseMask callback of device `devnum` (R has no R level
+// function for it; grid only releases all masks).
+[[cpp11::register]] void unigd_test_release_mask_(int devnum, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  gdd->dev->releaseMask(ref, gdd->dev);
+}
+
+// Calls the setMask callback of device `devnum` directly, past the graphics
+// engine's check for a path being recorded.
+[[cpp11::register]] SEXP unigd_test_set_mask_(int devnum, SEXP mask, SEXP ref)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev->setMask(mask, ref, gdd->dev);
+}

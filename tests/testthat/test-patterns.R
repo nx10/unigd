@@ -12,13 +12,13 @@ gradient_page <- function() {
     fill = grid::linearGradient(c("red", "#0000FF80"), x1 = 0, y1 = 0.5, x2 = 1, y2 = 0.5)))
 }
 
-test_that("the device reports gradients, patterns and clipping paths, nothing else new", {
+test_that("the device reports gradients, patterns, clipping paths and masks, nothing else new", {
   ugd()
   on.exit(dev.off())
   cap <- dev.capabilities()
   expect_equal(cap$patterns, c("LinearGradient", "RadialGradient", "TilingPattern"))
   expect_true(cap$clippingPaths)
-  expect_false(cap$masks)
+  expect_equal(cap$masks, c("alpha", "luminance"))
   expect_false(cap$compositing)
   expect_false(cap$transformations)
   expect_false(cap$paths)

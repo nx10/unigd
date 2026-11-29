@@ -299,6 +299,8 @@ void RendererTikZ::page(const Page& t_page)
                          begin_clip_scope(os, next_clip);
                          last_clip = &next_clip;
                        }
+                       // Masks are left out: masked draw calls are drawn
+                       // unmasked, as R draws on devices without masks.
                        dc.visit(this);
                      });
   fmt::format_to(std::back_inserter(os), "\n");

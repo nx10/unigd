@@ -172,8 +172,8 @@ static const char* json_extend(Pattern::Extend t_extend)
   }
 }
 
-// Clips (with their paths), patterns (if any) and draw calls of a page or
-// tile.
+// Clips (with their paths), patterns and masks (if any) and draw calls of a
+// page, tile or mask.
 void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
 {
   fmt::format_to(std::back_inserter(os), "{}\"clips\": [\n {}", t_indent, t_indent);
@@ -198,6 +198,10 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
   {
     patterns(t_page.dcs, t_indent);
   }
+  if (!t_page.dcs.masks().empty())
+  {
+    masks(t_page.dcs, t_indent);
+  }
 
   fmt::format_to(std::back_inserter(os), "{}\"draw_calls\": [\n {}", t_indent, t_indent);
   auto outer = std::move(m_pattern_index);
@@ -206,20 +210,34 @@ void RendererJSON::draw_calls(const Page& t_page, const char* t_indent)
   {
     m_pattern_index.emplace(t_page.dcs.patterns()[i].get(), i);
   }
+  auto outer_masks = std::move(m_mask_index);
+  m_mask_index.clear();
+  for (std::size_t i = 0; i < t_page.dcs.masks().size(); ++i)
+  {
+    m_mask_index.emplace(t_page.dcs.masks()[i].get(), i);
+  }
   bool first = true;
-  for_each_draw_call(t_page.dcs,
-                     [&](const DrawCall& dc)
-                     {
-                       if (!first)
-                       {
-                         fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
-                       }
-                       first = false;
-                       fmt::format_to(std::back_inserter(os), "{{ ");
-                       dc.visit(this);
-                       fmt::format_to(std::back_inserter(os), " }}");
-                     });
+  for_each_draw_call(
+      t_page.dcs,
+      [&](const DrawCall& dc)
+      {
+        if (!first)
+        {
+          fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
+        }
+        first = false;
+        fmt::format_to(std::back_inserter(os), "{{ ");
+        dc.visit(this);
+        const auto it =
+            dc.mask != nullptr ? m_mask_index.find(dc.mask) : m_mask_index.end();
+        if (it != m_mask_index.end())
+        {
+          fmt::format_to(std::back_inserter(os), R""(, "mask": {})"", it->second);
+        }
+        fmt::format_to(std::back_inserter(os), " }}");
+      });
   m_pattern_index = std::move(outer);
+  m_mask_index = std::move(outer_masks);
   fmt::format_to(std::back_inserter(os), "\n{}]", t_indent);
 }
 
@@ -304,6 +322,31 @@ void RendererJSON::patterns(const DrawStream& t_dcs, const char* t_indent)
                      k > 0 ? ", " : " ", num(p.stops[k].offset), hexcol(p.stops[k].col));
     }
     fmt::format_to(std::back_inserter(os), " ] }}");
+  }
+  fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
+}
+
+// Masks: their type and content, like a page.
+void RendererJSON::masks(const DrawStream& t_dcs, const char* t_indent)
+{
+  const std::string inner = std::string(t_indent) + "   ";
+  fmt::format_to(std::back_inserter(os), "{}\"masks\": [\n {}", t_indent, t_indent);
+  const auto& ms = t_dcs.masks();
+  for (std::size_t i = 0; i < ms.size(); ++i)
+  {
+    const Mask& m = *ms[i];
+    if (i > 0)
+    {
+      fmt::format_to(std::back_inserter(os), ",\n {}", t_indent);
+    }
+    fmt::format_to(std::back_inserter(os), R""({{ "id": {}, "type": "{}")"", i,
+                   m.luminance ? "luminance" : "alpha");
+    if (m.content)
+    {
+      fmt::format_to(std::back_inserter(os), ",\n");
+      draw_calls(*m.content, inner.c_str());
+    }
+    fmt::format_to(std::back_inserter(os), " }}");
   }
   fmt::format_to(std::back_inserter(os), "\n{}],\n", t_indent);
 }

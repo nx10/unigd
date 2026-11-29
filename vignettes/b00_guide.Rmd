@@ -200,8 +200,8 @@ to capture its ID.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`. Fill patterns and clipping paths are described
-  below.
+  are written as `null`. Fill patterns, clipping paths and masks are
+  described below.
 
 ### Gradients and patterns
 
@@ -230,7 +230,7 @@ index), a `"type"` and an `"extend"`:
   circle of radius `r2` at (`cx2`, `cy2`), with `"stops"`.
 - `"tiling"`: the tile at `x`, `y` (top left corner) with size `w`, `h`, and
   what R drew for it, like a page: `"clips"`, `"draw_calls"` and, if those use
-  patterns, its own `"patterns"`, all in page coordinates.
+  them, its own `"patterns"` and `"masks"`, all in page coordinates.
 
 ### Clipping paths
 
@@ -257,6 +257,36 @@ outline, which matters for the winding rule, is kept. The rectangle of such a cl
 that do not know clipping paths draw it unclipped. A path that R sets again
 (for example when a viewport is revisited) is the same clip, so its outlines
 are written once.
+
+### Masks
+
+Drawing can be masked by what a grob draws (`grid::viewport(mask = <grob>)`,
+with `grid::as.mask()` for the type, R >= 4.1): by its alpha (`"alpha"`) or by
+its luminance (`"luminance"`, R >= 4.2). As in R's Cairo-based devices, each
+shape is masked on its own (a fill and its border too), a mask is drawn with
+the mask in effect when it is set (so a mask set inside a masked viewport
+only shows where both do), and masks live until R releases them. Unlike R's
+Cairo-based devices, which ignore luminance masks, unigd supports both types
+in every renderer but TikZ. The SVG renderers write a `<mask>` with its
+`mask-type` and mask each shape in a group of its own. Alpha masks need a
+viewer that supports `mask-type` (CSS Masking), as current browsers and
+librsvg do; SVG 1.1 viewers mask by luminance, so they show the shapes of an
+alpha mask drawn in dark colours faintly or not at all. The Cairo renderers
+(PNG, TIFF, PDF, PS, EPS) paint each shape through the mask, as R's Cairo
+device does. Cairo has no luminance masks, so the Cairo renderers draw a
+luminance mask in pixels, at the resolution of the output (on vector output
+at Cairo's fallback resolution of 300 dpi, at most 4096 x 4096 pixels), with
+the luminance coefficients of SVG (0.2125 red, 0.7154 green, 0.0721 blue).
+TikZ has no equivalent and draws masked shapes unmasked, as R does on devices
+without masks.
+
+In `"json"` output, a masked draw call has a `"mask"` field: the index of its
+mask in the page's `"masks"` array, which is only written when the page uses
+masks. Each mask has its `"id"` (that index), its `"type"` (`"alpha"` or
+`"luminance"`) and what R drew for it, like a page: `"clips"`,
+`"draw_calls"` and, if those use them, its own `"patterns"` and `"masks"`, all
+in page coordinates. Tiling patterns and masks can have masks of their own in
+the same way.
 
 ### Web fonts
 
