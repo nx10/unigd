@@ -309,10 +309,12 @@ Cairo-based devices do. Which ones a renderer draws:
   what it covers (R's Cairo device takes a surface the size of the page for
   each group). Transformed groups are drawn from that surface, so on image
   output, as in R's Cairo device, a group scaled up looks like a scaled up
-  image. On PDF output a group with `"over"` or a blend mode, and on PS and
-  EPS output a group with `"over"`, stays vector drawing; a group with an
-  operator the format lacks is drawn in pixels, at Cairo's fallback resolution
-  of 300 dpi (at most 4096 x 4096 pixels).
+  image. On vector output a group stays vector drawing, except on PDF, where
+  a group with an operator PDF lacks (all but `"over"` and the blend modes) is
+  drawn in pixels once, at Cairo's fallback resolution of 300 dpi (at most
+  4096 x 4096 pixels), instead of Cairo's fallback image for each shape. PS
+  and EPS can not composite; there Cairo draws fallback images, as in R's
+  Cairo device.
 - SVG renderers: a group is a `<g>` in `<defs>` that `<use>` elements draw
   with a `transform` (with unique IDs in the portable renderers). The blend
   modes (`"multiply"` to `"exclusion"`) are a CSS `mix-blend-mode` of each

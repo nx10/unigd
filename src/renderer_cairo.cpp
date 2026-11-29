@@ -1325,14 +1325,15 @@ static cairo_operator_t cairo_op(Group::Op t_op)
   }
 }
 
-// True if Cairo writes drawing with t_op to the output as vectors: PDF has
-// blend modes, PostScript only "over". Other operators make Cairo draw
-// fallback images of what they cover, at its fallback resolution.
-static bool vector_op(cairo_surface_t* t_output, Group::Op t_op)
+// True if a group with t_op is drawn in pixels on t_output: PDF has "over"
+// and the blend modes, and Cairo writes each shape drawn with another
+// operator as a fallback image of what it covers. PostScript can not
+// composite at all; there Cairo's fallback images keep the transparency
+// right (an image with alpha in a tiling pattern would come out opaque).
+static bool pixel_group(cairo_surface_t* t_output, Group::Op t_op)
 {
-  return t_op == Group::OVER ||
-         (cairo_surface_get_type(t_output) == CAIRO_SURFACE_TYPE_PDF &&
-          t_op >= Group::MULTIPLY && t_op <= Group::EXCLUSION);
+  return cairo_surface_get_type(t_output) == CAIRO_SURFACE_TYPE_PDF &&
+         t_op != Group::OVER && !(t_op >= Group::MULTIPLY && t_op <= Group::EXCLUSION);
 }
 
 // What a group draws, as a pattern in page coordinates: as R's Cairo device
@@ -1340,7 +1341,7 @@ static bool vector_op(cairo_surface_t* t_output, Group::Op t_op)
 // with the group's operator. Instead of a group the size of the page, the
 // surface covers the box of the content, at the output's resolution, and is
 // drawn once however often the page uses it. On vector output it is vector
-// drawing too, unless the output has no such operator: then it is drawn in
+// drawing too, but on PDF a group with an operator PDF lacks is drawn in
 // pixels at Cairo's fallback resolution (at most max_mask_pixels), once,
 // rather than leaving Cairo a fallback image for each shape.
 RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
@@ -1360,8 +1361,7 @@ RendererCairo::GroupPattern RendererCairo::create_group(const Group& t_group)
   r.y1 = box[3];
   // Units of the surface per page unit.
   double ppu = m_scale;
-  const bool pixels = cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE &&
-                      !vector_op(surface, t_group.op);
+  const bool pixels = pixel_group(surface, t_group.op);
   if (pixels)
   {
     double xppi = 0, yppi = 0;
