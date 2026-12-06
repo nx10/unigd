@@ -15,7 +15,11 @@ A string with the CSS rules, \code{""} if there are none.
 \description{
 The CSS that \code{\link[=ugd]{ugd()}} writes into SVG output for \code{web_fonts}. Use it to load
 the fonts once in an HTML page that inlines portable SVGs (\code{svgp}), which
-have no style block. Set it as the content of a \verb{<style>} element.
+have no style block. Set it as the content of a \verb{<style>} element through
+the DOM (e.g. \code{textContent}), not spliced into HTML source: \verb{@import} and
+\verb{@font-face} rules from \code{web_fonts} pass through unescaped. To reuse it as
+\code{web_fonts} in \code{\link[=ugd]{ugd()}}, pass it alone, as its \verb{@import} rules must come
+first.
 }
 \examples{
 ugd_web_fonts_css("https://fonts.googleapis.com/css2?family=Roboto")

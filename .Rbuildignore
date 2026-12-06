@@ -2,7 +2,10 @@
 ^\.Rproj\.user$
 ^\.github$
 ^\.vscode$
+^\.idea$
 ^CMakeLists\.txt$
+^cmake-build-debug$
+^compile_commands\.json$
 ^_pkgdown\.yml$
 ^docs$
 ^pkgdown$

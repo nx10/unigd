@@ -73,11 +73,14 @@ bench_plots <- function() {
 }
 
 # Devices per format. Each is a function(plot_fn) that opens the device,
-# draws, closes it and returns the output file size in bytes. Raster output
+# draws, closes it and returns the output file size in bytes. Devices that
+# are not available are left out. Raster output
 # is 720 x 576 px, vector output 10 x 8 in (the same at 72 dpi).
 bench_devices <- function() {
   has <- function(pkg) requireNamespace(pkg, quietly = TRUE)
   windows <- .Platform$OS.type == "windows"
+  cairo <- capabilities("cairo")
+  ugd_has <- function(renderer) renderer %in% unigd::ugd_renderers()$id
   px_w <- 720
   px_h <- 576
   in_w <- 10
@@ -90,25 +93,32 @@ bench_devices <- function() {
       f <- tempfile(fileext = paste0(".", ext))
       on.exit(unlink(f), add = TRUE)
       do.call(device_fn, c(stats::setNames(list(f), file_arg), args))
+      dev <- dev.cur()
+      on.exit(if (dev %in% dev.list()) dev.off(dev), add = TRUE, after = FALSE)
       plot_fn()
-      dev.off()
+      dev.off(dev)
       file.size(f)
     }
   }
   unigd <- function(renderer, width = px_w, height = px_h) {
+    if (!ugd_has(renderer)) return(NULL)
     function(plot_fn) {
       f <- tempfile(fileext = paste0(".", renderer))
       on.exit(unlink(f), add = TRUE)
       unigd::ugd(width = width, height = height)
+      dev <- dev.cur()
+      on.exit(if (dev %in% dev.list()) dev.off(dev), add = TRUE, after = FALSE)
       plot_fn()
       unigd::ugd_save(file = f, as = renderer)
-      dev.off()
+      dev.off(dev)
       file.size(f)
     }
   }
 
   svg <- list()
-  svg$`svg()` <- traditional(grDevices::svg, "svg", width = in_w, height = in_h)
+  if (cairo) {
+    svg$`svg()` <- traditional(grDevices::svg, "svg", width = in_w, height = in_h)
+  }
   if (has("svglite")) {
     svg$`svglite::svglite()` <- traditional(svglite::svglite, "svg",
                                             width = in_w, height = in_h)
@@ -125,9 +135,11 @@ bench_devices <- function() {
                                                width = px_w, height = px_h,
                                                type = "windows")
   }
-  png$`png(type = "cairo")` <- traditional(grDevices::png, "png",
-                                           width = px_w, height = px_h,
-                                           type = "cairo")
+  if (cairo) {
+    png$`png(type = "cairo")` <- traditional(grDevices::png, "png",
+                                             width = px_w, height = px_h,
+                                             type = "cairo")
+  }
   if (has("ragg")) {
     png$`ragg::agg_png()` <- traditional(ragg::agg_png, "png",
                                          width = px_w, height = px_h)
@@ -141,8 +153,10 @@ bench_devices <- function() {
   pdf <- list()
   pdf$`pdf()` <- traditional(grDevices::pdf, "pdf", "file",
                              width = in_w, height = in_h)
-  pdf$`cairo_pdf()` <- traditional(grDevices::cairo_pdf, "pdf",
-                                   width = in_w, height = in_h)
+  if (cairo) {
+    pdf$`cairo_pdf()` <- traditional(grDevices::cairo_pdf, "pdf",
+                                     width = in_w, height = in_h)
+  }
   if (has("Cairo")) {
     pdf$`Cairo::CairoPDF()` <- traditional(Cairo::CairoPDF, "pdf", "file",
                                            width = in_w, height = in_h)
@@ -155,9 +169,11 @@ bench_devices <- function() {
                                                  width = px_w, height = px_h,
                                                  type = "windows")
   }
-  tiff$`tiff(type = "cairo")` <- traditional(grDevices::tiff, "tiff",
-                                             width = px_w, height = px_h,
-                                             type = "cairo")
+  if (cairo) {
+    tiff$`tiff(type = "cairo")` <- traditional(grDevices::tiff, "tiff",
+                                               width = px_w, height = px_h,
+                                               type = "cairo")
+  }
   if (has("ragg")) {
     tiff$`ragg::agg_tiff()` <- traditional(ragg::agg_tiff, "tiff",
                                            width = px_w, height = px_h)
@@ -168,7 +184,8 @@ bench_devices <- function() {
   }
   tiff$unigd <- unigd("tiff")
 
-  list(SVG = svg, PNG = png, PDF = pdf, TIFF = tiff)
+  groups <- list(SVG = svg, PNG = png, PDF = pdf, TIFF = tiff)
+  lapply(groups, function(g) Filter(Negate(is.null), g))
 }
 
 # Devices of a format take turns in each iteration, so changes in machine
@@ -186,19 +203,38 @@ run_benchmarks <- function(iterations = 15) {
     for (plot_name in names(plots)) {
       plot_fn <- plots[[plot_name]]
       message("  ", plot_name)
-      # Warm-up run, which also gives the file size.
-      sizes <- vapply(devices, function(wrapper) wrapper(plot_fn), numeric(1))
-      times <- matrix(NA_real_, iterations, length(devices))
+      devs <- devices
+      # Warm-up run, which also gives the file size. A device that fails
+      # is left out of this plot.
+      sizes <- vapply(names(devs), function(name) {
+        tryCatch(devs[[name]](plot_fn), error = function(e) {
+          message("    ", name, " failed: ", conditionMessage(e))
+          NA_real_
+        })
+      }, numeric(1))
+      times <- matrix(NA_real_, iterations, length(devs))
       for (i in seq_len(iterations)) {
-        for (d in seq_along(devices)) {
+        for (d in which(!is.na(sizes))) {
           t0 <- bench::hires_time()
-          devices[[d]](plot_fn)
-          times[i, d] <- bench::hires_time() - t0
+          ok <- tryCatch({
+            devs[[d]](plot_fn)
+            TRUE
+          }, error = function(e) {
+            message("    ", names(devs)[d], " failed: ", conditionMessage(e))
+            FALSE
+          })
+          times[i, d] <- if (ok) bench::hires_time() - t0 else NA_real_
+          if (!ok) sizes[d] <- NA_real_
         }
       }
+      keep <- !is.na(sizes)
+      if (!any(keep)) next
+      devs <- devs[keep]
+      sizes <- sizes[keep]
+      times <- times[, keep, drop = FALSE]
       results[[length(results) + 1]] <- data.frame(
         group = group_name,
-        device = rep(names(devices), each = iterations),
+        device = rep(names(devs), each = iterations),
         plot = plot_name,
         time = as.vector(times),
         file_size = rep(unname(sizes), each = iterations),
@@ -228,8 +264,8 @@ cpu_name <- function() {
   tryCatch({
     sysname <- Sys.info()[["sysname"]]
     if (sysname == "Windows") {
-      utils::readRegistry("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
-                          "HLM")$ProcessorNameString
+      suppressWarnings(utils::readRegistry("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                          "HLM"))$ProcessorNameString
     } else if (sysname == "Darwin") {
       system("sysctl -n machdep.cpu.brand_string", intern = TRUE)
     } else {

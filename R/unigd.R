@@ -24,7 +24,9 @@
 #' @param web_fonts Web fonts for SVG output, as in 'svglite': URLs,
 #'   `@import` or `@font-face` rules, `svglite::font_face()` objects or font
 #'   family names, which are looked up with [systemfonts::fonts_as_import()]
-#'   when the device opens. Only the `svg` and `svgz` renderers write them.
+#'   when the device opens. The fonts must still be available to R to measure
+#'   text. Viewers that show the SVG as an image (`<img>`, as 'httpgd' does)
+#'   load no fonts from URLs. Only the `svg` and `svgz` renderers write them.
 #'   See `vignette("b00_guide")`.
 #'
 #' @return No return value, called to initialize graphics device.
@@ -41,7 +43,7 @@
 #' # Render plot as SVG
 #' ugd_render(width = 600, height = 400, as = "svg")
 #'
-#' dev.off() # alternatively: ugd_close()
+#' dev.off()
 ugd <-
   function(width = getOption("unigd.width", 720),
            height = getOption("unigd.height", 576),
@@ -399,7 +401,7 @@ ugd_clear <- function(which = dev.cur()) {
 #' @examples
 #' ugd()
 #' hist(rnorm(100))
-#' ugd_close() # Equvalent to dev.off()
+#' ugd_close()
 #'
 #' ugd()
 #' ugd()

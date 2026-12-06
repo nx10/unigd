@@ -214,7 +214,7 @@ devices do. How each renderer draws them:
 | Gradients, tiling patterns | yes | yes; `pad` tiling is drawn once | gradients in the mean colour; no tiling |
 | Clipping paths | yes | yes | yes |
 | Masks (alpha, luminance) | yes; luminance in pixels | yes | no |
-| Groups, operators | all | blend modes; other operators fall back | as SVG |
+| Groups, operators | all | blend modes; other operators fall back | all operators fall back |
 | Stroked and filled paths | yes | yes | yes |
 | Glyph runs, variable fonts | yes, from the font file | outlines | outlines |
 
@@ -226,8 +226,10 @@ devices do. How each renderer draws them:
 - Masks: `grid::viewport(mask = <grob>)`. SVG alpha masks need a viewer that
   supports `mask-type`, as current browsers and librsvg do.
 - Groups: `grid::grid.group()`, `grid::grid.define()` and `grid::grid.use()`.
-  SVG and TikZ draw the Porter-Duff operators that SVG lacks as 'svglite'
-  does, which is exact for a source of one shape.
+  Operators a renderer lacks fall back as in 'svglite' (the source drawn over
+  the destination, with special cases for `"clear"`, `"source"`, `"dest"` and
+  `"dest.over"`), which is exact for a source of one shape. TikZ has no blend
+  modes, so they fall back too.
 - Stroked and filled paths: `grid::grid.stroke()`, `grid::grid.fill()` and
   `grid::grid.fillStroke()`. Text does not add to the path yet.
 - Glyph runs: `grid::grid.glyph()`; variable fonts need R >= 4.6. Without

@@ -45,7 +45,9 @@ on device start and reset every time \code{\link[=ugd_clear]{ugd_clear()}} is ca
 \item{web_fonts}{Web fonts for SVG output, as in 'svglite': URLs,
 \verb{@import} or \verb{@font-face} rules, \code{svglite::font_face()} objects or font
 family names, which are looked up with \code{\link[systemfonts:fonts_as_import]{systemfonts::fonts_as_import()}}
-when the device opens. Only the \code{svg} and \code{svgz} renderers write them.
+when the device opens. The fonts must still be available to R to measure
+text. Viewers that show the SVG as an image (\verb{<img>}, as 'httpgd' does)
+load no fonts from URLs. Only the \code{svg} and \code{svgz} renderers write them.
 See \code{vignette("b00_guide")}.}
 }
 \value{
@@ -64,5 +66,5 @@ plot(x, sin(x), type = "l")
 # Render plot as SVG
 ugd_render(width = 600, height = 400, as = "svg")
 
-dev.off() # alternatively: ugd_close()
+dev.off()
 }

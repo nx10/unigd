@@ -6,6 +6,11 @@
 - `json` renderer: colours keep their alpha and are written as `#RRGGBBAA` when not opaque (#63).
 - SVG output writes shorter numbers (`720` instead of `720.00`, `.75` instead of `0.75`) (#80).
 - Text output from `ugd_save()` has `\n` line endings on all platforms (#65).
+- `json` renderer: rects have a `fill`, paths a `rule` and rasters `interpolate`; `lmitre` is no longer truncated to an integer (#63).
+- TikZ output is in big points (bp) instead of TeX points (#63).
+- Portable SVG IDs end in 12 random hex digits instead of a UUID (#80).
+- `ugd_render()` and `ugd_save()` no longer print the plot ID when given one (#59).
+- C API: of the vendored 'fmt' headers only `core.h`, `base.h`, `format.h`, `format-inl.h` and `compile.h` are installed, and `unigd_api.h` no longer includes `Rinternals.h` or defines `R_NO_REMAP` (#86).
 - `ugd_test_pattern()` is no longer exported.
 <!-- Rename the heading to "# unigd 1.0.0" at release. -->
 
@@ -33,13 +38,13 @@
 - SVG output is smaller: style groups (#65) and compact numbers, clips and IDs (#80).
 - `ugd_save()` writes straight to the file, which is faster and lifts the 2 GB limit of R strings (#65).
 - Text is recorded about 2.4 times faster (#65).
-- Renders no longer wait for a replay at a new size, and clients resizing a plot no longer starve R's main thread (#66, #67).
+- Renders no longer wait for a replay at a new size, and clients resizing a plot no longer starve R's main thread (#64, #66, #67).
 
 ## Bug fixes
 
 - Replays, removes and `ugd_clear()` act on the unigd device instead of the current device (#59).
 - A client asking for a new size while R draws no longer breaks grid and 'ggplot2' code (#59, httpgd#184).
-- A replay whose plotting code fails keeps what was drawn, with a warning, as R's own devices do (#66).
+- A replay whose plotting code fails keeps what was drawn, with a warning, as R's own devices do (#64, #66).
 - Removing a plot by an invalid index or ID no longer removes the newest plot (#59).
 - `reset_par = TRUE` records the parameters of the new device (#59).
 - All `ugd_*()` functions accept plain device numbers, and `ugd_render_inline()` and `ugd_save_inline()` close only their own device (#59).

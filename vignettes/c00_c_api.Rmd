@@ -405,9 +405,11 @@ renderer is unknown, rendering fails, or the device is closing.
 status: `UNIGD_CALL_OK`, `UNIGD_CALL_FAILED` (unknown or missing plot, unknown
 renderer, rendering failed, device closing), or `UNIGD_CALL_BUSY` when a
 re-render at the requested size needed R's main thread and R could not run it
-within `wait_ms`. A busy render still returns a handle with the stored plot at
-its stored size (`NULL` if there is none), so a viewer can show
-something. `device_plots_remove_wait` and `device_plots_clear_wait` return the
+within `wait_ms`. A busy render with `wait_ms > 0` still returns a handle with
+the plot at its stored size, so a viewer can show something; with
+`wait_ms = 0`, or when the device is closing, it returns `NULL`. If there is no
+complete stored plot to fall back to, it returns `NULL` with
+`UNIGD_CALL_FAILED`. `device_plots_remove_wait` and `device_plots_clear_wait` return the
 same statuses. See [Thread safety](#thread-safety).
 
 The buffer holds the renderer's output format. For the `"json"` renderer,
@@ -490,9 +492,10 @@ failures return `NULL` or `false`, and errors are printed to the R console.
 Rendering at a new size, removing and clearing need R's main thread, so these
 calls wait until R processes events, which can take long during a computation
 or under Rserve. The `_wait` variants (revision 1) give up after `wait_ms` and
-return `UNIGD_CALL_BUSY`; a busy render returns the plot at its stored size.
-The client gets a `state_change` with a new `upid` once R runs tasks again.
-With `wait_ms = 0` nothing is queued.
+return `UNIGD_CALL_BUSY` (see [Rendering plots](#rendering-plots) for what a
+busy render returns). The client gets a `state_change` with a new `upid` once
+R runs tasks again. With `wait_ms = 0` nothing is queued and no
+`state_change` follows.
 
 A render at a new size while R is drawing the plot returns it at its current
 size, followed by a `state_change` when the drawing is done.
