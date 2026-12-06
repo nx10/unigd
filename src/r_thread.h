@@ -3,7 +3,7 @@
 
 #include <future>
 #include <thread>
-#include <type_traits>  // for std::invoke_result/result_of
+#include <type_traits>
 
 #include "async_utils.h"
 
@@ -24,17 +24,9 @@ void run_queued_tasks();
 void r_thread_impl(function_wrapper&& f);
 
 template <typename FunctionType>
-#if defined(__cplusplus) && __cplusplus >= 201703L
-std::future<typename std::invoke_result_t<FunctionType>> r_thread(FunctionType f)
-#else
-std::future<typename std::result_of<FunctionType()>::type> r_thread(FunctionType f)
-#endif
+std::future<std::invoke_result_t<FunctionType>> r_thread(FunctionType f)
 {
-#if defined(__cplusplus) && __cplusplus >= 201703L
-  typedef typename std::invoke_result_t<FunctionType> result_type;
-#else
-  typedef typename std::result_of<FunctionType()>::type result_type;
-#endif
+  using result_type = std::invoke_result_t<FunctionType>;
   std::packaged_task<result_type()> task(std::move(f));
   std::future<result_type> res(task.get_future());
   r_thread_impl(std::move(task));

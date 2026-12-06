@@ -1,5 +1,3 @@
-
-
 #' A unified R graphics backend.
 #'
 #' This function initializes a unigd graphics device.
@@ -42,7 +40,6 @@
 #'
 #' @return No return value, called to initialize graphics device.
 #'
-#' @importFrom systemfonts match_font
 #' @export
 #'
 #' @examples
@@ -114,7 +111,6 @@ stop_if_not_unigd_device <- function(which) {
 #'   `$upid`: Update ID (changes when the device has received new information),
 #'   `$active`: Is the device the currently activated device.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -140,7 +136,6 @@ ugd_state <- function(which = dev.cur()) {
 #'   `$id`: Server unique ID,
 #'   `$version`: unigd and library versions.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -165,7 +160,6 @@ ugd_info <- function(which = dev.cur()) {
 #'   `$type`: Renderer type (currently either `plot` or `other`),
 #'   `$bin`: Is the file a binary blob or text.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -193,7 +187,6 @@ ugd_renderers <- function() {
 #'
 #' @return List containing static plot IDs.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -264,7 +257,6 @@ print.unigd_pid <- function(x, ...) cat(x$id)
 #' @return Rendered plot. Text renderers return strings, binary renderers
 #'   return byte arrays.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -305,7 +297,6 @@ ugd_render <- function(page = 0,
 #'
 #' @return No return value. Plot will be saved to file.
 #'
-#' @importFrom grDevices dev.cur
 #' @importFrom tools file_ext
 #' @export
 #'
@@ -360,7 +351,6 @@ ugd_save <- function(file,
 #'
 #' @return Whether the page existed (and thereby was successfully removed).
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -386,7 +376,6 @@ ugd_remove <- function(page = 0, which = dev.cur()) {
 #'
 #' @return Whether there were any pages to remove.
 #'
-#' @importFrom grDevices dev.cur
 #' @export
 #'
 #' @examples
@@ -414,7 +403,7 @@ ugd_clear <- function(which = dev.cur()) {
 #'   has been shut down), or invisible `NULL` if `which` is not an open unigd
 #'   device.
 #'
-#' @importFrom grDevices dev.cur dev.list dev.off dev.set
+#' @importFrom grDevices dev.list dev.off dev.set
 #' @export
 #'
 #' @examples

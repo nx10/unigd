@@ -225,3 +225,9 @@ test_that("the API revision follows the unigd version", {
   expect_equal(unigd_test_api_revision_of_("unigd 1.0.0"), 2L)
   expect_equal(unigd_test_api_revision_of_("other 1.0.0"), 0L)
 })
+
+test_that("the version string of the C API matches DESCRIPTION", {
+  ugd()
+  on.exit(dev.off())
+  expect_identical(ugd_info()$version$unigd, as.character(packageVersion("unigd")))
+})

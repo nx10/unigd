@@ -56,9 +56,8 @@ jobs:
   #     - name: Run clang-tidy
   #       run: |
   #         clang-tidy src/*.cpp \
-  #           --extra-arg=-std=c++14 \
+  #           --extra-arg=-std=c++17 \
   #           --extra-arg=-DFMT_HEADER_ONLY \
-  #           --extra-arg=-Isrc/lib \
   #           --extra-arg=-Iinst/include \
   #           --extra-arg=-I${{ steps.includes.outputs.r_include }} \
   #           --extra-arg=-I${{ steps.includes.outputs.cpp11_include }} \

@@ -4,9 +4,11 @@
 \name{unigd-package}
 \alias{unigd}
 \alias{unigd-package}
-\title{unigd: Universal graphics device}
+\title{unigd: Universal Graphics Device}
 \description{
-Universal graphics device
+\if{html}{\figure{logo.png}{options: style='float: right' alt='logo' width='120'}}
+
+A unified R graphics backend. Render R graphics fast and easy to many common file formats. Provides a thread safe 'C' interface for asynchronous rendering of R graphics.
 }
 \seealso{
 Useful links:
@@ -36,10 +38,7 @@ Other contributors:
   \item Yixuan Qiu (Contributor to included svglite code) [copyright holder]
   \item Håkon Malmedal (Contributor to included svglite code) [copyright holder]
   \item RStudio (Copyright holder of included svglite code) [copyright holder]
-  \item Brett Robinson (Author of included belle library) [copyright holder]
-  \item Google (Copyright holder of included material design icons) [copyright holder]
   \item Victor Zverovich (Author of included fmt library) [copyright holder]
-  \item Andrzej Krzemienski (Author of included std::experimental::optional library) [copyright holder]
 }
 
 }

@@ -277,3 +277,14 @@ test_that("invalid UTF-8 becomes U+FFFD and latin1 text is converted", {
     expect_gt(length(ugd_render(as = "png")), 0)
   }
 })
+
+test_that("unnamed font lists give a clear error", {
+  expect_error(
+    ugd(user_fonts = list(list(plain = "font.ttf"))),
+    "named by font family"
+  )
+  expect_error(
+    ugd(system_fonts = list("Arial")),
+    "named by font family"
+  )
+})

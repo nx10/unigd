@@ -68,5 +68,5 @@ UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),
 
 $(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes))
 
-PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -Ilib -I../inst/include -DFMT_HEADER_ONLY
+PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -I../inst/include -DFMT_HEADER_ONLY
 PKG_LIBS = $(UNIGD_LIBS)

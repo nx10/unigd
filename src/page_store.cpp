@@ -3,7 +3,6 @@
 
 #include <atomic>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 
 #include "unigd_commons.h"
@@ -23,13 +22,13 @@ inline std::size_t page_store::m_index_to_pos(ex::plot_relative_t t_index)
   return (t_index < 0 ? (m_pages.size() + t_index) : t_index);
 }
 
-std::experimental::optional<ex::plot_relative_t> page_store::normalize_index(
+std::optional<ex::plot_relative_t> page_store::normalize_index(
     ex::plot_relative_t t_index)
 {
   const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
   if (!m_valid_index(t_index))
   {
-    return std::experimental::nullopt;
+    return std::nullopt;
   }
   return m_index_to_pos(t_index);
 }
@@ -158,7 +157,7 @@ bool page_store::remove(ex::plot_relative_t t_index, bool t_silent)
   {
     if (m_staged->pos == index)
     {
-      m_staged = std::experimental::nullopt;
+      m_staged = std::nullopt;
     }
     else if (m_staged->pos > index)
     {
@@ -185,7 +184,7 @@ bool page_store::remove_all()
     p.clear();
   }*/
   m_pages.clear();
-  m_staged = std::experimental::nullopt;
+  m_staged = std::nullopt;
   m_inc_upid();
   return true;
 }
@@ -253,7 +252,7 @@ void page_store::rewrite_scope::commit(bool t_incomplete)
   {
     m_store.m_staged->page->incomplete = t_incomplete;
     m_store.m_pages[m_store.m_staged->pos] = std::move(m_store.m_staged->page);
-    m_store.m_staged = std::experimental::nullopt;
+    m_store.m_staged = std::nullopt;
   }
 }
 
@@ -264,7 +263,7 @@ page_store::rewrite_scope::~rewrite_scope()
     return;
   }
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store.m_store_mutex);
-  m_store.m_staged = std::experimental::nullopt;
+  m_store.m_staged = std::nullopt;
 }
 
 bool page_store::render(ex::plot_relative_t t_index, renderers::render_target* t_renderer,
@@ -344,14 +343,13 @@ page_store::render_status page_store::m_render_if_size(
   return t_renderer->ok() ? render_status::rendered : render_status::failed;
 }
 
-std::experimental::optional<ex::plot_index_t> page_store::find_index(ex::plot_id_t t_id)
+std::optional<ex::plot_index_t> page_store::find_index(ex::plot_id_t t_id)
 {
   const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
   return m_find_index(t_id);
 }
 
-std::experimental::optional<ex::plot_index_t> page_store::m_find_index(
-    ex::plot_id_t t_id) const
+std::optional<ex::plot_index_t> page_store::m_find_index(ex::plot_id_t t_id) const
 {
   for (std::size_t i = 0; i != m_pages.size(); i++)
   {
@@ -360,7 +358,7 @@ std::experimental::optional<ex::plot_index_t> page_store::m_find_index(
       return static_cast<ex::plot_index_t>(i);
     }
   }
-  return std::experimental::nullopt;
+  return std::nullopt;
 }
 
 bool page_store::stats(ex::plot_id_t t_id, page_stats* t_stats)

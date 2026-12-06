@@ -1,29 +1,8 @@
 #ifndef __UNIGD_GENERIC_DEV_H__
 #define __UNIGD_GENERIC_DEV_H__
 
-// C++ wrapper around R's graphics device interface (DevDesc / R_ext/GraphicsDevice.h).
-//
-// Provides a virtual method for each DevDesc callback, so subclasses can
-// override only the operations they need. All coordinates are in device units
-// (points by default, 72 per inch). Colors are 32-bit ABGR integers
-// (see R_RGB, R_RGBA macros).
-//
-// Usage:
-//
-//   class my_device : public generic_dev<my_device> {
-//     // override dev_line, dev_rect, ... as needed
-//   };
-//
-//   auto dev = std::make_shared<my_device>(width, height, pointsize, fill);
-//   dev->create("my_device");
-//
-// The template parameter T (CRTP) must be the subclass itself. This enables
-// type-safe downcasts via from_device_number<T>().
-//
-// Lifetime: the device must be created as a std::shared_ptr *before* calling
-// create(), which calls shared_from_this(). R co-owns the shared_ptr through
-// device_container stored in dd->deviceSpecific. The shared_ptr is released
-// when R closes the device (dev_close callback).
+// DevDesc callbacks as virtual methods. Create the device as a shared_ptr
+// before create(); R owns a reference until dev_close().
 
 #define R_NO_REMAP
 #include <R_ext/GraphicsEngine.h>
@@ -194,25 +173,12 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     return std::static_pointer_cast<T>(generic_from_device_number(devnum));
   }
 
-  std::shared_ptr<generic_dev> getptr() { return this->shared_from_this(); }
-
-  static int make_device(const char* t_device_name, generic_dev* t_dev);
-
   // This device's own DevDesc, or nullptr before create() and after close.
   // R thread only.
   pDevDesc own_pDevDesc() const { return m_dd; }
 
   // =========================================================================
-  //  DEVICE CALLBACKS
-  //
-  //  Override these virtual methods in your subclass. All have safe no-op
-  //  defaults. The wrapper wires each one into the corresponding DevDesc
-  //  function pointer via a stateless lambda trampoline in setup().
-  //
-  //  gc (pGEcontext) carries the current graphics state: col, fill, lwd,
-  //  lty, font, cex, ps, etc. dd (pDevDesc) is the low-level device
-  //  descriptor -- use it to read/write device dimensions or to access
-  //  deviceSpecific data.
+  //  DEVICE CALLBACKS (no-op defaults)
   // =========================================================================
 
   // --- Lifecycle ---
@@ -297,11 +263,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
   // --- Raster operations ---
 
-  // Capture the current device contents as an integer matrix of R colors
-  // (row-major ABGR). Requires m_df_cap = true. Return R_NilValue if
-  // capture is not possible.
-  virtual SEXP dev_cap(pDevDesc dd) { return R_NilValue; }
-
   // Draw a raster image. raster is row-major ABGR, w*h pixels.
   // (x,y) is the bottom-left corner, rot is degrees counter-clockwise.
   virtual void dev_raster(unsigned int* raster, int w, int h, double x, double y,
@@ -310,7 +271,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   {
   }
 
-  // --- Graphical definitions (R >= 4.1, R_GE_version >= 13) ---
+  // --- Graphical definitions ---
   //
   // Patterns, clipping paths, and masks are R-level objects. The set*
   // methods receive a definition and must return an opaque SEXP reference
@@ -333,7 +294,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
   virtual void dev_releaseMask(SEXP ref, pDevDesc dd) {}
 
-  // --- Groups and composed paths (R >= 4.2, R_GE_version >= 15) ---
+  // --- Groups and composed paths ---
   //
   // Groups allow compositing: source is drawn on top of destination using
   // the Porter-Duff or blend operator op (R_GE_compositeOver, etc.).
@@ -357,7 +318,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
   virtual void dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) {}
 
-  // --- Advanced typesetting (R >= 4.3, R_GE_version >= 16) ---
+  // --- Glyphs ---
 
   // Render pre-positioned glyphs. glyphs[i] is a glyph ID in the font
   // described by the SEXP font parameter (file path, index, family, etc.,
@@ -368,14 +329,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   }
 
   // --- Interactive / optional callbacks ---
-
-  // Wait for a mouse click and return the location in device coordinates.
-  // Return TRUE if a location was obtained, FALSE to cancel.
-  // Only wired if m_df_locator is true.
-  virtual Rboolean dev_locator(double* x, double* y, pDevDesc dd)
-  {
-    return static_cast<Rboolean>(0);
-  }
 
   // Control output buffering. R calls this with increasing level to hold
   // output and level=0 to flush. Return the current hold level.
@@ -394,7 +347,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   // code: 1 = start, 2 = poll, 0 = done.
   virtual void dev_eventHelper(pDevDesc dd, int code) {}
 
-  // --- Device capabilities (R >= 4.2, R_GE_version >= 15) ---
+  // --- Device capabilities ---
   //
   // Called by dev.capabilities(). Receives a pre-allocated list and must
   // fill in integer values for each capability index. Values: 0 = no
@@ -414,30 +367,16 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     c[R_GE_capability_compositing] = cpp11::writable::integers({0});
     c[R_GE_capability_transformations] = cpp11::writable::integers({0});
     c[R_GE_capability_paths] = cpp11::writable::integers({0});
-#if R_GE_version >= 16
     c[R_GE_capability_glyphs] = cpp11::writable::integers({0});
-#endif
 #if R_GE_version >= 17
     c[R_GE_capability_variableFonts] = cpp11::writable::integers({0});
 #endif
     return cpp11::as_sexp(c);
   }
 
-  // =========================================================================
-  //  FEATURE FLAGS
-  //
-  //  Set these *before* calling create(). They control which optional
-  //  DevDesc callbacks are wired and what dev.capabilities() reports.
-  // =========================================================================
-
-  // Enable the dev_cap callback and report haveCapture=yes.
-  bool m_df_cap = false;
-
-  // Enable the R display list (allows recordPlot/replayPlot).
+  // Enable the R display list (allows recordPlot/replayPlot). Set before
+  // create().
   bool m_df_displaylist = false;
-
-  // Enable the dev_locator callback and report haveLocator=yes.
-  bool m_df_locator = false;
 
   // =========================================================================
   //  INITIAL VALUES
@@ -450,7 +389,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   const double m_initial_height;
   const double m_initial_pointsize;
   const int m_initial_fill = R_RGB(255, 255, 255);
-  const int m_initial_col = R_RGB(0, 0, 0);
 
  private:
   pDevDesc m_dd{nullptr};
@@ -493,7 +431,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
     // Initial graphics state (sets par("fg"), par("bg"), etc.)
     dd->startfill = m_initial_fill;
-    dd->startcol = m_initial_col;
+    dd->startcol = R_RGB(0, 0, 0);
     dd->startps = m_initial_pointsize;
     dd->startlty = 0;
     dd->startfont = 1;
@@ -592,7 +530,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
                                            interpolate, gc, dd);
           });
     };
-#if R_GE_version >= 13
     dd->setPattern = [](SEXP pattern, pDevDesc dd)
     {
       return device_call([&] { return from_dd(dd)->dev_setPattern(pattern, dd); });
@@ -617,8 +554,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     {
       return device_call([&] { return from_dd(dd)->dev_releaseMask(ref, dd); });
     };
-#endif
-#if R_GE_version >= 15
     dd->defineGroup = [](SEXP source, int op, SEXP destination, pDevDesc dd)
     {
       return device_call(
@@ -645,17 +580,12 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       return device_call([&] { return from_dd(dd)->dev_fillStroke(path, rule, gc, dd); });
     };
 
-    // From "SEXP devcap(SEXP args)" in "grDevices/src/devices.c" it seems
-    // that this function may be used to set some entries to the capability list.
-    // Must return a list of the correct length and only integers.
-    // ugd(); dev.capabilities()
+    // Must return the list with integer entries only.
     dd->capabilities = [](SEXP t_cap)
     {
       return device_call(
           [&] { return from_dd(GEcurrentDevice()->dev)->dev_capabilities(t_cap); });
     };
-#endif
-#if R_GE_version >= 16
     dd->glyph = [](int n, int* glyphs, double* x, double* y, SEXP font, double size,
                    int colour, double rot, pDevDesc dd)
     {
@@ -665,19 +595,6 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
             return from_dd(dd)->dev_glyph(n, glyphs, x, y, font, size, colour, rot, dd);
           });
     };
-#endif
-
-    if (m_df_cap)
-    {
-      dd->cap = [](pDevDesc dd)
-      {
-        return device_call([&] { return from_dd(dd)->dev_cap(dd); });
-      };
-    }
-    else
-    {
-      dd->cap = nullptr;
-    }
 
     // UTF-8 support: all text goes through the UTF-8 entry points
     // (textUTF8/strWidthUTF8), which we alias to the regular ones since
@@ -728,14 +645,12 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     dd->canGenMouseMove = static_cast<Rboolean>(0);
     dd->canGenMouseUp = static_cast<Rboolean>(0);
     dd->canGenKeybd = static_cast<Rboolean>(0);
-#if R_GE_version >= 12
     dd->canGenIdle = static_cast<Rboolean>(0);
-#endif
     dd->gettingEvent = static_cast<Rboolean>(0);
 
     dd->haveRaster = 2;
-    dd->haveCapture = m_df_cap ? 2 : 1;
-    dd->haveLocator = m_df_locator ? 2 : 1;
+    dd->haveCapture = 1;
+    dd->haveLocator = 1;
 
     dd->newFrameConfirm = [](pDevDesc dd)
     {
@@ -754,36 +669,17 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     {
       return device_call([&] { return from_dd(dd)->dev_holdflush(dd, level); });
     };
-    if (m_df_locator)
-    {
-      dd->locator = [](double* x, double* y, pDevDesc dd)
-      {
-        return device_call([&] { return from_dd(dd)->dev_locator(x, y, dd); });
-      };
-    }
 
-#if R_GE_version >= 14
     // When TRUE, the engine skips its own clipping and relies entirely on
     // the device's dev_clip implementation.
     dd->deviceClip = static_cast<Rboolean>(0);
-#endif
 
     // Advertise the highest graphics engine version this device supports.
     // The engine uses this to decide which callbacks are safe to call.
-#if R_GE_version == 13
-    dd->deviceVersion = R_GE_definitions;
-#endif
-#if R_GE_version == 14
-    dd->deviceVersion = R_GE_deviceClip;
-#endif
-#if R_GE_version == 15
-    dd->deviceVersion = R_GE_group;
-#endif
-#if R_GE_version == 16
-    dd->deviceVersion = R_GE_glyphs;
-#endif
 #if R_GE_version >= 17
     dd->deviceVersion = R_GE_fontVar;
+#else
+    dd->deviceVersion = R_GE_glyphs;
 #endif
 
     // Device specific

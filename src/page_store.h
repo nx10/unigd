@@ -2,10 +2,10 @@
 #define __UNIGD_PAGE_STORE_H__
 
 #include <atomic>
-#include <compat/optional.hpp>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <stdint.h>
 #include <string>
@@ -29,9 +29,8 @@ class page_store
   page_store(page_store&&) = delete;
   page_store& operator=(page_store&&) = delete;
 
-  std::experimental::optional<ex::plot_index_t> find_index(ex::plot_id_t t_id);
-  std::experimental::optional<ex::plot_relative_t> normalize_index(
-      ex::plot_relative_t t_index);
+  std::optional<ex::plot_index_t> find_index(ex::plot_id_t t_id);
+  std::optional<ex::plot_relative_t> normalize_index(ex::plot_relative_t t_index);
 
   bool render(ex::plot_relative_t t_index, renderers::render_target* t_renderer,
               double t_scale);
@@ -116,7 +115,7 @@ class page_store
     std::shared_ptr<renderers::Page> page;
   };
 
-  std::experimental::optional<staged_page> m_staged{};
+  std::optional<staged_page> m_staged{};
   int m_upid = 0;
   bool m_device_active = true;
 
@@ -124,7 +123,7 @@ class page_store
 
   inline bool m_valid_index(ex::plot_relative_t t_index);
   inline size_t m_index_to_pos(ex::plot_relative_t t_index);
-  std::experimental::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
+  std::optional<ex::plot_index_t> m_find_index(ex::plot_id_t t_id) const;
   // Runs t_fun on the page writes to t_index go to. R thread only.
   template <typename F>
   bool m_write(ex::plot_relative_t t_index, F&& t_fun);

@@ -41,7 +41,7 @@
 #include <R_ext/GraphicsEngine.h>
 #include <Rinternals.h>
 
-#include <compat/optional.hpp>
+#include <optional>
 #include <fmt/format.h>
 
 #define private public

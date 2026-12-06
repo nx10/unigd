@@ -1,8 +1,4 @@
-#' unigd: Universal graphics device
-#'
-#' Universal graphics device
-#'
-#' @name unigd-package
+#' @importFrom grDevices dev.cur
 #' @useDynLib unigd, .registration=TRUE
 "_PACKAGE"
 
