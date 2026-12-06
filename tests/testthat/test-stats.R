@@ -207,6 +207,8 @@ test_that("the C API reports the stats of stored plots", {
   expect_equal(st$size, 24)
   expect_equal(st$height, 300)
   expect_equal(st$draw_calls, -1)
+  # Whole members only
+  expect_equal(unigd_test_plot_stats_(dev.cur(), -1, 30)$size, 24)
   # Too small to hold the size
   expect_null(unigd_test_plot_stats_(dev.cur(), -1, 4))
   expect_equal(unigd_test_plot_stats_(dev.cur(), -1, 0)$size,

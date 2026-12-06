@@ -75,8 +75,9 @@ extern "C"
 
     // What a stored plot draws (API revision 2, unigd >= 0.2.0.9005), for
     // clients that pick an output format by cost. Counted when R draws, so
-    // reading them is cheap. The content of patterns, masks, groups,
-    // clipping paths and stroked and filled paths counts once per plot.
+    // reading them is cheap. An estimate: the content of patterns, masks,
+    // groups, clipping paths and stroked and filled paths counts once per
+    // stream, but nested reuse and repeated clip paths may count again.
     // Members are only ever appended: the client sets size, and unigd fills
     // the members that fit in it.
     struct unigd_plot_stats

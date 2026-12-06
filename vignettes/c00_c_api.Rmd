@@ -445,10 +445,12 @@ if (unigd_api_v1_revision(api) >= 2) {
 ```
 
 Pass `(UNIGD_PLOT_ID)-1` for the newest plot. It returns `false` if the plot
-does not exist or `size` is too small to hold the `size` member. The content
-of patterns, masks, groups, clipping paths and stroked and filled paths
-counts once per plot, as the SVG renderers define it once; glyph runs count
-at each use. The `"meta"` renderer writes the same counts as its `"stats"`
+does not exist or `size` is too small to hold the `size` member; it copies
+whole 8 byte members and writes the bytes it filled back to `size`. The
+content of patterns, masks, groups, clipping paths and stroked and filled
+paths is counted once per stream; nested reuse and repeated clip paths may
+count more than once (the counts are an estimate for choosing a format).
+Glyph runs count at each use, and bitmap glyphs count as rasters. The `"meta"` renderer writes the same counts as its `"stats"`
 object.
 
 ## Retrieving a client from a device

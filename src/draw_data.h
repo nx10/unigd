@@ -528,9 +528,9 @@ struct DrawState
 // Counts of what a draw stream draws, kept as it is recorded, so clients can
 // estimate what rendering it costs (httpgd picks SVG or PNG by them). The
 // content of patterns, masks, groups and stroked and filled paths counts once
-// per stream, when the stream first uses it, as the SVG renderers define it
-// once; a page adds its clipping paths (Page::stats()). Glyph runs count at
-// every use.
+// per stream, when the stream first uses it (nested reuse counts again); a
+// page adds its clipping paths (Page::stats()). Glyph runs count at every
+// use, bitmap glyphs also as rasters.
 struct DrawStats
 {
   uint64_t markers{0};  // circles

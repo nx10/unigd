@@ -259,8 +259,9 @@ bool api_plot_stats(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id, unigd_plot_stats*
                          s.rasters,
                          s.raster_pixels,
                          s.group_uses};
-    // A client built against an older header knows fewer members.
-    out.size = std::min<uint64_t>(stats->size, sizeof(out));
+    // A client built against an older header knows fewer members; copy
+    // whole 8 byte members only.
+    out.size = std::min<uint64_t>(stats->size, sizeof(out)) / 8 * 8;
     std::memcpy(stats, &out, static_cast<std::size_t>(out.size));
     return true;
   }

@@ -838,6 +838,12 @@ void DrawStream::glyphs(color_t t_col, const glyph_run_ptr& t_run, const mask_pt
     if (g.outline != nullptr)
     {
       m_own.glyph_points += g.outline->points.size();
+      if (!g.outline->raster.empty())
+      {
+        // bitmap glyph, drawn as an image
+        ++m_own.rasters;
+        m_own.raster_pixels += static_cast<uint64_t>(g.outline->wh.x) * g.outline->wh.y;
+      }
     }
   }
 }

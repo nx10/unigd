@@ -410,6 +410,10 @@ test_that("bitmap glyphs (colour emoji without outlines) are drawn as images", {
   svg <- xml2::read_xml(ugd_render(as = "svg"))
   images <- xml2::xml_find_all(svg, "//*[local-name()='image']")
   expect_length(images, 1)
+  # plot stats count it as a raster
+  stats <- jsonlite::fromJSON(ugd_render(as = "meta"))$stats
+  expect_equal(stats$rasters, 1)
+  expect_gt(stats$raster_pixels, 0)
   # about the size of the glyph
   expect_equal(as.numeric(xml2::xml_attr(images[[1]], "width")), 30, tolerance = 0.3)
   if (has_png()) {
