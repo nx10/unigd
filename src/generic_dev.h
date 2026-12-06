@@ -97,9 +97,8 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 
   virtual ~generic_dev() = default;
 
-  // Register this device with R's graphics engine.
-  // Must be called on a live shared_ptr (shared_from_this).
-  // Returns the 1-based R device number on success.
+  // Adds the device to R's graphics engine; returns its 1-based number.
+  // Call on a live shared_ptr (shared_from_this).
   int create(const char* t_device_name)
   {
     // These can longjmp on failure, so allocate the container after.
@@ -131,10 +130,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     return devnum + 1;
   }
 
-  // --- Device lookup utilities ---
-
-  // Extract the generic_dev pointer from a DevDesc. No type or ownership
-  // checking -- caller must guarantee dd belongs to this device type.
+  // Unchecked: dd must belong to this device type.
   static inline generic_dev<T>* from_dd(pDevDesc dd)
   {
     return static_cast<device_container*>(dd->deviceSpecific)->device.get();
@@ -177,187 +173,52 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   // R thread only.
   pDevDesc own_pDevDesc() const { return m_dd; }
 
-  // =========================================================================
-  //  DEVICE CALLBACKS (no-op defaults)
-  // =========================================================================
-
-  // --- Lifecycle ---
-
-  // The device became the active device (e.g. dev.set()).
-  virtual void dev_activate(pDevDesc dd) {}
-
-  // Another device became active.
-  virtual void dev_deactivate(pDevDesc dd) {}
-
-  // The device is being closed (dev.off()). Release resources here.
-  // The shared_ptr preventing destruction is released immediately after.
-  virtual void dev_close(pDevDesc dd) {}
-
-  // --- Drawing primitives ---
-  // All coordinates are in device units. Colors come from gc->col (stroke)
-  // and gc->fill. NA_INTEGER means "don't draw" / "don't fill".
-
-  // Restrict subsequent drawing to the rectangle (x0,y0)-(x1,y1).
-  virtual void dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd) {}
-
-  // Report the current device dimensions. The default values from
-  // dd->left/top/right/bottom are pre-filled before this is called;
-  // override to report a dynamically resized device.
+  // The DevDesc callbacks (see R_ext/GraphicsDevice.h).
+  virtual void dev_activate(pDevDesc dd) = 0;
+  virtual void dev_deactivate(pDevDesc dd) = 0;
+  // The shared_ptr that keeps the device alive is released right after.
+  virtual void dev_close(pDevDesc dd) = 0;
+  virtual void dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd) = 0;
+  // The values are pre-filled with dd->left/right/bottom/top.
   virtual void dev_size(double* left, double* right, double* bottom, double* top,
-                        pDevDesc dd)
-  {
-  }
-
-  // Begin a new page. Fill background with gc->fill if opaque.
-  virtual void dev_newPage(pGEcontext gc, pDevDesc dd) {}
-
+                        pDevDesc dd) = 0;
+  virtual void dev_newPage(pGEcontext gc, pDevDesc dd) = 0;
   virtual void dev_line(double x1, double y1, double x2, double y2, pGEcontext gc,
-                        pDevDesc dd)
-  {
-  }
-
-  // Draw text at (x,y) rotated by rot degrees. hadj is horizontal
-  // adjustment: 0 = left-aligned, 0.5 = centered, 1 = right-aligned.
+                        pDevDesc dd) = 0;
   virtual void dev_text(double x, double y, const char* str, double rot, double hadj,
-                        pGEcontext gc, pDevDesc dd)
-  {
-  }
-
-  // Return the width of str in device units. Used for text layout.
-  // Must return 0 if metrics are unavailable.
-  virtual double dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd) { return 0; }
-
+                        pGEcontext gc, pDevDesc dd) = 0;
+  virtual double dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd) = 0;
   virtual void dev_rect(double x0, double y0, double x1, double y1, pGEcontext gc,
-                        pDevDesc dd)
-  {
-  }
-
-  // r is in x-axis device units (relevant if pixels are non-square).
-  virtual void dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd) {}
-
-  virtual void dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevDesc dd) {}
-
-  virtual void dev_polyline(int n, double* x, double* y, pGEcontext gc, pDevDesc dd) {}
-
-  // Draw one or more sub-paths as a single compound path.
-  // npoly = number of sub-paths, nper[i] = number of points in sub-path i.
-  // winding: TRUE = nonzero winding rule, FALSE = even-odd rule.
+                        pDevDesc dd) = 0;
+  virtual void dev_circle(double x, double y, double r, pGEcontext gc, pDevDesc dd) = 0;
+  virtual void dev_polygon(int n, double* x, double* y, pGEcontext gc, pDevDesc dd) = 0;
+  virtual void dev_polyline(int n, double* x, double* y, pGEcontext gc, pDevDesc dd) = 0;
   virtual void dev_path(double* x, double* y, int npoly, int* nper, Rboolean winding,
-                        pGEcontext gc, pDevDesc dd)
-  {
-  }
-
-  // Called when R starts (mode=1) or stops (mode=0) a batch of drawing
-  // operations. Can be used to buffer output.
-  virtual void dev_mode(int mode, pDevDesc dd) {}
-
-  // --- Text metrics ---
-
-  // Return ascent, descent, and width for a single character c in device
-  // units. In a UTF-8 locale c is a Unicode code point; in an 8-bit locale
-  // it is a char. Must set all three to 0 if metrics are unavailable.
+                        pGEcontext gc, pDevDesc dd) = 0;
+  virtual void dev_mode(int mode, pDevDesc dd) = 0;
   virtual void dev_metricInfo(int c, pGEcontext gc, double* ascent, double* descent,
-                              double* width, pDevDesc dd)
-  {
-  }
-
-  // --- Raster operations ---
-
-  // Draw a raster image. raster is row-major ABGR, w*h pixels.
-  // (x,y) is the bottom-left corner, rot is degrees counter-clockwise.
+                              double* width, pDevDesc dd) = 0;
   virtual void dev_raster(unsigned int* raster, int w, int h, double x, double y,
                           double width, double height, double rot, Rboolean interpolate,
-                          pGEcontext gc, pDevDesc dd)
-  {
-  }
-
-  // --- Graphical definitions ---
-  //
-  // Patterns, clipping paths, and masks are R-level objects. The set*
-  // methods receive a definition and must return an opaque SEXP reference
-  // that the engine will pass back in subsequent drawing calls
-  // (via gc->patternFill) and eventually to the matching release* method.
-  // Return R_NilValue to indicate the feature is unsupported.
-  //
-  // Report support levels through dev_capabilities() so R can query them
-  // via dev.capabilities().
-
-  virtual SEXP dev_setPattern(SEXP pattern, pDevDesc dd) { return R_NilValue; }
-
-  virtual void dev_releasePattern(SEXP ref, pDevDesc dd) {}
-
-  virtual SEXP dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd) { return R_NilValue; }
-
-  virtual void dev_releaseClipPath(SEXP ref, pDevDesc dd) {}
-
-  virtual SEXP dev_setMask(SEXP path, SEXP ref, pDevDesc dd) { return R_NilValue; }
-
-  virtual void dev_releaseMask(SEXP ref, pDevDesc dd) {}
-
-  // --- Groups and composed paths ---
-  //
-  // Groups allow compositing: source is drawn on top of destination using
-  // the Porter-Duff or blend operator op (R_GE_compositeOver, etc.).
-  // Return an opaque reference from defineGroup; pass it back to useGroup
-  // to render. trans is an affine transformation matrix or R_NilValue.
-
-  virtual SEXP dev_defineGroup(SEXP source, int op, SEXP destination, pDevDesc dd)
-  {
-    return R_NilValue;
-  }
-
-  virtual void dev_useGroup(SEXP ref, SEXP trans, pDevDesc dd) {}
-
-  virtual void dev_releaseGroup(SEXP ref, pDevDesc dd) {}
-
-  // Stroke / fill a path defined by an R drawing function.
-  // rule: R_GE_nonZeroWindingRule or R_GE_evenOddRule.
-  virtual void dev_stroke(SEXP path, const pGEcontext gc, pDevDesc dd) {}
-
-  virtual void dev_fill(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) {}
-
-  virtual void dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) {}
-
-  // --- Glyphs ---
-
-  // Render pre-positioned glyphs. glyphs[i] is a glyph ID in the font
-  // described by the SEXP font parameter (file path, index, family, etc.,
-  // and variable font axes with R >= 4.6, R_GE_version >= 17).
+                          pGEcontext gc, pDevDesc dd) = 0;
+  virtual SEXP dev_setPattern(SEXP pattern, pDevDesc dd) = 0;
+  virtual void dev_releasePattern(SEXP ref, pDevDesc dd) = 0;
+  virtual SEXP dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd) = 0;
+  virtual void dev_releaseClipPath(SEXP ref, pDevDesc dd) = 0;
+  virtual SEXP dev_setMask(SEXP path, SEXP ref, pDevDesc dd) = 0;
+  virtual void dev_releaseMask(SEXP ref, pDevDesc dd) = 0;
+  virtual SEXP dev_defineGroup(SEXP source, int op, SEXP destination, pDevDesc dd) = 0;
+  virtual void dev_useGroup(SEXP ref, SEXP trans, pDevDesc dd) = 0;
+  virtual void dev_releaseGroup(SEXP ref, pDevDesc dd) = 0;
+  virtual void dev_stroke(SEXP path, const pGEcontext gc, pDevDesc dd) = 0;
+  virtual void dev_fill(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) = 0;
+  virtual void dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) = 0;
   virtual void dev_glyph(int n, int* glyphs, double* x, double* y, SEXP font, double size,
-                         int colour, double rot, pDevDesc dd)
-  {
-  }
+                         int colour, double rot, pDevDesc dd) = 0;
+  virtual void dev_onExit(pDevDesc dd) = 0;
 
-  // --- Interactive / optional callbacks ---
-
-  // Control output buffering. R calls this with increasing level to hold
-  // output and level=0 to flush. Return the current hold level.
-  // Default returns 0 (always flush immediately).
-  virtual int dev_holdflush(pDevDesc dd, int level) { return 0; }
-
-  // Custom new-frame confirmation (e.g. for par(ask=TRUE)).
-  // Return TRUE if handled by the device, FALSE to let the engine handle it.
-  virtual Rboolean dev_newFrameConfirm(pDevDesc dd) { return static_cast<Rboolean>(0); }
-
-  // Called by GEonExit when R aborts an operation. Use for cleanup that
-  // can't wait for dev_close.
-  virtual void dev_onExit(pDevDesc dd) {}
-
-  // Called during getGraphicsEvent() processing.
-  // code: 1 = start, 2 = poll, 0 = done.
-  virtual void dev_eventHelper(pDevDesc dd, int code) {}
-
-  // --- Device capabilities ---
-  //
-  // Called by dev.capabilities(). Receives a pre-allocated list and must
-  // fill in integer values for each capability index. Values: 0 = no
-  // support (or NA), 1+ = supported (meaning varies per capability).
-  //
-  // Note: the R API for this callback does not pass pDevDesc. The wrapper
-  // dispatches through GEcurrentDevice() which is valid during this call.
-  //
-  // Override this to report supported features. Call the base implementation
-  // first if you only want to override specific entries.
+  // Fills the list dev.capabilities() returns: integers only, 0 for none.
+  // This one reports no support.
   virtual SEXP dev_capabilities(SEXP cap)
   {
     auto c = cpp11::writable::list(cap);
@@ -374,16 +235,8 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     return cpp11::as_sexp(c);
   }
 
-  // Enable the R display list (allows recordPlot/replayPlot). Set before
-  // create().
+  // Enables R's display list (recordPlot()). Set before create().
   bool m_df_displaylist = false;
-
-  // =========================================================================
-  //  INITIAL VALUES
-  //
-  //  Set these *before* calling create() to override defaults.
-  //  Width/height/pointsize are passed through the constructor.
-  // =========================================================================
 
   const double m_initial_width;
   const double m_initial_height;
@@ -417,10 +270,8 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     device_call_noexcept("close", [&] { container->device->dev_close(dd); });
   }
 
-  // Allocate and populate a DevDesc, wiring all callbacks to this object's
-  // virtual methods. Called once from create(). The DevDesc is calloc'd so
-  // all fields start at zero/NULL; only non-zero values need explicit
-  // assignment.
+  // A DevDesc with the callbacks wired to this object's virtual methods.
+  // calloc'd: fields not set here are zero or NULL.
   pDevDesc setup(device_container* t_device_specific)
   {
     pDevDesc dd = (DevDesc*)calloc(1, sizeof(DevDesc));
@@ -429,17 +280,14 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       return dd;
     }
 
-    // Initial graphics state (sets par("fg"), par("bg"), etc.)
+    // Initial par("fg"), par("bg"), etc.
     dd->startfill = m_initial_fill;
     dd->startcol = R_RGB(0, 0, 0);
     dd->startps = m_initial_pointsize;
-    dd->startlty = 0;
     dd->startfont = 1;
     dd->startgamma = 1;
     dd->gamma = 1;
 
-    // Drawing callbacks -- each lambda extracts the generic_dev from
-    // dd->deviceSpecific and forwards to the corresponding virtual method.
     dd->activate = [](pDevDesc dd)
     {
       return device_call([&] { return from_dd(dd)->dev_activate(dd); });
@@ -580,7 +428,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
       return device_call([&] { return from_dd(dd)->dev_fillStroke(path, rule, gc, dd); });
     };
 
-    // Must return the list with integer entries only.
+    // R passes no DevDesc here.
     dd->capabilities = [](SEXP t_cap)
     {
       return device_call(
@@ -596,93 +444,52 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
           });
     };
 
-    // UTF-8 support: all text goes through the UTF-8 entry points
-    // (textUTF8/strWidthUTF8), which we alias to the regular ones since
-    // dev_text/dev_strWidth already handle UTF-8.
+    // dev_text and dev_strWidth take UTF-8.
     dd->wantSymbolUTF8 = static_cast<Rboolean>(1);
     dd->hasTextUTF8 = static_cast<Rboolean>(1);
     dd->textUTF8 = dd->text;
     dd->strWidthUTF8 = dd->strWidth;
     dd->useRotatedTextInContour = static_cast<Rboolean>(1);
 
-    // Screen Dimensions in pts
+    // In points (1/72 inch), as other devices
     dd->left = 0;
     dd->top = 0;
     dd->right = m_initial_width;
     dd->bottom = m_initial_height;
-
-    // Initial clip region
     dd->clipLeft = dd->left;
     dd->clipTop = dd->top;
     dd->clipRight = dd->right;
     dd->clipBottom = dd->bottom;
-
-    // Magic constants copied from other graphics devices
-    // nominal character sizes in pts
     dd->cra[0] = 0.9 * m_initial_pointsize;
     dd->cra[1] = 1.2 * m_initial_pointsize;
-    // character alignment offsets
     dd->xCharOffset = 0.4900;
     dd->yCharOffset = 0.3333;
     dd->yLineBias = 0.2;
-    // inches per pt
     dd->ipr[0] = 1.0 / 72.0;
     dd->ipr[1] = 1.0 / 72.0;
 
-    // Capabilities reported via dev.capabilities()
-    // haveTransparency: 1=no, 2=yes
-    // haveTransparentBg: 1=no, 2=fully, 3=semi-transparent
-    // haveRaster: 1=no, 2=yes, 3=except missing values
-    // haveCapture/haveLocator: 1=no, 2=yes
     dd->canClip = static_cast<Rboolean>(1);
-    dd->canHAdj = 1;  // 0=none, 1={0,0.5,1}, 2=[0,1]
-    dd->canChangeGamma = static_cast<Rboolean>(0);
+    dd->canHAdj = 1;  // hadj in {0, 0.5, 1}
     dd->displayListOn = static_cast<Rboolean>(m_df_displaylist);
-    dd->haveTransparency = 2;
-    dd->haveTransparentBg = 3;
+    dd->haveTransparency = 2;   // yes
+    dd->haveTransparentBg = 3;  // semi-transparent
+    dd->haveRaster = 2;         // yes
+    dd->haveCapture = 1;        // no
+    dd->haveLocator = 1;        // no
 
-    dd->canGenMouseDown = static_cast<Rboolean>(0);
-    dd->canGenMouseMove = static_cast<Rboolean>(0);
-    dd->canGenMouseUp = static_cast<Rboolean>(0);
-    dd->canGenKeybd = static_cast<Rboolean>(0);
-    dd->canGenIdle = static_cast<Rboolean>(0);
-    dd->gettingEvent = static_cast<Rboolean>(0);
-
-    dd->haveRaster = 2;
-    dd->haveCapture = 1;
-    dd->haveLocator = 1;
-
-    dd->newFrameConfirm = [](pDevDesc dd)
-    {
-      return device_call([&] { return from_dd(dd)->dev_newFrameConfirm(dd); });
-    };
+    // holdflush, newFrameConfirm and eventHelper stay NULL: R checks for them
+    // (dev.hold() returns 0, R asks before a new page).
     dd->onExit = [](pDevDesc dd)
     {
       device_call_noexcept("onExit", [&] { from_dd(dd)->dev_onExit(dd); });
     };
     dd->eventEnv = R_NilValue;
-    dd->eventHelper = [](pDevDesc dd, int code)
-    {
-      return device_call([&] { return from_dd(dd)->dev_eventHelper(dd, code); });
-    };
-    dd->holdflush = [](pDevDesc dd, int level)
-    {
-      return device_call([&] { return from_dd(dd)->dev_holdflush(dd, level); });
-    };
 
-    // When TRUE, the engine skips its own clipping and relies entirely on
-    // the device's dev_clip implementation.
-    dd->deviceClip = static_cast<Rboolean>(0);
-
-    // Advertise the highest graphics engine version this device supports.
-    // The engine uses this to decide which callbacks are safe to call.
 #if R_GE_version >= 17
     dd->deviceVersion = R_GE_fontVar;
 #else
     dd->deviceVersion = R_GE_glyphs;
 #endif
-
-    // Device specific
     dd->deviceSpecific = t_device_specific;
     return dd;
   }

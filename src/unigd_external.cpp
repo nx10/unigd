@@ -14,7 +14,11 @@ namespace unigd
 {
 namespace ex
 {
-using unigd_handle_t = unigd_handle<unigd::unigd_device>;
+// What UNIGD_HANDLE points to.
+struct unigd_handle_t
+{
+  std::shared_ptr<unigd_device> device;
+};
 
 unigd_find_results find_results::c_repr()
 {

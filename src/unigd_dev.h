@@ -21,7 +21,6 @@
 #include "generic_dev.h"
 #include "page_store.h"
 #include "plot_history.h"
-#include "unigd_commons.h"
 #include "unigd_external.h"
 
 namespace unigd
@@ -123,12 +122,25 @@ struct GlyphFaceCache
 class DeviceTarget
 {
  public:
-  int get_index() const;
-  void set_index(int index);
-  int get_newest_index() const;
-  void set_newest_index(int index);
-  bool is_void() const;
-  void set_void();
+  int get_index() const { return m_index; }
+
+  void set_index(int t_index)
+  {
+    m_void = false;
+    m_index = t_index;
+  }
+
+  int get_newest_index() const { return m_newest_index; }
+
+  void set_newest_index(int t_index) { m_newest_index = t_index; }
+
+  bool is_void() const { return m_void; }
+
+  void set_void()
+  {
+    m_void = true;
+    m_index = -1;
+  }
 
  private:
   int m_index{-1};         // current draw target

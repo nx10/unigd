@@ -22,12 +22,6 @@ using graphics_client = unigd_graphics_client;
 // Plot ID that selects the newest plot in the C API.
 constexpr plot_id_t plot_id_newest = static_cast<plot_id_t>(-1);
 
-template <class DeviceClass>
-struct unigd_handle
-{
-  std::shared_ptr<DeviceClass> device;
-};
-
 using device_state = unigd_device_state;
 
 struct find_results

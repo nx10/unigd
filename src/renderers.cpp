@@ -18,12 +18,12 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
      {{"svg", "image/svg+xml", ".svg", "SVG", "plot", "Scalable Vector Graphics (SVG).",
        true},
       [](const extra_css_ptr& t_extra_css)
-      { return std::make_unique<renderers::RendererSVG>(t_extra_css); }}},
+      { return std::make_unique<renderers::RendererSVG>(false, false, t_extra_css); }}},
     {"svgp",
      {{"svgp", "image/svg+xml", ".svg", "Portable SVG", "plot",
        "Version of the SVG renderer that produces portable SVGs.", true},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererSVGPortable>(); }}},
+      { return std::make_unique<renderers::RendererSVG>(true, false); }}},
     {"json",
      {{"json", "application/json", ".json", "JSON", "plot",
        "Plot data serialized to JSON format.", true},
@@ -44,12 +44,12 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
      {{"svgz", "image/svg+xml", ".svgz", "SVGZ", "plot",
        "Compressed Scalable Vector Graphics (SVGZ).", false},
       [](const extra_css_ptr& t_extra_css)
-      { return std::make_unique<renderers::RendererSVGZ>(t_extra_css); }}},
+      { return std::make_unique<renderers::RendererSVG>(false, true, t_extra_css); }}},
     {"svgzp",
      {{"svgzp", "image/svg+xml", ".svgz", "Portable SVGZ", "plot",
        "Version of the SVG renderer that produces portable SVGZs.", false},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererSVGZPortable>(); }}}
+      { return std::make_unique<renderers::RendererSVG>(true, true); }}}
 
 #ifndef UNIGD_NO_CAIRO
     ,
@@ -57,31 +57,40 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
      {
          {"ps", "application/postscript", ".ps", "PS", "plot", "PostScript (PS).", true},
          [](const extra_css_ptr&)
-         { return std::make_unique<renderers::RendererCairoPs>(); },
+         {
+           return std::make_unique<renderers::RendererCairoVector>(
+               renderers::RendererCairoVector::Kind::PS);
+         },
      }},
     {"eps",
      {{"eps", "application/postscript", ".eps", "EPS", "plot",
        "Encapsulated PostScript (EPS).", true},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererCairoEps>(); }}},
+      {
+        return std::make_unique<renderers::RendererCairoVector>(
+            renderers::RendererCairoVector::Kind::EPS);
+      }}},
 
     {"png",
      {{"png", "image/png", ".png", "PNG", "plot", "Portable Network Graphics (PNG).",
        false},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererCairoPng>(); }}},
+      { return std::make_unique<renderers::RendererCairoPng>(false); }}},
 
     {"png-base64",
      {{"png-base64", "text/plain", ".txt", "Base64 PNG", "plot",
        "Base64 encoded Portable Network Graphics (PNG).", true},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererCairoPngBase64>(); }}},
+      { return std::make_unique<renderers::RendererCairoPng>(true); }}},
 
     {"pdf",
      {{"pdf", "application/pdf", ".pdf", "PDF", "plot",
        "Adobe Portable Document Format (PDF).", false},
       [](const extra_css_ptr&)
-      { return std::make_unique<renderers::RendererCairoPdf>(); }}},
+      {
+        return std::make_unique<renderers::RendererCairoVector>(
+            renderers::RendererCairoVector::Kind::PDF);
+      }}},
 
 #ifndef UNIGD_NO_TIFF
     {"tiff",
