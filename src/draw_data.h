@@ -525,6 +525,52 @@ struct DrawState
   double fontsize{12.0};
 };
 
+// Counts of what a draw stream draws, kept as it is recorded, so clients can
+// estimate what rendering it costs (httpgd picks SVG or PNG by them). The
+// content of patterns, masks, groups and stroked and filled paths counts once
+// per stream, when the stream first uses it, as the SVG renderers define it
+// once; a page adds its clipping paths (Page::stats()). Glyph runs count at
+// every use.
+struct DrawStats
+{
+  uint64_t markers{0};  // circles
+  uint64_t rects{0};
+  uint64_t segments{0};  // lines
+  uint64_t paths{0};     // polylines, polygons, paths, stroked and filled paths
+  uint64_t vertices{0};  // points of polylines, polygons and paths
+  uint64_t texts{0};
+  uint64_t text_bytes{0};
+  uint64_t glyph_runs{0};
+  uint64_t glyphs{0};
+  uint64_t glyph_points{0};  // points of the glyphs' outlines
+  uint64_t rasters{0};
+  uint64_t raster_pixels{0};
+  uint64_t group_uses{0};
+
+  DrawStats& operator+=(const DrawStats& t_other)
+  {
+    markers += t_other.markers;
+    rects += t_other.rects;
+    segments += t_other.segments;
+    paths += t_other.paths;
+    vertices += t_other.vertices;
+    texts += t_other.texts;
+    text_bytes += t_other.text_bytes;
+    glyph_runs += t_other.glyph_runs;
+    glyphs += t_other.glyphs;
+    glyph_points += t_other.glyph_points;
+    rasters += t_other.rasters;
+    raster_pixels += t_other.raster_pixels;
+    group_uses += t_other.group_uses;
+    return *this;
+  }
+};
+
+inline DrawStats operator+(DrawStats t_a, const DrawStats& t_b)
+{
+  return t_a += t_b;
+}
+
 using pattern_ptr = std::shared_ptr<const Pattern>;
 using mask_ptr = std::shared_ptr<const Mask>;
 using group_ptr = std::shared_ptr<const Group>;
@@ -600,6 +646,9 @@ class DrawStream
 
   bool empty() const { return m_count == 0; }
 
+  // What the stream draws, with the content of what it uses.
+  DrawStats stats() const { return m_own + m_defs; }
+
   // The patterns the fills of this stream use.
   const std::vector<pattern_ptr>& patterns() const { return m_patterns; }
 
@@ -619,6 +668,10 @@ class DrawStream
   std::unique_ptr<DrawChunk> m_tail{};
   std::size_t m_bytes{0};
   std::size_t m_count{0};
+  // Counts of the draw calls, and of the content of the patterns, masks,
+  // paths and groups in the tables.
+  DrawStats m_own{};
+  DrawStats m_defs{};
 
   // The fields as the records so far set them. The font views m_font_names.
   DrawState m_state{};
@@ -649,6 +702,10 @@ class DrawStream
   void sync_fill(color_t t_fill, const pattern_ptr& t_pattern);
   void sync_font(const TextFont& t_font, double t_fontsize);
   void sync_mask(const mask_ptr& t_mask);
+  template <typename T>
+  int32_t use(std::vector<std::shared_ptr<const T>>& t_table,
+              std::unordered_map<const T*, int32_t>& t_index,
+              const std::shared_ptr<const T>& t_ptr);
   void items(uint8_t t_op, const uint8_t* t_items, std::size_t t_n);
   uint8_t* record(std::size_t t_size, bool t_aligned);
   void copy_record(const uint8_t* t_record, std::size_t t_size, bool t_aligned);
@@ -719,6 +776,9 @@ class Page
   // Copy that shares the full chunks of the draw stream.
   Page clone() const;
 
+  // What the page draws: its draw stream and its clipping paths.
+  DrawStats stats() const { return dcs.stats() + m_clip_stats; }
+
   // Moves the draw calls of t_dcs to the page, in the current clip.
   void put(DrawStream&& t_dcs);
   void clear();
@@ -737,6 +797,10 @@ class Page
   std::vector<Clip> cps;
   // Index of the current clip in cps.
   clip_id_t current_clip{0};
+
+ private:
+  // Counts of the outlines of the clipping paths in cps.
+  DrawStats m_clip_stats{};
 };
 
 struct GradientStop

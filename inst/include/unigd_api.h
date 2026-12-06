@@ -34,13 +34,14 @@ static inline int unigd_api_v1_destroy(unigd_api_v1 *api)
 
 // Revision of the API struct of the installed unigd: which appended members
 // it has (see unigd_api_v1.h). Read from info(), which every unigd has, so it
-// is safe with any unigd version. Revision 1: unigd >= 0.2.0.9002.
-// Contract: every unigd that reports a version >= 0.2.0.9002 has the
-// revision 1 members (no release above that version without them, including
-// backports); later revisions name their first version here.
+// is safe with any unigd version. Revision 1: unigd >= 0.2.0.9002. Revision
+// 2: unigd >= 0.2.0.9005.
+// Contract: every unigd that reports a version at or above the first version
+// of a revision has its members (no release above that version without them,
+// including backports); later revisions name their first version here.
 static inline int unigd_api_v1_revision(unigd_api_v1 *api)
 {
-    static const long rev1[4] = {0, 2, 0, 9002};
+    static const long first[2][4] = {{0, 2, 0, 9002}, {0, 2, 0, 9005}};
     long v[4] = {0, 0, 0, 0};
     const char *s = api ? api->info() : NULL;
     if (s == NULL || strncmp(s, "unigd ", 6) != 0) {
@@ -55,12 +56,18 @@ static inline int unigd_api_v1_revision(unigd_api_v1 *api)
         }
         s = end + 1;
     }
-    for (int i = 0; i < 4; ++i) {
-        if (v[i] != rev1[i]) {
-            return v[i] > rev1[i] ? 1 : 0;
+    int rev = 0;
+    for (int r = 0; r < 2; ++r) {
+        int cmp = 0;
+        for (int i = 0; i < 4 && cmp == 0; ++i) {
+            cmp = (v[i] > first[r][i]) - (v[i] < first[r][i]);
         }
+        if (cmp < 0) {
+            break;
+        }
+        rev = r + 1;
     }
-    return 1;
+    return rev;
 }
 
 #endif // UNIGD_EXTERNAL_API_H

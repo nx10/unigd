@@ -196,8 +196,15 @@ to capture its ID.
   searching through plots. Glyph runs are not listed: their glyph IDs do not
   say which characters they show.
 - `"meta"`: Plot metadata in JSON format. Includes complexity (number of draw
-  calls and clipping planes). Guaranteed O(1) render time regardless of
-  plot complexity.
+  calls and clipping planes) and a `"stats"` object that counts what the plot
+  draws: `markers` (circles), `rects`, `segments` (lines), `paths`
+  (polylines, polygons, paths, stroked and filled paths) and their
+  `vertices`, `texts` and their `text_bytes` (UTF-8), `glyph_runs`, their
+  `glyphs` and `glyph_points` (points of the glyph outlines), `rasters` and
+  their `raster_pixels`, and `group_uses`. The content of patterns, masks,
+  groups, clipping paths and stroked and filled paths counts once per plot.
+  Guaranteed O(1) render time regardless of plot complexity: the counts are
+  kept as R draws.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite

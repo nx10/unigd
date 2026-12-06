@@ -3097,6 +3097,11 @@ UNIGD_CALL_STATUS unigd_device::api_clear(
   return UNIGD_CALL_FAILED;
 }
 
+bool unigd_device::api_plot_stats(ex::plot_id_t t_id, page_store::page_stats* t_stats)
+{
+  return m_data_store->stats(t_id, t_stats);
+}
+
 std::unique_ptr<ex::render_data> unigd_device::api_render(
     ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
     double t_height, double t_scale,

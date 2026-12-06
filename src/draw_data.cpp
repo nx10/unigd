@@ -249,6 +249,8 @@ DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
     m_tail = std::move(t_other.m_tail);
     m_bytes = t_other.m_bytes;
     m_count = t_other.m_count;
+    m_own = t_other.m_own;
+    m_defs = t_other.m_defs;
     m_state = t_other.m_state;
     for (int i = 0; i < 3; ++i)
     {
@@ -281,6 +283,8 @@ DrawStream DrawStream::clone() const
   }
   s.m_bytes = m_bytes;
   s.m_count = m_count;
+  s.m_own = m_own;
+  s.m_defs = m_defs;
   s.m_state = m_state;
   for (int i = 0; i < 3; ++i)
   {
@@ -307,6 +311,8 @@ void DrawStream::clear()
   m_tail.reset();
   m_bytes = 0;
   m_count = 0;
+  m_own = DrawStats();
+  m_defs = DrawStats();
   m_state = DrawState();
   for (auto& name : m_font_names)
   {
@@ -446,6 +452,56 @@ static int32_t table_index(std::vector<std::shared_ptr<const T>>& t_table,
   return index;
 }
 
+// What the content of a table entry draws, counted once per stream.
+static DrawStats content_stats(const Pattern& t_pattern)
+{
+  return t_pattern.content ? t_pattern.content->stats() : DrawStats();
+}
+
+static DrawStats content_stats(const Mask& t_mask)
+{
+  return t_mask.content ? t_mask.content->stats() : DrawStats();
+}
+
+static DrawStats content_stats(const ClipPath& t_path)
+{
+  return t_path.outlines.stats();
+}
+
+static DrawStats content_stats(const Group& t_group)
+{
+  DrawStats s;
+  if (t_group.destination)
+  {
+    s += t_group.destination->stats();
+  }
+  if (t_group.source)
+  {
+    s += t_group.source->stats();
+  }
+  return s;
+}
+
+static DrawStats content_stats(const GlyphRun&)
+{
+  return {};  // glyphs count at each use
+}
+
+// table_index() that counts the content of entries it adds.
+template <typename T>
+int32_t DrawStream::use(std::vector<std::shared_ptr<const T>>& t_table,
+                        std::unordered_map<const T*, int32_t>& t_index,
+                        const std::shared_ptr<const T>& t_ptr)
+{
+  const std::size_t n = t_table.size();
+  const int32_t index = table_index(t_table, t_index, t_ptr);
+  if (t_table.size() != n)
+  {
+    m_defs += content_stats(*t_ptr);
+  }
+  return index;
+}
+
 void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
 {
   if (m_state.fill != t_fill)
@@ -457,8 +513,7 @@ void DrawStream::sync_fill(color_t t_fill, const pattern_ptr& t_pattern)
   {
     return;
   }
-  const int32_t index =
-      t_pattern ? table_index(m_patterns, m_pattern_index, t_pattern) : -1;
+  const int32_t index = t_pattern ? use(m_patterns, m_pattern_index, t_pattern) : -1;
   if (m_state.pattern != index)
   {
     m_state.pattern = index;
@@ -472,7 +527,7 @@ void DrawStream::sync_mask(const mask_ptr& t_mask)
   {
     return;
   }
-  const int32_t index = t_mask ? table_index(m_masks, m_mask_index, t_mask) : -1;
+  const int32_t index = t_mask ? use(m_masks, m_mask_index, t_mask) : -1;
   if (m_state.mask != index)
   {
     m_state.mask = index;
@@ -576,6 +631,7 @@ void DrawStream::rect(const LineInfo& t_line, color_t t_fill,
   const double g[4] = {t_rect.x, t_rect.y, t_rect.width, t_rect.height};
   items(OP_RECTS, reinterpret_cast<const uint8_t*>(g), 1);
   ++m_count;
+  ++m_own.rects;
 }
 
 void DrawStream::circle(const LineInfo& t_line, color_t t_fill,
@@ -588,6 +644,7 @@ void DrawStream::circle(const LineInfo& t_line, color_t t_fill,
   const double g[3] = {t_pos.x, t_pos.y, t_radius};
   items(OP_CIRCLES, reinterpret_cast<const uint8_t*>(g), 1);
   ++m_count;
+  ++m_own.markers;
 }
 
 void DrawStream::line(const LineInfo& t_line, gvertex<double> t_orig,
@@ -598,6 +655,7 @@ void DrawStream::line(const LineInfo& t_line, gvertex<double> t_orig,
   const double g[4] = {t_orig.x, t_orig.y, t_dest.x, t_dest.y};
   items(OP_LINES, reinterpret_cast<const uint8_t*>(g), 1);
   ++m_count;
+  ++m_own.segments;
 }
 
 static uint8_t* write_points(uint8_t* t_p, std::size_t t_n, const double* t_x,
@@ -622,6 +680,8 @@ void DrawStream::polyline(const LineInfo& t_line, int t_n, const double* t_x,
   write<uint32_t>(p + 4, static_cast<uint32_t>(n));
   commit(write_points(p + 8, n, t_x, t_y));
   ++m_count;
+  ++m_own.paths;
+  m_own.vertices += n;
 }
 
 void DrawStream::polygon(const LineInfo& t_line, color_t t_fill,
@@ -638,6 +698,8 @@ void DrawStream::polygon(const LineInfo& t_line, color_t t_fill,
   write<uint32_t>(p + 4, static_cast<uint32_t>(n));
   commit(write_points(p + 8, n, t_x, t_y));
   ++m_count;
+  ++m_own.paths;
+  m_own.vertices += n;
 }
 
 void DrawStream::path(const LineInfo& t_line, color_t t_fill,
@@ -669,6 +731,8 @@ void DrawStream::path(const LineInfo& t_line, color_t t_fill,
   }
   commit(q + npoly * sizeof(int32_t));
   ++m_count;
+  ++m_own.paths;
+  m_own.vertices += n;
 }
 
 void DrawStream::text(color_t t_col, const TextFont& t_font, double t_fontsize,
@@ -701,6 +765,8 @@ void DrawStream::text(color_t t_col, const TextFont& t_font, double t_fontsize,
   }
   commit(q);
   ++m_count;
+  ++m_own.texts;
+  m_own.text_bytes += t_str.size();
 }
 
 void DrawStream::raster(const unsigned int* t_raster, gvertex<int> t_wh,
@@ -724,6 +790,8 @@ void DrawStream::raster(const unsigned int* t_raster, gvertex<int> t_wh,
   }
   commit(p + raster_header + n * sizeof(uint32_t));
   ++m_count;
+  ++m_own.rasters;
+  m_own.raster_pixels += n;
 }
 
 void DrawStream::stroke_fill(const LineInfo& t_line, color_t t_fill,
@@ -735,8 +803,9 @@ void DrawStream::stroke_fill(const LineInfo& t_line, color_t t_fill,
   sync_fill(t_fill, t_pattern);
   uint8_t* p = record(stroke_fill_size, false);
   p[0] = OP_STROKE_FILL;
-  commit(write<int32_t>(p + 1, table_index(m_paths, m_path_index, t_path)));
+  commit(write<int32_t>(p + 1, use(m_paths, m_path_index, t_path)));
   ++m_count;
+  ++m_own.paths;
 }
 
 void DrawStream::group(const group_ptr& t_group, const Transform& t_transform,
@@ -745,12 +814,13 @@ void DrawStream::group(const group_ptr& t_group, const Transform& t_transform,
   sync_mask(t_mask);
   uint8_t* p = record(group_size, false);
   p[0] = OP_GROUP;
-  uint8_t* q = write<int32_t>(p + 1, table_index(m_groups, m_group_index, t_group));
+  uint8_t* q = write<int32_t>(p + 1, use(m_groups, m_group_index, t_group));
   const double m[6] = {t_transform.xx, t_transform.yx, t_transform.xy,
                        t_transform.yy, t_transform.x0, t_transform.y0};
   std::memcpy(q, m, sizeof(m));
   commit(q + sizeof(m));
   ++m_count;
+  ++m_own.group_uses;
 }
 
 void DrawStream::glyphs(color_t t_col, const glyph_run_ptr& t_run, const mask_ptr& t_mask)
@@ -759,8 +829,17 @@ void DrawStream::glyphs(color_t t_col, const glyph_run_ptr& t_run, const mask_pt
   sync_col(t_col);
   uint8_t* p = record(glyphs_size, false);
   p[0] = OP_GLYPHS;
-  commit(write<int32_t>(p + 1, table_index(m_glyph_runs, m_glyph_run_index, t_run)));
+  commit(write<int32_t>(p + 1, use(m_glyph_runs, m_glyph_run_index, t_run)));
   ++m_count;
+  ++m_own.glyph_runs;
+  m_own.glyphs += t_run->glyphs.size();
+  for (const auto& g : t_run->glyphs)
+  {
+    if (g.outline != nullptr)
+    {
+      m_own.glyph_points += g.outline->points.size();
+    }
+  }
 }
 
 void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
@@ -849,7 +928,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
           const auto& path = t_src.m_paths[read<int32_t>(p + 1)];
           uint8_t* q = record(size, false);
           q[0] = OP_STROKE_FILL;
-          commit(write<int32_t>(q + 1, table_index(m_paths, m_path_index, path)));
+          commit(write<int32_t>(q + 1, use(m_paths, m_path_index, path)));
           break;
         }
         case OP_GROUP:
@@ -857,7 +936,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
           const auto& group = t_src.m_groups[read<int32_t>(p + 1)];
           uint8_t* q = record(size, false);
           std::memcpy(q, p, size);
-          write<int32_t>(q + 1, table_index(m_groups, m_group_index, group));
+          write<int32_t>(q + 1, use(m_groups, m_group_index, group));
           commit(q + size);
           break;
         }
@@ -867,8 +946,7 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
           const auto& run = t_src.m_glyph_runs[read<int32_t>(p + 1)];
           uint8_t* q = record(size, false);
           q[0] = OP_GLYPHS;
-          commit(
-              write<int32_t>(q + 1, table_index(m_glyph_runs, m_glyph_run_index, run)));
+          commit(write<int32_t>(q + 1, use(m_glyph_runs, m_glyph_run_index, run)));
           break;
         }
         default:
@@ -882,6 +960,9 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
     }
   }
   m_count += t_src.m_count;
+  // The content of what both streams use counts once: use() added the
+  // entries new here.
+  m_own += t_src.m_own;
   t_src.clear();
 }
 
@@ -1162,6 +1243,7 @@ Page Page::clone() const
   p.cps = cps;
   p.current_clip = current_clip;
   p.dcs = dcs.clone();
+  p.m_clip_stats = m_clip_stats;
   return p;
 }
 
@@ -1182,6 +1264,7 @@ void Page::clear()
   dcs.clear();
   cps.clear();
   current_clip = 0;
+  m_clip_stats = DrawStats();
   clip({0, 0, size.x, size.y});
 }
 
@@ -1206,6 +1289,10 @@ void Page::clip(const clip_path_ptr& t_path)
   }
   current_clip = static_cast<clip_id_t>(cps.size());
   cps.emplace_back(Clip{current_clip, {0, 0, size.x, size.y}, t_path});
+  if (t_path)
+  {
+    m_clip_stats += content_stats(*t_path);
+  }
 }
 
 }  // namespace renderers

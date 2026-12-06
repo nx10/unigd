@@ -363,6 +363,33 @@ std::experimental::optional<ex::plot_index_t> page_store::m_find_index(
   return std::experimental::nullopt;
 }
 
+bool page_store::stats(ex::plot_id_t t_id, page_stats* t_stats)
+{
+  const std::shared_lock<std::shared_timed_mutex> r_lock(m_store_mutex);
+  std::size_t pos;
+  if (t_id == ex::plot_id_newest)
+  {
+    if (m_pages.empty())
+    {
+      return false;
+    }
+    pos = m_pages.size() - 1;
+  }
+  else
+  {
+    const auto index = m_find_index(t_id);
+    if (!index)
+    {
+      return false;
+    }
+    pos = *index;
+  }
+  // Writes to stored pages hold the lock exclusively (see m_write()).
+  const renderers::Page& page = *m_pages[pos];
+  *t_stats = {page.stats(), page.size, page.dcs.size()};
+  return true;
+}
+
 void page_store::m_inc_upid()
 {
   m_upid = incwrap(m_upid);

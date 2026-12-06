@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -497,6 +498,74 @@ struct chain_task
   const int rev = unigd_api_v1_revision(api);
   unigd_api_v1_destroy(api);
   return rev;
+}
+
+namespace
+{
+std::string fake_info;
+}
+
+// unigd_api_v1_revision() for a unigd whose info() reports `info`.
+[[cpp11::register]] int unigd_test_api_revision_of_(std::string info)
+{
+  fake_info = info;
+  unigd_api_v1 api{};
+  api.info = []() -> const char*
+  {
+    return fake_info.c_str();
+  };
+  return unigd_api_v1_revision(&api);
+}
+
+// device_plot_stats() of plot `id` (-1: the newest) of device `devnum`, as a
+// LinkingTo client calls it, with `size` as the struct size the client knows
+// (0: its sizeof). NULL if the call fails.
+[[cpp11::register]] SEXP unigd_test_plot_stats_(int devnum, double id, double size)
+{
+  using namespace cpp11::literals;
+  unigd_api_v1* api = nullptr;
+  if (unigd_api_v1_create(&api) != 0 || !api)
+  {
+    cpp11::stop("Could not create API");
+  }
+  UNIGD_HANDLE handle =
+      api->device_attach(devnum, &test_client, api->register_client_id(), nullptr);
+  if (!handle)
+  {
+    unigd_api_v1_destroy(api);
+    cpp11::stop("Could not attach");
+  }
+  unigd_plot_stats st;
+  std::memset(&st, 0xFF, sizeof(st));
+  st.size = size > 0 ? static_cast<uint64_t>(size) : sizeof(st);
+  const bool ok = api->device_plot_stats(
+      handle, id < 0 ? static_cast<UNIGD_PLOT_ID>(-1) : static_cast<UNIGD_PLOT_ID>(id),
+      &st);
+  // Detach, so the device has no client again.
+  if (const auto dev = unigd::unigd_device::from_device_number(devnum))
+  {
+    dev->remove_client();
+  }
+  api->device_destroy(handle);
+  unigd_api_v1_destroy(api);
+  if (!ok)
+  {
+    return R_NilValue;
+  }
+  // Members past the filled size keep the 0xFF bytes: -1 as a double here.
+  const auto n = [](uint64_t v)
+  {
+    return static_cast<double>(static_cast<int64_t>(v));
+  };
+  return cpp11::writable::list(
+      {"size"_nm = n(st.size), "width"_nm = st.width, "height"_nm = st.height,
+       "draw_calls"_nm = n(st.draw_calls), "markers"_nm = n(st.markers),
+       "rects"_nm = n(st.rects), "segments"_nm = n(st.segments), "paths"_nm = n(st.paths),
+       "vertices"_nm = n(st.vertices), "texts"_nm = n(st.texts),
+       "text_bytes"_nm = n(st.text_bytes), "glyph_runs"_nm = n(st.glyph_runs),
+       "glyphs"_nm = n(st.glyphs), "glyph_points"_nm = n(st.glyph_points),
+       "rasters"_nm = n(st.rasters), "raster_pixels"_nm = n(st.raster_pixels),
+       "group_uses"_nm = n(st.group_uses)});
 }
 
 // Calls the releasePattern callback of device `devnum` (R has no R level

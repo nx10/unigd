@@ -73,6 +73,36 @@ extern "C"
         UNIGD_PLOT_ID *ids;
     };
 
+    // What a stored plot draws (API revision 2, unigd >= 0.2.0.9005), for
+    // clients that pick an output format by cost. Counted when R draws, so
+    // reading them is cheap. The content of patterns, masks, groups,
+    // clipping paths and stroked and filled paths counts once per plot.
+    // Members are only ever appended: the client sets size, and unigd fills
+    // the members that fit in it.
+    struct unigd_plot_stats
+    {
+        // In: sizeof(unigd_plot_stats) as the client knows it. Out: the bytes
+        // unigd filled, at most that.
+        uint64_t size;
+        // Stored size of the plot, in the units of unigd_render_args.
+        double width;
+        double height;
+        uint64_t draw_calls;
+        uint64_t markers;       // circles
+        uint64_t rects;
+        uint64_t segments;      // lines
+        uint64_t paths;         // polylines, polygons, paths, stroked and filled paths
+        uint64_t vertices;      // points of polylines, polygons and paths
+        uint64_t texts;
+        uint64_t text_bytes;    // UTF-8
+        uint64_t glyph_runs;
+        uint64_t glyphs;
+        uint64_t glyph_points;  // points of glyph outlines
+        uint64_t rasters;
+        uint64_t raster_pixels;
+        uint64_t group_uses;
+    };
+
     // Result of the *_wait calls (API revision 1, unigd >= 0.2.0.9002).
     typedef int32_t UNIGD_CALL_STATUS;
     // Done.
@@ -188,6 +218,14 @@ extern "C"
 
         // Clear plot history.
         UNIGD_CALL_STATUS (*device_plots_clear_wait)(UNIGD_HANDLE, uint32_t wait_ms);
+
+        // Revision 2 (unigd >= 0.2.0.9005).
+
+        // What a stored plot draws, as recorded (a plot R is drawing on counts
+        // what it has drawn so far). Pass (UNIGD_PLOT_ID)-1 for the newest
+        // plot. Never waits for R's main thread. Set stats->size first.
+        // Returns false if the plot does not exist.
+        bool (*device_plot_stats)(UNIGD_HANDLE, UNIGD_PLOT_ID, unigd_plot_stats *stats);
     };
 
 #ifdef __cplusplus

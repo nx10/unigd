@@ -18,7 +18,8 @@ the struct, marked with the API revision that added them. The struct of an
 older unigd ends before them, so check `unigd_api_v1_revision(api)` from
 `unigd_api.h` before using them (it reads the version from `info()`, which
 every unigd has), and fall back to the older functions otherwise. Revision 1
-(unigd >= 0.2.0.9002) adds the `_wait` functions. All functions are thread-safe, so
+(unigd >= 0.2.0.9002) adds the `_wait` functions, revision 2 (unigd >=
+0.2.0.9005) `device_plot_stats`. All functions are thread-safe, so
 clients can call into `unigd` from background threads.
 
 The examples in this document use C++ for brevity, but the API itself is plain C.
@@ -214,6 +215,38 @@ struct unigd_find_results {
 };
 ```
 
+#### `unigd_plot_stats`
+
+API revision 2. Counts of what a stored plot draws, see
+[Plot stats](#plot-stats).
+
+```c
+struct unigd_plot_stats {
+    uint64_t size;           // in: sizeof as the client knows it; out: bytes filled
+    double width;            // stored size of the plot
+    double height;
+    uint64_t draw_calls;
+    uint64_t markers;        // circles
+    uint64_t rects;
+    uint64_t segments;       // lines
+    uint64_t paths;          // polylines, polygons, paths, stroked and filled paths
+    uint64_t vertices;       // points of polylines, polygons and paths
+    uint64_t texts;
+    uint64_t text_bytes;     // UTF-8
+    uint64_t glyph_runs;
+    uint64_t glyphs;
+    uint64_t glyph_points;   // points of glyph outlines
+    uint64_t rasters;
+    uint64_t raster_pixels;
+    uint64_t group_uses;
+};
+```
+
+Members are only ever appended. A client sets `size` to the `sizeof` it was
+compiled with, and unigd fills the members that fit in it (and sets `size`
+to the bytes it filled), so older clients keep working with newer unigd and
+newer clients see which members an older unigd filled.
+
 #### `unigd_renderer_info`
 
 ```c
@@ -392,6 +425,31 @@ for (uint64_t i = 0; i < list.size; ++i) {
 
 api->renderers_destroy(rh);
 ```
+
+## Plot stats
+
+`device_plot_stats` (API revision 2) returns counts of what a stored plot
+draws, for clients that choose an output format or a level of detail by how
+costly a plot is (httpgd picks SVG or PNG by them). unigd counts as R draws,
+so the call is cheap at any plot size and never waits for R's main thread; a
+plot R is drawing on reports what it has drawn so far.
+
+```cpp
+if (unigd_api_v1_revision(api) >= 2) {
+  unigd_plot_stats stats;
+  stats.size = sizeof(stats);
+  if (api->device_plot_stats(handle, plot_id, &stats)) {
+    // stats.markers, stats.vertices, ..., stats.width, stats.height
+  }
+}
+```
+
+Pass `(UNIGD_PLOT_ID)-1` for the newest plot. It returns `false` if the plot
+does not exist or `size` is too small to hold the `size` member. The content
+of patterns, masks, groups, clipping paths and stroked and filled paths
+counts once per plot, as the SVG renderers define it once; glyph runs count
+at each use. The `"meta"` renderer writes the same counts as its `"stats"`
+object.
 
 ## Retrieving a client from a device
 

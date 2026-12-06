@@ -410,7 +410,7 @@ test_that("renders from the page store see the last complete page during a repla
 })
 
 test_that("the API revision is read from info()", {
-  expect_equal(unigd_test_api_revision_(), 1L)
+  expect_equal(unigd_test_api_revision_(), 2L)
 })
 
 test_that("tasks queued while R thread tasks run wait for the next round", {

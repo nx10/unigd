@@ -180,6 +180,20 @@ extern "C" SEXP _unigd_unigd_test_api_revision_() {
   END_CPP11
 }
 // unigd_test.cpp
+int unigd_test_api_revision_of_(std::string info);
+extern "C" SEXP _unigd_unigd_test_api_revision_of_(SEXP info) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_api_revision_of_(cpp11::as_cpp<cpp11::decay_t<std::string>>(info)));
+  END_CPP11
+}
+// unigd_test.cpp
+SEXP unigd_test_plot_stats_(int devnum, double id, double size);
+extern "C" SEXP _unigd_unigd_test_plot_stats_(SEXP devnum, SEXP id, SEXP size) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_plot_stats_(cpp11::as_cpp<cpp11::decay_t<int>>(devnum), cpp11::as_cpp<cpp11::decay_t<double>>(id), cpp11::as_cpp<cpp11::decay_t<double>>(size)));
+  END_CPP11
+}
+// unigd_test.cpp
 void unigd_test_release_pattern_(int devnum, SEXP ref);
 extern "C" SEXP _unigd_unigd_test_release_pattern_(SEXP devnum, SEXP ref) {
   BEGIN_CPP11
@@ -284,6 +298,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_save_",                     (DL_FUNC) &_unigd_unigd_save_,                     7},
     {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
     {"_unigd_unigd_test_api_revision_",        (DL_FUNC) &_unigd_unigd_test_api_revision_,        0},
+    {"_unigd_unigd_test_api_revision_of_",     (DL_FUNC) &_unigd_unigd_test_api_revision_of_,     1},
     {"_unigd_unigd_test_cairo_ft_glyphs_",     (DL_FUNC) &_unigd_unigd_test_cairo_ft_glyphs_,     0},
     {"_unigd_unigd_test_call_finish_",         (DL_FUNC) &_unigd_unigd_test_call_finish_,         0},
     {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
@@ -295,6 +310,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_define_group_",        (DL_FUNC) &_unigd_unigd_test_define_group_,        4},
     {"_unigd_unigd_test_glyph_run_box_",       (DL_FUNC) &_unigd_unigd_test_glyph_run_box_,       1},
     {"_unigd_unigd_test_marker_stamping_",     (DL_FUNC) &_unigd_unigd_test_marker_stamping_,     1},
+    {"_unigd_unigd_test_plot_stats_",          (DL_FUNC) &_unigd_unigd_test_plot_stats_,          3},
     {"_unigd_unigd_test_release_clip_path_",   (DL_FUNC) &_unigd_unigd_test_release_clip_path_,   2},
     {"_unigd_unigd_test_release_group_",       (DL_FUNC) &_unigd_unigd_test_release_group_,       2},
     {"_unigd_unigd_test_release_mask_",        (DL_FUNC) &_unigd_unigd_test_release_mask_,        2},

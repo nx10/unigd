@@ -204,6 +204,8 @@ class unigd_device : public generic_dev<unigd_device>
       ex::plot_id_t t_id, std::experimental::optional<std::chrono::milliseconds> t_wait);
   UNIGD_CALL_STATUS api_clear(
       std::experimental::optional<std::chrono::milliseconds> t_wait);
+  // What a stored plot draws. Any thread, never waits for R.
+  bool api_plot_stats(ex::plot_id_t t_id, page_store::page_stats* t_stats);
 
   // R thread tasks must not run now: a replay, remove or clear of any unigd
   // device is in progress.
