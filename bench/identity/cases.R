@@ -18,6 +18,7 @@ identity_cases <- function(repo) {
 
   # Visual suite.
   env <- new.env()
+  sys.source(file.path(repo, "tests", "visual", "R", "test_pattern.R"), envir = env)
   sys.source(file.path(repo, "tests", "visual", "cases.R"), envir = env)
   for (vc in env$visual_cases) {
     add(paste0("visual_", vc$name), vc$draw, vc$width, vc$height, vc$bg)
