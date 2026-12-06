@@ -17,12 +17,22 @@ glyph_run <- function(txt = "Glyphs", size = 24, col = NA, rot = 0,
   chars <- strsplit(txt, "")[[1]]
   gi <- systemfonts::glyph_info(chars, path = file, index = 0L, size = size)
   x <- cumsum(c(0, utils::head(gi$x_advance, -1)))
-  grDevices::glyphInfo(
+  args <- list(
     gi$index, x, rep(0, length(x)), 1L, size,
     grDevices::glyphFontList(grDevices::glyphFont(file, 0L, family, 400, "normal")),
     grDevices::glyphWidth(sum(gi$x_advance)), grDevices::glyphHeight(size),
-    col = col, rot = rot
+    col = col
   )
+  # glyphInfo() has rot since R 4.4
+  if (rot != 0) args$rot <- rot
+  do.call(grDevices::glyphInfo, args)
+}
+
+has_glyph_rotation <- function() "rot" %in% names(formals(grDevices::glyphInfo))
+
+# PNG output can be read.
+has_png <- function() {
+  "png" %in% ugd_renderers()$id && requireNamespace("png", quietly = TRUE)
 }
 
 glyph_ids <- function(txt, file = glyph_font_file()) {
@@ -66,7 +76,7 @@ test_that("glyph runs are drawn, not dropped (unigd 0.2.0 drew nothing)", {
   paths <- xml2::xml_find_all(svg, "//*[local-name()='path']")
   expect_length(paths, 1)
   expect_gt(nchar(xml2::xml_attr(paths[[1]], "d")), 100)
-  if ("png" %in% ugd_renderers()$id) {
+  if (has_png()) {
     expect_gt(ink()$n, 100)
   }
 })
@@ -74,6 +84,7 @@ test_that("glyph runs are drawn, not dropped (unigd 0.2.0 drew nothing)", {
 test_that("a glyph run records its font, size, colour, rotation, IDs and positions", {
   skip_if_not_installed("fontquiver")
   skip_if_not_installed("jsonlite")
+  skip_if_not(has_glyph_rotation(), "glyphInfo() has no rot before R 4.4")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -117,6 +128,7 @@ test_that("glyph runs are drawn where R puts them in the Cairo renderers", {
 
   # rotated a quarter turn: each glyph stands on its left side, above its
   # origin
+  skip_if_not(has_glyph_rotation(), "glyphInfo() has no rot before R 4.4")
   grid::grid.newpage()
   grid::grid.glyph(glyph_run("H", size = 40, rot = 90), x = 0.5, y = 0.5, hjust = 0,
                    vjust = 0)
@@ -124,8 +136,13 @@ test_that("glyph runs are drawn where R puts them in the Cairo renderers", {
   expect_equal(i$x1, 150, tolerance = 1.5 / 150)
   expect_lt(i$y1, 50)
   expect_gt(i$y0, 50 - 0.722 * 40 - 2)
+})
 
-  # a transparent colour draws nothing
+test_that("a glyph run in a transparent colour draws nothing", {
+  skip_if_not_installed("fontquiver")
+  skip_if_not(has_png())
+  ugd(width = 300, height = 100)
+  on.exit(dev.off())
   grid::grid.newpage()
   grid::grid.glyph(glyph_run("HH", size = 40, col = "transparent"))
   expect_equal(ink()$n, 0)
@@ -264,7 +281,7 @@ test_that("glyph outlines add to clipping paths and stroked and filled paths", {
   # outline): the outer contour of "O" is about 0.7 em wide
   pts <- vapply(outlines[[1]]$points, unlist, c(0, 0))
   expect_equal(diff(range(pts[1, ])), 0.68 * 60, tolerance = 0.05)
-  if ("png" %in% ugd_renderers()$id) {
+  if (has_png()) {
     # the rect is clipped to the glyph: ink only within its box
     grid::grid.newpage()
     grid::pushViewport(grid::viewport(clip = grid::glyphGrob(glyph_run("O", size = 60))))
@@ -290,7 +307,7 @@ test_that("a font that can not be loaded warns and draws nothing", {
   dc <- json_doc()$draw_calls
   expect_equal(types(dc), "glyphs")
   expect_false(grepl("<path", ugd_render(as = "svg"), fixed = TRUE))
-  if ("png" %in% ugd_renderers()$id) {
+  if (has_png()) {
     expect_equal(ink()$n, 0)
   }
 })
@@ -327,7 +344,7 @@ test_that("bitmap glyphs (colour emoji without outlines) are drawn as images", {
   expect_length(images, 1)
   # about the size of the glyph
   expect_equal(as.numeric(xml2::xml_attr(images[[1]], "width")), 30, tolerance = 0.3)
-  if ("png" %in% ugd_renderers()$id) {
+  if (has_png()) {
     img <- png::readPNG(ugd_render(as = "png"))
     # colour: red and blue differ somewhere
     expect_gt(max(abs(img[, , 1] - img[, , 3])), 0.3)
