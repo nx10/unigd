@@ -1,10 +1,22 @@
 # Builds unigd for WebAssembly as r-universe does (rwasm in r-universe's
 # build-wasm image) and runs a smoke test and the tests in webR under Node.
+# Runs on changes to the build, sources or tests, weekly and on demand.
 on:
   push:
     branches: [main, master]
+    paths: &wasm-paths
+      - 'configure'
+      - 'src/**'
+      - 'inst/include/**'
+      - 'DESCRIPTION'
+      - 'tests/**'
+      - '.github/wasm/**'
+      - '.github/workflows/wasm.yaml'
   pull_request:
     branches: [main, master]
+    paths: *wasm-paths
+  schedule:
+    - cron: '17 4 * * 0'
   workflow_dispatch:
 
 name: wasm

@@ -130,7 +130,8 @@ directory.
 ## WebAssembly (webR)
 
 unigd runs in [webR](https://docs.r-wasm.org/webr/latest/), R compiled to
-WebAssembly, in the browser and in Node.js. r-universe builds the binaries:
+WebAssembly, in the browser and in Node.js. Install it from r-universe,
+which builds the WebAssembly binaries:
 
 ```r
 webr::install(
@@ -139,8 +140,9 @@ webr::install(
 )
 ```
 
-unigd needs 'systemfonts' 1.3.3 or later, which the default webR repository
-(`repo.r-wasm.org`) may not have yet; `cran.r-universe.dev` has it.
+Keep `cran.r-universe.dev` before the default webR repository
+(`repo.r-wasm.org`): unigd needs 'systemfonts' 1.3.3 or later, which
+`repo.r-wasm.org` does not have yet, while r-universe does.
 
 All renderers are available, as webR provides Cairo, libpng, libtiff and
 FreeType. Text is measured and drawn with the fonts webR ships (Noto Sans,
