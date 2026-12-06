@@ -42,7 +42,7 @@ compare_selftest <- function(cfg, dir = tempfile("selftest")) {
   )
   rows <- lapply(cases, function(k) {
     cmp <- compare_images(ref, k$out, file.path(dir, "diff.png"), scale)
-    ok <- content_status(list(expect = "supported"), cmp, cfg) == "ok"
+    ok <- content_status(cmp, cfg) == "ok"
     pass <- (is.na(k$expect_ok) || ok == k$expect_ok) && cmp$size_ok == k$size_ok
     data.frame(check = k$name, score = round(cmp$score, 3), blob = cmp$blob,
                sharp = cmp$sharp, ok = ok, size_ok = cmp$size_ok, pass = pass)

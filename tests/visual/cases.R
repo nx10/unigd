@@ -9,8 +9,6 @@
 #   draw     function() that draws one or more pages
 #   width, height  device size in points (1/72 in)
 #   bg       device background
-#   expect   "supported" or "unsupported" (engine features unigd lacks today;
-#            reported, never counted as failures)
 #   known    named list renderer -> known bug this case exposes; keys are
 #            renderer ids, report column ids, or the families "cairo" and
 #            "svg*"
@@ -18,11 +16,11 @@
 #            order); a list gives one vector per page
 
 vcase <- function(name, group, draw, width = 300, height = 225, bg = "white",
-                  expect = "supported", known = list(), strings = NULL,
+                  known = list(), strings = NULL,
                   desc = "") {
   list(
     name = name, group = group, draw = draw, width = width, height = height,
-    bg = bg, expect = expect, known = known, strings = strings, desc = desc
+    bg = bg, known = known, strings = strings, desc = desc
   )
 }
 
@@ -651,9 +649,9 @@ visual_cases <- list(
   }, width = 360, height = 270, desc = "filled.contour(): layout(), clipping and a key."),
 
   vcase("test_pattern", "realistic", function() {
-    unigd::ugd_test_pattern()
+    test_pattern()
   }, known = list(tikz = "rasters not supported"),
-  width = 720, height = 576, desc = "The exported ugd_test_pattern() overview graphic."),
+  width = 720, height = 576, desc = "Overview of all primitives (R/test_pattern.R)."),
 
   # ---- Pages -----------------------------------------------------------
 

@@ -1,7 +1,20 @@
+skip_if_not_installed("jsonlite")
+
 render_as <- function(as, code, ...) {
   ugd_render_inline(code, as = as, width = 300, height = 200, ...)
 }
 
+test_that("PNG and TIFF output start with their file signatures", {
+  if ("png" %in% ugd_renderers()$id) {
+    expect_identical(render_as("png", plot(1))[1:8],
+                     as.raw(c(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)))
+  }
+  if ("tiff" %in% ugd_renderers()$id) {
+    # little or big endian
+    expect_true(list(render_as("tiff", plot(1))[1:4]) %in%
+                  list(as.raw(c(0x49, 0x49, 0x2A, 0x00)), as.raw(c(0x4D, 0x4D, 0x00, 0x2A))))
+  }
+})
 
 test_that("Cairo renderers fail cleanly on invalid sizes", {
   skip_if_not("png" %in% ugd_renderers()$id)
@@ -37,6 +50,7 @@ test_that("Cairo renderers stroke dashed curves", {
 })
 
 test_that("SVG escapes font family and stays well-formed", {
+  skip_if_not_installed("xml2")
   font <- systemfonts::font_info("sans")$path[1]
   fonts <- list(sans = list(plain = list(alias = "Fo\"o<&>'s", file = font)))
   for (as in c("svg", "svgp")) {
@@ -51,6 +65,7 @@ test_that("SVG escapes font family and stays well-formed", {
 })
 
 test_that("portable SVG background keeps alpha", {
+  skip_if_not_installed("xml2")
   s <- render_as("svgp", plot.new(), bg = "transparent")
   bg <- xml2::xml_find_first(xml2::read_xml(s), "/d1:svg/d1:rect")
   expect_equal(xml2::xml_attr(bg, "fill"), "none")
@@ -61,6 +76,7 @@ test_that("portable SVG background keeps alpha", {
 })
 
 test_that("SVG dash lengths are in points", {
+  skip_if_not_installed("xml2")
   s <- render_as("svgp", {
     plot.new()
     lines(c(0, 1), c(0.5, 0.5), lty = "dashed", lwd = 2)
@@ -70,11 +86,9 @@ test_that("SVG dash lengths are in points", {
   expect_equal(xml2::xml_attr(line, "stroke-dasharray"), "6, 6")
 })
 
-
 special_text <- "q\"uote \\ back <&> a~b^c\\d"
 
 test_that("JSON output is valid and escapes strings", {
-  skip_if_not_installed("jsonlite")
   s <- render_as("json", {
     plot.new()
     text(0.5, 0.5, special_text)
@@ -89,7 +103,6 @@ test_that("JSON output is valid and escapes strings", {
 })
 
 test_that("JSON colors keep alpha, rects have fill", {
-  skip_if_not_installed("jsonlite")
   s <- render_as("json", {
     plot.new()
     rect(0, 0, 0.5, 0.5, col = "#FF000080", border = "#0000FF")
@@ -102,7 +115,6 @@ test_that("JSON colors keep alpha, rects have fill", {
 })
 
 test_that("JSON paths have a fill rule, rasters interpolate, lmitre is a number", {
-  skip_if_not_installed("jsonlite")
   s <- render_as("json", {
     plot.new()
     polypath(c(0.1, 0.9, 0.9, 0.1, NA, 0.3, 0.7, 0.7, 0.3),
@@ -119,9 +131,7 @@ test_that("JSON paths have a fill rule, rasters interpolate, lmitre is a number"
   expect_equal(doc$draw_calls[[which(types == "polyline")]]$line$lmitre, 1.5)
 })
 
-
 test_that("meta output is valid JSON", {
-  skip_if_not_installed("jsonlite")
   s <- render_as("meta", {
     plot.new()
     lines(c(0, 1), c(0, 1))
@@ -130,7 +140,6 @@ test_that("meta output is valid JSON", {
   expect_true(all(c("id", "w", "h", "scale", "clips", "draw_calls") %in% names(doc)))
   expect_equal(doc$draw_calls, 1)
 })
-
 
 tikz_lines <- function(code, ...) {
   strsplit(render_as("tikz", code, ...), "\n", fixed = TRUE)[[1]]
@@ -163,7 +172,7 @@ test_that("TikZ keeps negative rotation", {
     plot.new()
     text(0.5, 0.5, "a", srt = -45)
   })
-  expect_match(s, "rotate=-45.00", fixed = TRUE)
+  expect_equal(nums(regmatches(s, regexpr(paste0("rotate=", num_re), s))), -45)
 })
 
 test_that("TikZ stroke alpha is draw opacity", {
@@ -171,7 +180,8 @@ test_that("TikZ stroke alpha is draw opacity", {
     plot.new()
     lines(c(0, 1), c(0.5, 0.5), col = "#FF000080")
   })
-  expect_match(s, "draw opacity=0.50", fixed = TRUE)
+  expect_equal(nums(regmatches(s, regexpr(paste0("draw opacity=", num_re), s))), 0.5,
+               tolerance = 0.01)
   expect_false(grepl("fill opacity", s, fixed = TRUE))
 })
 
@@ -190,11 +200,13 @@ test_that("TikZ dash lengths scale with lwd", {
     plot.new()
     lines(c(0, 1), c(0.5, 0.5), lty = "dashed", lwd = 2)
   })
-  expect_match(s, "dash pattern=on 6.00bp off 6.00bp", fixed = TRUE)
+  dash <- regmatches(s, regexpr("dash pattern=on [^],]*", s))
+  expect_equal(gsub(num_re, "#", dash), "dash pattern=on #bp off #bp")
+  expect_equal(nums(dash), c(6, 6))
 })
 
-
 test_that("SVG rasters rotate about their bottom-left corner", {
+  skip_if_not_installed("xml2")
   for (as in c("svg", "svgp")) {
     s <- render_as(as, {
       plot.new()
@@ -236,6 +248,8 @@ test_that("glyphs a user font file has are not replaced by a fallback", {
 
 test_that("text with fallback glyphs is measured as it is drawn", {
   skip_if_not_installed("png")
+  # Pixel output depends on the fonts installed on the machine; CRAN machines vary.
+  skip_on_cran()
   skip_if_not("png" %in% ugd_renderers()$id)
   s <- strrep("\u65E5", 8)
   main <- systemfonts::font_info("sans")$path[1]
@@ -256,7 +270,7 @@ test_that("text with fallback glyphs is measured as it is drawn", {
 })
 
 test_that("invalid UTF-8 becomes U+FFFD and latin1 text is converted", {
-  skip_if_not_installed("jsonlite")
+  skip_if_not_installed("xml2")
   bad <- "caf\xe9 ok"
   Encoding(bad) <- "bytes"
   bad <- rawToChar(charToRaw(bad))  # unmarked, invalid in UTF-8

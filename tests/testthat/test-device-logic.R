@@ -15,7 +15,7 @@ test_that("re-rendering does not replay into or resize the current device", {
   expect_equal(dev.size("in"), c(3, 2))
   expect_false(ugd_state(d)$active)
   expect_match(svg, "c1_marker", fixed = TRUE)
-  expect_match(svg, 'width="800"', fixed = TRUE)
+  expect_equal(svg_width(svg), 800)
 
   dev.off(other)
   expect_equal(count_pdf_pages(tf), 0)
@@ -183,7 +183,7 @@ test_that("a re-render requested while grid draws is served without a replay", {
   unigd_toplevel_()
   expect_equal(unigd_test_state_changes_(), before + 1)
 
-  expect_match(ugd_render(width = 333, height = 222), 'width="333"', fixed = TRUE)
+  expect_equal(svg_width(ugd_render(width = 333, height = 222)), 333)
 })
 
 test_that("a re-render between top-level grid calls replays consistently", {
@@ -286,11 +286,11 @@ test_that("a render that R does not start in time returns the stored plot", {
   expect_equal(res$status, "busy")
   expect_true(res$ok)
   expect_match(res$output, "busy_probe", fixed = TRUE)
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
   expect_equal(unigd_test_state_changes_(), blk$state_changes + 1)
   expect_gt(ugd_state()$upid, upid)
-  expect_match(ugd_render(), 'width="400"', fixed = TRUE)
-  expect_match(ugd_render(width = 333, height = 222), 'width="333"', fixed = TRUE)
+  expect_equal(svg_width(ugd_render()), 400)
+  expect_equal(svg_width(ugd_render(width = 333, height = 222)), 333)
 })
 
 test_that("remove and clear that R does not start in time are not done", {
@@ -333,7 +333,7 @@ test_that("a started call is waited for past the wait", {
   res <- unigd_test_call_finish_()
   expect_equal(res$status, "ok")
   expect_gte(res$seconds, 0.5)
-  expect_match(res$output, 'width="333"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 333)
 })
 
 test_that("a render with a wait of 0 queues nothing", {
@@ -368,13 +368,13 @@ test_that("calls without a wait keep waiting for R", {
   on.exit(close_devices(d))
   on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
   plot.new()
-  # Longer than the waits of the *_wait calls in clients like httpgd.
+  # Longer than the waits of *_wait calls in clients (httpgd's R_WAIT_MS is 1500).
   blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 2000)
   expect_false(blk$finished)
   expect_true(unigd_test_call_poll_(5000))
   res <- unigd_test_call_finish_()
   expect_true(res$ok)
-  expect_match(res$output, 'width="333"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 333)
 })
 
 test_that("renders from the page store see the last complete page during a replay", {
@@ -401,12 +401,12 @@ test_that("renders from the page store see the last complete page during a repla
     getNamespace("unigd")
   )
   st$armed <- TRUE
-  expect_match(ugd_render(width = 300, height = 200), 'width="300"', fixed = TRUE)
+  expect_equal(svg_width(ugd_render(width = 300, height = 200)), 300)
   res <- unigd_test_call_finish_()
   expect_true(st$done_in_replay)
   expect_equal(res$status, "ok")
   expect_match(res$output, "replay_snapshot", fixed = TRUE)
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
 })
 
 test_that("the API revision is read from info()", {
@@ -462,7 +462,7 @@ test_that("a replay that fails warns and keeps what it drew at the new size", {
     svg <- ugd_render(width = 300, height = 200),
     "Replaying the plot failed: replay boom"
   )
-  expect_match(svg, 'width="300"', fixed = TRUE)
+  expect_equal(svg_width(svg), 300)
   st$armed <- FALSE
   # The device is consistent at the new size: later drawing lands there.
   points(0.5, 0.5)
@@ -479,7 +479,7 @@ test_that("a plot with nothing to replay is served at its stored size", {
   plot.new()
   text(0.5, 0.5, "not_recorded")
   svg <- ugd_render(width = 300, height = 200)
-  expect_match(svg, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(svg), 400)
   expect_match(svg, "not_recorded", fixed = TRUE)
 })
 
@@ -512,7 +512,7 @@ test_that("an interrupted replay is replayed again before it is rendered", {
   # The partial page is kept, but replayed again before it is rendered.
   svg <- ugd_render(width = 300, height = 200)
   expect_equal(st$runs, 2)
-  expect_match(svg, 'width="300"', fixed = TRUE)
+  expect_equal(svg_width(svg), 300)
   expect_match(svg, "interrupt_probe", fixed = TRUE)
   ugd_render(width = 300, height = 200)
   expect_equal(st$runs, 2)
@@ -699,7 +699,7 @@ test_that("clients may call back in from the state change of a remove", {
   res <- unigd_test_callback_detach_()
   expect_equal(res$calls, 1)
   expect_equal(res$rendered, 1)
-  expect_match(ugd_render(), 'width="300"', fixed = TRUE)
+  expect_equal(svg_width(ugd_render()), 300)
 })
 
 test_that("a clear notifies clients once R is idle when resetting par() fails", {

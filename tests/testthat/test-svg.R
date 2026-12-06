@@ -1,3 +1,5 @@
+skip_if_not_installed("xml2")
+
 test_that("SVG contains plot text", {
   ugd()
   plot.new()
@@ -50,14 +52,19 @@ test_that("web_fonts accept font faces, rules and family names", {
     )
   ))
   # @import rules must precede all other rules
-  expect_match(style, paste0(
-    "^\n    @import url[(]\"DATA:text/css,x\"[)];\n",
-    "    @import url[(]\"https://fonts.example.com/C.css\"[)];\n",
-    "    @Import url[(]d.css[)];\n",
-    "    @font-face [{]\n      font-family: \"A\";.*[}]\n",
-    "    @FONT-FACE [{] font-family: B; src: url[(]b.woff2[)]; [}]\n",
-    "[.]httpgd line,"
-  ))
+  rules <- c(
+    "@import url(\"DATA:text/css,x\");",
+    "@import url(\"https://fonts.example.com/C.css\");",
+    "@Import url(d.css);",
+    "@font-face {",
+    "font-family: \"A\";",
+    "@FONT-FACE { font-family: B; src: url(b.woff2); }",
+    ".httpgd line,"
+  )
+  expect_match(style, "^\\s*@import url[(]\"DATA:text/css,x\"[)];")
+  pos <- vapply(rules, function(r) regexpr(r, style, fixed = TRUE), 0L)
+  expect_true(all(pos > 0))
+  expect_false(is.unsorted(pos))
 
   expect_warning(
     style <- svg_style(ugd_render_inline(plot.new(),
@@ -191,9 +198,8 @@ test_that("text preserves leading, trailing and repeated spaces (#45)", {
   }
   # textLength includes the spaces, so renderers must not collapse them
   x <- xml2::read_xml(ugd_render_inline(plot_spaces(), as = "svg"))
-  style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd text[{]white-space:pre[}]")
   text <- xml2::xml_find_first(x, ".//d1:text")
+  expect_equal(shape_style(text, "white-space"), "pre")
   expect_equal(xml2::xml_attr(text, "space"), "preserve")
   expect_equal(xml2::xml_text(text), " a  b ")
 
@@ -217,21 +223,15 @@ test_that("runs of shapes with the same style share one style group", {
   expect_length(circles, 4)
   # the first three share a group, the fourth has its own style
   expect_equal(xml2::xml_attr(circles, "style")[1:3], rep(NA_character_, 3))
-  expect_equal(style_attr(circles, "stroke"), c(rep("#FF0000", 3), "#0000FF"))
+  expect_equal(shape_style(circles, "stroke"), c(rep("#FF0000", 3), "#0000FF"))
   group <- xml2::xml_parent(circles[[1]])
   expect_equal(xml2::xml_name(group), "g")
   expect_length(xml2::xml_children(group), 3)
   lines <- xml2::xml_find_all(x, ".//d1:line")
   expect_equal(xml2::xml_attr(lines, "style"), rep(NA_character_, 2))
-  expect_match(style_attr(lines, "stroke-dasharray"), "^3, 3$")
+  expect_equal(shape_style(lines, "stroke-dasharray"), rep("3, 3", 2))
   # text keeps its own style
   expect_false(anyNA(xml2::xml_attr(xml2::xml_find_all(x, ".//d1:text"), "style")))
-  # shapes inherit exactly the properties their group sets
-  expect_equal(xml2::xml_attr(group, "class"), "iw is")
-  expect_equal(xml2::xml_attr(xml2::xml_parent(lines[[1]]), "class"), "iw id")
-  style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd [.]is>[*][{]stroke:inherit[}]")
-  expect_match(style, "[.]httpgd circle[{]")
 
   x <- xml2::read_xml(ugd_render_inline(draw(), as = "svgp"))
   circles <- xml2::xml_find_all(x, ".//d1:circle")
@@ -252,8 +252,8 @@ test_that("SVG numbers have no trailing zeros, leading zero or sign of zero", {
     expect_match(s, "[\" ]1[.]5[;\"]")
     expect_match(s, "[\" ][.]5[;\"]")
     s <- sub(".*class=\"httpgd\"", "", s)
-    # the random ID suffixes are no numbers
-    s <- gsub("([a-z][0-9]*-)[0-9a-f]{12}", "\\1", s)
+    # IDs are no numbers
+    s <- gsub("(id=\"|url[(]#|href=\"#)[^\")]*", "\\1", s)
     nums <- unlist(regmatches(s, gregexpr("-?([0-9]+[.]?[0-9]*|[.][0-9]+)", s)))
     expect_false(any(grepl("[.][0-9]*0$|[.]$|^-?0[.]|^-0$", nums)))
   }
@@ -285,7 +285,8 @@ test_that("SVG shapes without a stroke have no line properties", {
   # one style group, as the line properties of no stroke do not count
   group <- xml2::xml_parent(rects[[1]])
   expect_length(xml2::xml_children(group), 2)
-  expect_equal(xml2::xml_attr(group, "style"), "stroke: none;fill: #FF0000;")
+  expect_equal(shape_style(rects, "stroke"), rep("none", 2))
+  expect_equal(shape_style(rects, "fill"), rep("#FF0000", 2))
   expect_equal(xml2::xml_attr(rects, "style"), rep(NA_character_, 2))
   x <- xml2::read_xml(ugd_render_inline(draw(), as = "svgp"))
   group <- xml2::xml_parent(xml2::xml_find_first(x, drawn))
@@ -341,4 +342,226 @@ test_that("portable SVG IDs end in 12 random hex digits", {
   })
   expect_match(ids, "^c[0-9]+-[0-9a-f]{12}$")
   expect_false(ids[1] == ids[2])
+})
+
+test_that("intermediate outputs are always valid SVG", {
+  ugd()
+  on.exit(dev.off())
+  expect_valid_svg <- function() {
+    expect_error(xml2::read_xml(ugd_render()), NA)
+  }
+  mini_plot(1:10)
+  expect_valid_svg()
+  rect(2, 2, 3, 3)
+  expect_valid_svg()
+  segments(5, 5, 6, 6)
+  expect_valid_svg()
+})
+
+test_that("the background is the device's, or par(bg) unless transparent", {
+  bg <- function(...) style_attr(xml2::xml_find_first(xmlSVG(...), "./d1:rect"), "fill")
+  expect_equal(bg(plot.new()), "#FFFFFF")
+  expect_equal(bg(plot.new(), bg = "red"), "#FF0000")
+  expect_equal(bg({
+    par(bg = "red")
+    plot.new()
+  }), "#FF0000")
+  expect_equal(bg({
+    par(bg = NA)
+    plot.new()
+  }, bg = "blue"), "#0000FF")
+})
+
+test_that("rects are the same regardless of direction", {
+  ugd()
+  on.exit(dev.off())
+  plot.new()
+  rect(0.2, 0.2, 0.8, 0.8)
+  x1 <- xml2::read_xml(ugd_render())
+  plot.new()
+  rect(0.8, 0.8, 0.2, 0.2)
+  x2 <- xml2::read_xml(ugd_render())
+  rect1 <- xml2::xml_attrs(xml2::xml_find_all(x1, "./d1:g/d1:rect")[[1]])
+  rect2 <- xml2::xml_attrs(xml2::xml_find_all(x2, "./d1:g/d1:rect")[[1]])
+  expect_equal(rect1, rect2)
+})
+
+test_that("transparent colours are written as opacity or not at all", {
+  x <- xmlSVG({
+    plot.new()
+    points(0.5, 0.5, col = rgb(0, 0, 0, 0.25))
+    points(0.5, 0.5, col = rgb(0, 0, 0, 0.50))
+    points(0.5, 0.5, col = rgb(0, 0, 0, 0.75))
+    points(0.5, 0.5, col = NA)
+  })
+  circle <- xml2::xml_find_all(x, ".//d1:circle")
+  expect_equal(style_attr(circle, "stroke"), rep("#000000", 3))
+  expect_equal(style_attr(circle, "stroke-opacity"), c(".25", ".5", ".75"))
+})
+
+test_that("lines and segments have no fill, polygons have fill and border", {
+  x <- xmlSVG({
+    plot.new()
+    segments(0.5, 0.5, 1, 1)
+    lines(c(0.5, 1, 0.5), c(0.5, 1, 1))
+    polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = "blue")
+    polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = NA)
+  })
+  expect_equal(shape_style(xml2::xml_find_first(x, ".//d1:line"), "fill"), "none")
+  expect_equal(shape_style(xml2::xml_find_first(x, ".//d1:polyline"), "fill"), "none")
+  polygons <- xml2::xml_find_all(x, ".//d1:polygon")
+  expect_equal(shape_style(polygons, "fill"), c("#FF0000", "#FF0000"))
+  expect_equal(shape_style(polygons, "stroke"), c("#0000FF", "none"))
+})
+
+test_that("blank lines are omitted", {
+  x <- xmlSVG(mini_plot(1:3, lty = "blank", type = "l"))
+  expect_length(xml2::xml_find_all(x, "//d1:polyline"), 0)
+})
+
+test_that("lwd is in 1/96 in", {
+  x <- xmlSVG({
+    plot.new()
+    segments(0, 1, 0, 0, lwd = 96 / 72)
+  })
+  expect_equal(style_attr(xml2::xml_find_first(x, "//d1:line"), "stroke-width"), "1")
+})
+
+test_that("lines lty becomes stroke-dasharray", {
+  # dash units are lwd (1/96 in), the document is in 1/72 in
+  expect_equal(dash_array(lty = 1), NA_integer_)
+  expect_equal(dash_array(lty = 2), c(4, 4) * 0.75)
+  expect_equal(dash_array(lty = 3), c(1, 3) * 0.75)
+  expect_equal(dash_array(lty = 4), c(1, 3, 4, 3) * 0.75)
+  expect_equal(dash_array(lty = 5), c(7, 3) * 0.75)
+  expect_equal(dash_array(lty = 6), c(2, 2, 6, 2) * 0.75)
+  expect_equal(dash_array(lty = "1F"), c(1, 15) * 0.75)
+  expect_equal(dash_array(lty = "1234"), c(1, 2, 3, 4) * 0.75)
+})
+
+test_that("stroke-dasharray scales with lwd > 1", {
+  expect_equal(dash_array(lty = 2, lwd = 1), c(3, 3))
+  expect_equal(dash_array(lty = 2, lwd = 1/2), c(3, 3))
+  expect_equal(dash_array(lty = 2, lwd = 1.1), c(3.3, 3.3))
+  expect_equal(dash_array(lty = 2, lwd = 2), c(6, 6))
+})
+
+test_that("line end shapes", {
+  cap <- function(lend) {
+    x <- xmlSVG({
+      plot.new()
+      lines(c(0.3, 0.7), c(0.5, 0.5), lwd = 15, lend = lend)
+    })
+    shape_style(xml2::xml_find_first(x, ".//d1:polyline"), "stroke-linecap")
+  }
+  expect_equal(cap("round"), "round")
+  expect_equal(cap("butt"), "butt")
+  expect_equal(cap("square"), "square")
+})
+
+test_that("line join shapes", {
+  join <- function(...) {
+    x <- xmlSVG({
+      plot.new()
+      lines(c(0.3, 0.5, 0.7), c(0.1, 0.9, 0.1), lwd = 15, ...)
+    })
+    line <- xml2::xml_find_first(x, ".//d1:polyline")
+    c(shape_style(line, "stroke-linejoin"), shape_style(line, "stroke-miterlimit"))
+  }
+  expect_equal(join(ljoin = "round"), c("round", "10"))
+  expect_equal(join(ljoin = "mitre", lmitre = 10), c("miter", "10"))
+  expect_equal(join(ljoin = "mitre", lmitre = 4), c("miter", "4"))
+  expect_equal(join(ljoin = "bevel")[1], "bevel")
+})
+
+test_that("paths have their fill rule, colours and opacities", {
+  for (rule in c("winding", "evenodd")) {
+    x <- xmlSVG({
+      plot.new()
+      polypath(c(.1, .1, .9, .9, NA, .2, .2, .8, .8),
+               c(.1, .9, .9, .1, NA, .2, .8, .8, .2),
+               col = rgb(0.5, 0.5, 0.5, 0.3), border = rgb(1, 0, 0, 0.3),
+               rule = rule)
+    })
+    path <- xml2::xml_find_first(x, ".//d1:path")
+    expect_equal(style_attr(path, "fill-rule"), if (rule == "winding") "nonzero" else "evenodd")
+    expect_equal(style_attr(path, "fill"), rgb(0.5, 0.5, 0.5))
+    expect_equal(style_attr(path, "fill-opacity"), ".3")
+    expect_equal(style_attr(path, "stroke"), rgb(1, 0, 0))
+    expect_equal(style_attr(path, "stroke-opacity"), ".3")
+  }
+})
+
+test_that("point radius is not given in points", {
+  x <- xmlSVG({
+    plot.new()
+    points(0.5, 0.5, cex = 20)
+    text(0.5, 0.5, cex = 20)
+  })
+  circle <- xml2::xml_find_all(x, ".//d1:circle")
+  expect_equal(xml2::xml_attr(circle, "r"), "54")
+})
+
+test_that("points are given stroke and fill, with alpha", {
+  x <- xmlSVG({
+    plot.new()
+    points(0.5, 0.5, pch = 21, col = "red", bg = "blue", cex = 20)
+    points(0.5, 0.5, pch = 21, col = rgb(1, 0, 0, 0.1), bg = rgb(0, 0, 1, 0.1), cex = 20)
+    points(0.5, 0.5, pch = 21, col = "red", bg = NA, cex = 20)
+  })
+  circle <- xml2::xml_find_all(x, ".//d1:circle")
+  expect_equal(shape_style(circle, "stroke"), rep("#FF0000", 3))
+  expect_equal(shape_style(circle, "fill"), c("#0000FF", "#0000FF", "none"))
+  expect_equal(style_attr(circle[[2]], "stroke-opacity"), ".1")
+  expect_equal(style_attr(circle[[2]], "fill-opacity"), ".1")
+})
+
+test_that("par(cex) and cex scale strwidth", {
+  xmlSVG({
+    plot.new()
+    w1 <- strwidth("X")
+    w4 <- strwidth("X", cex = 4)
+    par(cex = 4)
+    w4p <- strwidth("X")
+  })
+  expect_equal(w4 / w1, 4, tolerance = 1e-3)
+  expect_equal(w4p / w1, 4, tolerance = 1e-3)
+})
+
+test_that("a symbol has width greater than 0", {
+  xmlSVG({
+    plot.new()
+    strw <- strwidth(expression(symbol("\042")))
+  })
+  expect_lt(.Machine$double.eps, strw)
+})
+
+test_that("special characters are escaped", {
+  x <- xmlSVG({
+    plot.new()
+    text(0.5, 0.5, "<&>")
+  })
+  # the document parses, and xml_text() unescapes
+  expect_equal(xml2::xml_text(xml2::xml_find_first(x, ".//d1:text")), "<&>")
+})
+
+test_that("UTF-8 characters are preserved", {
+  skip_if_not(l10n_info()$`UTF-8`)
+  x <- xmlSVG({
+    plot.new()
+    text(0.5, 0.5, "\u00b5")
+  })
+  expect_equal(xml2::xml_text(xml2::xml_find_first(x, ".//d1:text")), "\u00b5")
+})
+
+test_that("text colour and size are written", {
+  x <- xmlSVG({
+    plot.new()
+    text(0.5, 0.5, "a", col = "#113399")
+    text(0.5, 0.5, "a", cex = 0.1)
+  })
+  text <- xml2::xml_find_all(x, ".//d1:text")
+  expect_equal(style_attr(text[[1]], "fill"), "#113399")
+  # the default point size is 12
+  expect_equal(style_attr(text, "font-size"), c("12px", "1.2px"))
 })

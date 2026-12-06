@@ -13,11 +13,15 @@ stamped_px <- function(on, zoom = 1, width = 300, height = 200) {
                           height = height * zoom)) * 255
 }
 
+# Largest channel difference per pixel.
+px_diff <- function(a, b) {
+  d <- abs(a - b)
+  do.call(pmax, lapply(seq_len(dim(d)[3]), function(i) d[, , i]))
+}
+
 # Largest channel difference per pixel between stamped and Cairo output.
 stamp_diff <- function(zoom = 1, width = 300, height = 200) {
-  a <- stamped_px(FALSE, zoom, width, height)
-  b <- stamped_px(TRUE, zoom, width, height)
-  apply(abs(a - b), c(1, 2), max)
+  px_diff(stamped_px(FALSE, zoom, width, height), stamped_px(TRUE, zoom, width, height))
 }
 
 bigpts <- function(v) grid::unit(v, "bigpts")
@@ -124,7 +128,7 @@ test_that("stamped markers keep to the clip rectangle", {
   a <- stamped_px(FALSE)
   b <- stamped_px(TRUE)
   ugd_close()
-  d <- apply(abs(a - b), c(1, 2), max)
+  d <- px_diff(a, b)
   expect_lt(mean(d), 1.5)
   # Pixels on and beyond the clip's edge are drawn by Cairo.
   inner <- matrix(FALSE, nrow(d), ncol(d))
@@ -137,16 +141,15 @@ test_that("stamped markers keep to the clip rectangle", {
 test_that("TIFF output is stamped", {
   skip_if_not("tiff" %in% ugd_renderers()$id, "TIFF renderer not installed")
   set.seed(5)
-  ugd(width = 300, height = 200)
-  plot(rnorm(2000), rnorm(2000), pch = 21, bg = "gold")
+  ugd(width = 100, height = 80)
+  on.exit(ugd_close())
+  par(mar = c(0, 0, 0, 0))
+  plot(rnorm(200), rnorm(200), pch = 21, bg = "gold", axes = FALSE, ann = FALSE)
   render <- function(on) {
     old <- unigd:::unigd_test_marker_stamping_(on)
     on.exit(unigd:::unigd_test_marker_stamping_(old))
     ugd_render(as = "tiff")
   }
-  a <- render(FALSE)
-  b <- render(TRUE)
-  ugd_close()
   # Same surface as PNG, whose pixels are checked above.
-  expect_false(identical(a, b))
+  expect_false(identical(render(FALSE), render(TRUE)))
 })

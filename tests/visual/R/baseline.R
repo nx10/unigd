@@ -43,7 +43,8 @@ baseline_margins <- function(base, scale) {
        blob = pmax(4 * scale + 1, 0.1 * base$blob))
 }
 
-# Adds baseline_status, baseline_score and change; appends "missing" rows for
+# Adds baseline_status, baseline_score and change ("regressed", "improved",
+# or "new" for results the baseline lacks); appends "missing" rows for
 # baseline results of the cases and columns that were run but produced no
 # such result (for example a page that disappeared).
 apply_baseline <- function(res, base, scale) {
@@ -59,7 +60,6 @@ apply_baseline <- function(res, base, scale) {
     add <- res[rep(NA_integer_, nrow(gone)), ]
     add[, c("case", "column", "page")] <- gone[, c("case", "column", "page")]
     add$group <- res$group[match(gone$case, res$case)]
-    add$expect <- res$expect[match(gone$case, res$case)]
     add$status <- add$content <- "missing"
     add$note <- "in the baseline but not produced"
     for (n in c("known", "caveat", "warnings", "case_warnings", "change")) add[[n]] <- ""
@@ -80,5 +80,6 @@ apply_baseline <- function(res, base, scale) {
     (status_better %in% TRUE | shrank("bad_px") | shrank("sharp") | shrank("blob"))
   res$change[worse] <- "regressed"
   res$change[better] <- "improved"
+  res$change[!has] <- "new"
   res
 }

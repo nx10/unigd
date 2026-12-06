@@ -1,53 +1,13 @@
 # Visual regression suite
 
-Checks that every unigd renderer draws what R asked for, by comparing each
-renderer's output against a trusted reference device. It is excluded from the
-package build (`.Rbuildignore`), so CRAN never runs it.
+Draws each case in `cases.R` with a reference device (ragg) and with every
+unigd renderer, rasterizes vector output (rsvg, headless Chrome, Ghostscript,
+LaTeX), compares the images and writes an HTML report. JSON output is replayed
+on ragg; JSON, meta and strings output also get structural checks. Scoring is
+explained in `R/compare.R` and `R/baseline.R`. The suite is not part of the
+package build, so CRAN never runs it.
 
-## How it works
-
-1. **Cases** (`cases.R`): small deterministic plots, one feature each (line
-   types, fill rules, text rotation, rasters, clipping, ...). Cases that use
-   graphics engine features unigd does not implement are marked
-   `expect = "unsupported"` (there are none at the moment); their
-   status is reported, never counted as a failure. `known` tags a case with
-   known bugs per renderer so the report can tell expected from new failures.
-2. **Reference**: each case is drawn with `ragg::agg_png()` at the same size
-   (1 unit = 1/72 in) and `--scale` (default 2x).
-3. **Outputs**: the case is drawn once on a `ugd()` device and rendered with
-   every renderer from `ugd_renderers()`. Vector output is rasterized:
-   - SVG, SVGZ (and portable variants): rsvg, plus headless Chrome via
-     chromote for `svg` and `svgp` (the SVG is shown in an `<img>`, like in
-     httpgd's client);
-   - PDF, PS, EPS: Ghostscript with fill adjust off, so hairlines are not
-     widened to whole pixels (`pdftools` for PDF when Ghostscript is
-     missing);
-   - TikZ: wrapped in a `standalone` document, compiled with lualatex (or
-     pdflatex) and rasterized with Ghostscript; skipped without LaTeX. Text is
-     typeset by LaTeX, so text-heavy TikZ cases always differ;
-   - JSON: draw calls are replayed on ragg (`R/replay.R`), so missing or wrong
-     fields show up as pixel differences. JSON, meta and strings output also
-     get structural checks (valid JSON, required fields, expected strings).
-4. **Compare** (`R/compare.R`): premultiplied RGBA images are box blurred by
-   `scale` pixels and diffed; the score is the percentage of pixels that still
-   differ by more than 20%. ok is at most 0.5%, minor at most 2%. Two more
-   checks make a result at least minor, so small real defects are not lost in
-   a large image: a solid block of differing pixels (4 * scale + 1 px
-   square), and unblurred pixels that lie outside the other image's value
-   range within `scale` px (a removed or added hairline, which blurring would
-   dilute). An output whose size differs from the reference by more than one
-   pixel gets the status `size`, with the content status next to it. A
-   self-test on synthetic images (`R/selftest.R`, also `--selftest`) runs
-   first and stops the suite if the comparison misses a removed thin line or
-   flags a 1 px shift.
-5. **Report**: `index.html` with a case x renderer grid (reference, output,
-   diff, score), a summary per renderer, known bugs and their visibility, and
-   the results to look at: differences no known bug explains plus everything
-   that got worse than the baseline. Warnings are captured per case (reference
-   and unigd drawing) and per cell (rendering, rasterizing) and shown next to
-   them instead of on the console. Also `results.csv` and `summary.md`.
-
-## Running locally
+## Running
 
 ```sh
 R CMD INSTALL .
@@ -55,59 +15,36 @@ Rscript tests/visual/run.R                      # report in tests/visual/_report
 Rscript tests/visual/run.R --cases='^text_' --renderers=svg,png
 ```
 
-Required R packages: ragg, png, jsonlite. Optional: rsvg, chromote (needs
-Chrome), tiff, pdftools, textshaping, ggplot2. Optional tools: Ghostscript (`gs`, or
-`gswin64c` on Windows) and lualatex or pdflatex with the pgf and standalone
-packages. Point to them with `UNIGD_VISUAL_GS` and `UNIGD_VISUAL_LATEX` if they
-are not on `PATH`. Missing tools mark the affected columns as skipped.
+Required R packages: ragg, png, jsonlite. Optional: rsvg, chromote, tiff,
+pdftools, textshaping, ggplot2, callr. Optional tools: Ghostscript and lualatex
+or pdflatex with pgf and standalone (`UNIGD_VISUAL_GS`, `UNIGD_VISUAL_LATEX`
+if not on `PATH`). Missing ones mark their columns as skipped. Options are
+listed at the top of `run.R`.
 
-Options: `--out=DIR`, `--cases=REGEX`, `--renderers=a,b`, `--scale=N`,
-`--jobs=N`, `--timeout=SECONDS`, `--no-chrome`, `--update-baseline`,
-`--strict`, `--selftest`.
+## Baseline and CI
 
-Cases run in callr worker processes (`--jobs`, default: number of cores, at
-most 8); each worker has its own devices and Chrome session. A worker that
-crashes or exceeds `--timeout` (default 300 s per case) costs only its case,
-which is reported as `error`; the worker is killed with its child processes
-(Ghostscript, LaTeX, Chrome), the case's partial outputs are removed and the
-worker is replaced. If no worker can be started, the remaining cases are
-reported as errors. Ghostscript, LaTeX and each Chrome call have their own
-60 s limit, and a failed Chrome call restarts that worker's Chrome session. `--jobs=0`, or a missing callr, runs
-everything in the main process: easier to debug, but a crash ends the run.
-Every listed column is reported; a renderer missing from `ugd_renderers()`
-(for example a build without Cairo) gives `error` cells.
+`baselines/linux.csv` holds the result of every case and column on Linux.
+CI (`.github/workflows/visual.yaml`) runs the suite with `--strict`, which
+fails when a result regressed, went missing or has no baseline row (a new
+case). Improvements are only reported, since the toolchain (Chrome, ragg,
+Ghostscript) is not pinned; refresh the baseline when you see them.
 
-## Baselines
+When a PR changes output on purpose or adds a case, refresh the baseline in
+the same PR:
 
-Scores depend on fonts and library versions, so baselines are per platform
-(`baselines/<sysname>.csv`, produced by `--update-baseline`). They store the
-status, content status, differing pixels, unblurred (sharp) pixels and blob
-centers of every result, including the structural checks. A result regressed
-when its status or content status got worse (ok, then
-minor/warn/unsupported, then diff/fail/size, then error/skipped/missing), or
-when a measure grew beyond its margin: differing pixels by max(one blob, 10%),
-sharp pixels by max(two blobs, 10%), blob centers by max(4 * scale + 1, 10%).
-One blob, (4 * scale + 1)^2 px, is the smallest defect the comparison is
-designed to report; the 10% absorbs proportional drift when a tool update
-moves every differing pixel a little. Tracking the measures separately means
-a new small defect in a cell that is already minor or diff still regresses.
-Improvements use the same margins.
-A known bug explains a result only up to its baseline: a tagged result that
-got worse is listed with the unexplained ones. `--strict` exits non-zero on
-regressions; CI does not use it yet, so the workflow only fails when the
-harness crashes.
+1. Download the `visual-report` artifact of the failing CI run and check the
+   changed cells in `index.html`.
+2. Convert its `results.csv` and commit the new baseline:
 
-To refresh the Linux baseline, run the suite on Linux with
-`--update-baseline`, or convert `results.csv` from a CI run's `visual-report`
-artifact, and commit `baselines/linux.csv`:
+   ```sh
+   Rscript -e 'source("tests/visual/R/baseline.R")' \
+     -e 'write_baseline(read.csv("results.csv"), "tests/visual/baselines/linux.csv")'
+   ```
 
-```sh
-Rscript -e 'source("tests/visual/R/baseline.R")' \
-  -e 'write_baseline(read.csv("results.csv"), "tests/visual/baselines/linux.csv")'
-```
+On Linux, `--update-baseline` writes the file directly.
 
 ## Adding a case
 
-Add a `vcase()` to `cases.R`. Keep it small, deterministic (`set.seed()` if
-random) and focused on one feature. Add `strings` when the case draws text, and
-`known` when it is meant to expose a known bug.
+Add a `vcase()` to `cases.R`: small, deterministic (`set.seed()` if random)
+and focused on one feature. Add `strings` when it draws text, and `known` when
+it exposes a known bug. Then refresh the baseline, or CI fails.

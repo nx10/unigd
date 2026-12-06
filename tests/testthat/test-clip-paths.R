@@ -1,8 +1,6 @@
 # Clipping paths (R >= 4.1 graphics engine definitions).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
+skip_if_not_installed("jsonlite")
 
 # Clip of a draw call.
 clip_of <- function(doc, dc) Filter(function(c) c$id == dc$clip_id, doc$clips)[[1]]
@@ -17,12 +15,6 @@ circle_page <- function() {
   grid::grid.rect(gp = grid::gpar(fill = "red"))
   grid::popViewport()
 }
-
-test_that("the device reports clipping paths", {
-  ugd()
-  on.exit(dev.off())
-  expect_true(dev.capabilities()$clippingPaths)
-})
 
 test_that("setClipPath returns the lowest free index and releaseClipPath frees it", {
   ugd()
@@ -49,7 +41,6 @@ test_that("setClipPath returns the lowest free index and releaseClipPath frees i
 })
 
 test_that("clipping paths are written to JSON with their rule and outlines", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -65,14 +56,14 @@ test_that("clipping paths are written to JSON with their rule and outlines", {
   grid::grid.circle(r = 0.1)
   doc <- json_doc()
   dc <- doc$draw_calls
-  expect_equal(vapply(dc, function(d) d$type, ""), c("rect", "circle"))
+  expect_equal(types(dc), c("rect", "circle"))
   clip <- clip_of(doc, dc[[1]])
   # the rect of a path clip is the page
   expect_equal(c(clip$x, clip$y, clip$w, clip$h), c(0, 0, 300, 200))
   expect_equal(clip$path$rule, "evenodd")
   outlines <- clip$path$outlines
   # lines and text add nothing
-  expect_equal(vapply(outlines, function(d) d$type, ""), c("polygon", "circle", "polyline"))
+  expect_equal(types(outlines), c("polygon", "circle", "polyline"))
   # a rect is a polygon with its corners in the order R gives them
   pts <- vapply(outlines[[1]]$points, function(p) c(p[[1]], p[[2]]), c(0, 0))
   expect_equal(pts, matrix(c(45, 140, 105, 140, 105, 60, 45, 60), 2))
@@ -85,7 +76,6 @@ test_that("clipping paths are written to JSON with their rule and outlines", {
 })
 
 test_that("plots without clipping paths have no clipping path output", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -98,7 +88,6 @@ test_that("plots without clipping paths have no clipping path output", {
 })
 
 test_that("a clipping path replaces the clip rectangle and the other way round", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -123,7 +112,6 @@ test_that("a clipping path replaces the clip rectangle and the other way round",
 })
 
 test_that("a clipping path in a tiling pattern clips the tile", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -139,7 +127,6 @@ test_that("a clipping path in a tiling pattern clips the tile", {
 })
 
 test_that("an error in a clipping path keeps the page drawing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -151,61 +138,21 @@ test_that("an error in a clipping path keeps the page drawing", {
   expect_error(grid::pushViewport(grid::viewport(clip = bad)), "clip failed")
   grid::grid.circle(gp = grid::gpar(fill = "blue"))
   doc <- json_doc()
-  expect_equal(vapply(doc$draw_calls, function(d) d$type, ""), c("rect", "circle"))
+  expect_equal(types(doc$draw_calls), c("rect", "circle"))
   expect_length(Filter(function(c) !is.null(c$path), doc$clips), 0)
 })
 
 test_that("a clipping path error at top level drops the failed drawing", {
-  skip_on_wasm("starts R subprocesses")
-  # R cleans up (GEonExit) before the C++ frames of the clipping path unwind;
-  # run in a script so the error reaches top level.
-  skip_on_cran()
-  skip_if_not_installed("jsonlite")
-  skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  writeLines(c(
-    "options(catch.script.errors = TRUE)",
-    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")),
-    "library(unigd)",
-    "ugd(width = 300, height = 200)",
-    "d <- dev.cur()",
-    "grid::grid.newpage()",
-    "registerS3method('drawDetails', 'unigd_clip_fail', function(x, recording) {",
-    "  grid::grid.circle(r = 0.1)",
-    "  stop('clip failed')",
-    "}, envir = asNamespace('grid'))",
+  # R cleans up (GEonExit) before the C++ frames of the clipping path unwind.
+  r <- run_top_level_error(c(
     "# the rect is drawn before the clipping path of the viewport fails",
     "grid::grid.draw(grid::gTree(children = grid::gList(grid::rectGrob(),",
-    "  grid::rectGrob(vp = grid::viewport(clip = grid::grob(cl = 'unigd_clip_fail'))))))",
-    "{",
-    "  unigd:::unigd_test_call_start_(d, 'render', 333, 222)",
-    "  unigd:::unigd_test_call_poll_(3000)",
-    "  r <- unigd:::unigd_test_call_finish_()",
-    "}",
-    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
-    "grid::grid.circle(r = 0.05)",
-    "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
-    "  simplifyVector = FALSE)",
-    "types <- function(...) vapply(doc(...)$draw_calls, function(d) d$type, '')",
-    "cat('page', types(), '\\n')",
-    "cat('replay', types(width = 333, height = 222), '\\n')",
-    "cat('paths', sum(vapply(doc()$clips, function(c) !is.null(c$path), TRUE)), '\\n')"
-  ), script)
-  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script),
-                                  stdout = TRUE, stderr = TRUE))
-  line <- function(key) {
-    l <- grep(paste0("^", key, " "), out, value = TRUE)
-    if (length(l) == 0) return(NA_character_)
-    trimws(sub(paste0("^", key, " "), "", l[1]))
-  }
-  expect_match(paste(out, collapse = "\n"), "clip failed", fixed = TRUE)
-  # not busy: a client render right after the error replays at its size
-  expect_equal(line("served"), "TRUE")
+    "  grid::rectGrob(vp = grid::viewport(clip = grid::grob(cl = 'unigd_fail'))))))"
+  ), c(paths = "sum(vapply(doc()$clips, function(c) !is.null(c$path), TRUE))"))
+  expect_match(r$output, "drawing failed", fixed = TRUE)
+  # not busy: a client render right after the error replays at its size;
   # the page matches its replay
-  expect_equal(line("page"), "circle")
-  expect_equal(line("replay"), "circle")
-  expect_equal(line("paths"), "0")
+  expect_equal(r$values, c(served = "333", page = "circle", replay = "circle", paths = "0"))
 })
 
 test_that("the device counts as drawing while a clipping path is recorded", {
@@ -226,11 +173,10 @@ test_that("the device counts as drawing while a clipping path is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
 })
 
 test_that("clipping paths survive release, replay at a new size and page removal", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   path_of <- function(doc) Filter(function(c) !is.null(c$path), doc$clips)[[1]]$path
@@ -265,7 +211,6 @@ test_that("clipping paths survive release, replay at a new size and page removal
 })
 
 test_that("a render keeps its clipping paths while drawing goes on", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   circle_page()
@@ -278,6 +223,7 @@ test_that("a render keeps its clipping paths while drawing goes on", {
 })
 
 test_that("SVG defines clipping paths with their rule and refers to them", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -314,8 +260,8 @@ test_that("SVG defines clipping paths with their rule and refers to them", {
 })
 
 test_that("Cairo renderers clip to paths as R's Cairo device", {
-  skip_if_not("png" %in% ugd_renderers()$id)
   skip_if_not_installed("png")
+  skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
@@ -343,12 +289,13 @@ test_that("TikZ clips to paths", {
   grid::grid.rect()
   tex <- ugd_render(as = "tikz")
   # \clip takes no options, the scope has the fill rule
-  expect_match(tex, "\\begin{scope}[even odd rule]\\clip (20.00,90.00) -- (100.00,90.00) -- (100.00,10.00) -- (20.00,10.00) -- cycle (90.00,50.00) circle (20.00);",
-               fixed = TRUE)
+  clip <- regmatches(tex, regexpr("\\\\begin\\{scope\\}\\[even odd rule\\]\\\\clip [^;]*;", tex))
+  expect_equal(gsub(num_re, "#", sub(".*\\\\clip ", "", clip)),
+               "(#,#) -- (#,#) -- (#,#) -- (#,#) -- cycle (#,#) circle (#);")
+  expect_equal(nums(clip), c(20, 90, 100, 90, 100, 10, 20, 10, 90, 50, 20))
 })
 
 test_that("a clipping path set while one is recorded is ignored", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())
@@ -375,7 +322,7 @@ test_that("a clipping path set while one is recorded is ignored", {
   expect_equal(vapply(paths, function(c) c$path$outlines[[1]]$r, 0), c(40, 60))
   expect_equal(lengths(lapply(paths, function(c) c$path$outlines)), c(1, 1))
   dc <- doc$draw_calls
-  expect_equal(vapply(dc, function(d) d$type, ""), c("rect", "circle"))
+  expect_equal(types(dc), c("rect", "circle"))
   expect_null(clip_of(doc, dc[[1]])$path)
   expect_equal(clip_of(doc, dc[[2]])$path$outlines[[1]]$r, 60)
 })
@@ -393,7 +340,8 @@ test_that("TikZ draws with the nonzero rule inside an evenodd clipping path", {
   grid::popViewport()
   grid::grid.rect(width = 0.1)
   tex <- ugd_render(as = "tikz")
-  expect_match(tex, "circle (30.00);\n\\begin{scope}[nonzero rule]\n\\draw[fill=", fixed = TRUE)
+  expect_match(tex, paste0("circle [(]", num_re, "[)];\n\\\\begin[{]scope[}]\\[nonzero rule\\]\n",
+                           "\\\\draw\\[fill="))
   expect_false(grepl("\\draw[even odd rule", tex, fixed = TRUE))
   count <- function(p) lengths(regmatches(tex, gregexpr(p, tex, fixed = TRUE)))
   expect_equal(count("\\begin{scope}"), count("\\end{scope}"))

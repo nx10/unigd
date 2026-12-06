@@ -1,12 +1,10 @@
 # Draw stats: counts of what a page draws, kept as R draws (DrawStats in
 # src/draw_data.h), in the "meta" renderer and the C API.
 
+skip_if_not_installed("jsonlite")
+
 stats_of <- function(...) {
   jsonlite::fromJSON(ugd_render(as = "meta", ...))$stats
-}
-
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
 }
 
 zero_stats <- list(
@@ -56,7 +54,6 @@ mixed_plot <- function() {
 }
 
 test_that("stats count each kind of draw call", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 400, height = 300)
   on.exit(dev.off())
   mixed_plot()
@@ -70,7 +67,6 @@ test_that("stats count each kind of draw call", {
 })
 
 test_that("stats follow drawing, replays, new pages and clears", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 400, height = 300)
   on.exit(dev.off())
   plot.new()
@@ -97,8 +93,6 @@ test_that("stats follow drawing, replays, new pages and clears", {
 })
 
 test_that("patterns, masks, groups and clipping paths count their content once", {
-  skip_if_not_installed("jsonlite")
-  skip_if(getRversion() < "4.2.0")
   ugd(width = 400, height = 300)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -166,9 +160,7 @@ test_that("patterns, masks, groups and clipping paths count their content once",
 })
 
 test_that("glyph runs count their glyphs and outline points", {
-  skip_if_not_installed("jsonlite")
   skip_if_not_installed("fontquiver")
-  skip_if(getRversion() < "4.3.0")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -188,7 +180,6 @@ test_that("glyph runs count their glyphs and outline points", {
 })
 
 test_that("the C API reports the stats of stored plots", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 400, height = 300)
   on.exit(dev.off())
   mixed_plot()

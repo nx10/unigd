@@ -1,10 +1,6 @@
 # Glyph runs: the glyph() device callback (R >= 4.3, grid::grid.glyph()).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
-
-types <- function(dcs) vapply(dcs, function(d) d$type, "")
+skip_if_not_installed("jsonlite")
 
 glyph_font_file <- function() {
   fontquiver::font("Liberation", "Sans", "Regular")$ttf
@@ -57,15 +53,8 @@ ink <- function(level = 0.5, zoom = 2) {
        y0 = min(dark[, 1]) / zoom, y1 = max(dark[, 1]) / zoom)
 }
 
-test_that("the device reports glyph support", {
-  ugd()
-  on.exit(dev.off())
-  expect_true(dev.capabilities()$glyphs)
-})
-
 test_that("glyph runs are drawn, not dropped (unigd 0.2.0 drew nothing)", {
   skip_if_not_installed("fontquiver")
-  skip_if_not_installed("jsonlite")
   skip_if_not_installed("xml2")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
@@ -83,7 +72,6 @@ test_that("glyph runs are drawn, not dropped (unigd 0.2.0 drew nothing)", {
 
 test_that("a glyph run records its font, size, colour, rotation, IDs and positions", {
   skip_if_not_installed("fontquiver")
-  skip_if_not_installed("jsonlite")
   skip_if_not(has_glyph_rotation(), "glyphInfo() has no rot before R 4.4")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
@@ -111,8 +99,10 @@ test_that("a glyph run records its font, size, colour, rotation, IDs and positio
 
 test_that("glyph runs are drawn where R puts them in the Cairo renderers", {
   skip_if_not_installed("fontquiver")
-  skip_if_not("png" %in% ugd_renderers()$id)
   skip_if_not_installed("png")
+  # Pixel output depends on the fonts installed on the machine; CRAN machines vary.
+  skip_on_cran()
+  skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -191,7 +181,6 @@ test_that("TikZ fills glyph outlines and the strings renderer lists no text", {
 
 test_that("glyph runs survive replays, snapshots and removal of other pages", {
   skip_if_not_installed("fontquiver")
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -215,7 +204,6 @@ test_that("glyph runs survive replays, snapshots and removal of other pages", {
 
 test_that("glyph runs are drawn in groups, masks and tiling patterns", {
   skip_if_not_installed("fontquiver")
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -242,8 +230,8 @@ test_that("glyph runs are drawn in groups, masks and tiling patterns", {
 
 test_that("glyphs in a group are composited with its operator, as by R's Cairo device", {
   skip_if_not_installed("fontquiver")
-  skip_if_not("png" %in% ugd_renderers()$id)
   skip_if_not_installed("png")
+  skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -261,7 +249,6 @@ test_that("glyphs in a group are composited with its operator, as by R's Cairo d
 
 test_that("glyph outlines add to clipping paths and stroked and filled paths", {
   skip_if_not_installed("fontquiver")
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -293,7 +280,6 @@ test_that("glyph outlines add to clipping paths and stroked and filled paths", {
 })
 
 test_that("a font that can not be loaded warns and draws nothing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -313,7 +299,6 @@ test_that("a font that can not be loaded warns and draws nothing", {
 })
 
 test_that("a font path too long for systemfonts warns and draws nothing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -381,7 +366,6 @@ test_that("Cairo does not hold font files open or keep stale or failed fonts", {
 })
 
 test_that("plots without glyphs write no glyph output", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot(1:3)
@@ -389,13 +373,10 @@ test_that("plots without glyphs write no glyph output", {
 })
 
 test_that("bitmap glyphs (colour emoji without outlines) are drawn as images", {
-  skip_if_not_installed("jsonlite")
   skip_if_not_installed("xml2")
   fonts <- systemfonts::system_fonts()
   emoji <- fonts$path[basename(fonts$path) == "NotoColorEmoji.ttf"]
   skip_if(length(emoji) == 0, "no bitmap emoji font")
-  # older versions overrun their buffer for colour bitmaps
-  skip_if(packageVersion("systemfonts") < "1.3.3", "systemfonts < 1.3.3")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()

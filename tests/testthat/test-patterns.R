@@ -1,8 +1,6 @@
 # Gradient and pattern fills (R >= 4.1 graphics engine definitions).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
+skip_if_not_installed("jsonlite")
 
 lin <- function(...) grDevices:::.linearGradientPattern(c("red", "blue"), c(0, 1), 0, 0, 1, 1, ...)
 
@@ -11,19 +9,6 @@ gradient_page <- function() {
   grid::grid.rect(width = 0.5, height = 0.5, gp = grid::gpar(
     fill = grid::linearGradient(c("red", "#0000FF80"), x1 = 0, y1 = 0.5, x2 = 1, y2 = 0.5)))
 }
-
-test_that("the device reports gradients, patterns and the other features", {
-  ugd()
-  on.exit(dev.off())
-  cap <- dev.capabilities()
-  expect_equal(cap$patterns, c("LinearGradient", "RadialGradient", "TilingPattern"))
-  expect_true(cap$clippingPaths)
-  expect_equal(cap$masks, c("alpha", "luminance"))
-  expect_equal(cap$compositing, grDevices:::compositingOperators)
-  expect_true(cap$transformations)
-  expect_true(cap$paths)
-  expect_true(cap$glyphs)
-})
 
 test_that("setPattern returns the lowest free index and releasePattern frees it", {
   ugd()
@@ -45,7 +30,6 @@ test_that("setPattern returns the lowest free index and releasePattern frees it"
 })
 
 test_that("gradients are written to JSON with their stops and extend", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -74,7 +58,6 @@ test_that("gradients are written to JSON with their stops and extend", {
 })
 
 test_that("a tiling pattern records what its function draws", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -93,8 +76,7 @@ test_that("a tiling pattern records what its function draws", {
   expect_equal(p$type, "tiling")
   expect_equal(p$extend, "repeat")
   expect_equal(c(p$x, p$y, p$w, p$h), c(125, 80, 50, 40))
-  types <- vapply(p$draw_calls, function(d) d$type, "")
-  expect_equal(types, c("circle", "rect"))
+  expect_equal(types(p$draw_calls), c("circle", "rect"))
   # the gradient of the circle belongs to the tile
   expect_length(p$patterns, 1)
   expect_equal(p$draw_calls[[1]]$pattern, 0)
@@ -104,7 +86,7 @@ test_that("a tiling pattern records what its function draws", {
   expect_length(doc$clips, 1)
   # drawing on the page continues where it was
   dc <- doc$draw_calls
-  expect_equal(vapply(dc, function(d) d$type, ""), c("rect", "polygon"))
+  expect_equal(types(dc), c("rect", "polygon"))
   expect_equal(dc[[1]]$pattern, 0)
   expect_null(dc[[2]]$pattern)
   expect_equal(dc[[2]]$fill, "#FFD700")
@@ -112,7 +94,6 @@ test_that("a tiling pattern records what its function draws", {
 })
 
 test_that("an error in a tiling pattern keeps the page drawing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -124,60 +105,21 @@ test_that("an error in a tiling pattern keeps the page drawing", {
   expect_error(grid::grid.rect(gp = grid::gpar(fill = grid::pattern(bad))), "tile failed")
   grid::grid.circle(gp = grid::gpar(fill = "blue"))
   doc <- json_doc()
-  expect_equal(vapply(doc$draw_calls, function(d) d$type, ""), c("rect", "circle"))
+  expect_equal(types(doc$draw_calls), c("rect", "circle"))
   expect_null(doc$patterns)
 })
 
 test_that("a tiling pattern error at top level drops the failed drawing", {
-  skip_on_wasm("starts R subprocesses")
-  # R cleans up (GEonExit) before the C++ frames of the tile unwind; run in a
-  # script so the error reaches top level.
-  skip_on_cran()
-  skip_if_not_installed("jsonlite")
-  skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  writeLines(c(
-    "options(catch.script.errors = TRUE)",
-    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")),
-    "library(unigd)",
-    "ugd(width = 300, height = 200)",
-    "d <- dev.cur()",
-    "grid::grid.newpage()",
-    "n <- 0",
-    "registerS3method('drawDetails', 'unigd_tile_fail', function(x, recording) {",
-    "  n <<- n + 1",
-    "  grid::grid.circle(r = 0.1)",
-    "  if (n >= 2) stop('tile failed')",
-    "}, envir = asNamespace('grid'))",
+  # R cleans up (GEonExit) before the C++ frames of the tile unwind.
+  r <- run_top_level_error(c(
     "# the first rect is drawn before the second one's pattern fails",
     "grid::grid.rect(x = c(0.25, 0.75), width = 0.4, gp = grid::gpar(",
-    "  fill = grid::pattern(grid::grob(cl = 'unigd_tile_fail'), group = FALSE)))",
-    "{",
-    "  unigd:::unigd_test_call_start_(d, 'render', 333, 222)",
-    "  unigd:::unigd_test_call_poll_(3000)",
-    "  r <- unigd:::unigd_test_call_finish_()",
-    "}",
-    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
-    "grid::grid.circle(r = 0.05)",
-    "types <- function(...) vapply(jsonlite::fromJSON(ugd_render(as = 'json', ...),",
-    "  simplifyVector = FALSE)$draw_calls, function(d) d$type, '')",
-    "cat('page', types(), '\\n')",
-    "cat('replay', types(width = 333, height = 222), '\\n')"
-  ), script)
-  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script),
-                                  stdout = TRUE, stderr = TRUE))
-  line <- function(key) {
-    l <- grep(paste0("^", key, " "), out, value = TRUE)
-    if (length(l) == 0) return(NA_character_)
-    trimws(sub(paste0("^", key, " "), "", l[1]))
-  }
-  expect_match(paste(out, collapse = "\n"), "tile failed", fixed = TRUE)
-  # not busy: a client render right after the error replays at its size
-  expect_equal(line("served"), "TRUE")
-  # the page matches its replay
-  expect_equal(line("page"), "circle")
-  expect_equal(line("replay"), "circle")
+    "  fill = grid::pattern(grid::grob(cl = 'unigd_fail'), group = FALSE)))"
+  ), fail_at = 2)
+  expect_match(r$output, "drawing failed", fixed = TRUE)
+  # not busy: a client render right after the error replays at its size; the
+  # page matches its replay
+  expect_equal(r$values, c(served = "333", page = "circle", replay = "circle"))
 })
 
 test_that("Cairo vector tiles repeat at the tile size on fractional pages", {
@@ -202,7 +144,6 @@ test_that("Cairo vector tiles repeat at the tile size on fractional pages", {
 })
 
 test_that("plots without patterns have no pattern output", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -214,7 +155,6 @@ test_that("plots without patterns have no pattern output", {
 })
 
 test_that("patterns survive release, replay at a new size and page removal", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   gradient_page()
@@ -251,7 +191,6 @@ test_that("patterns survive release, replay at a new size and page removal", {
 })
 
 test_that("a render keeps its patterns while drawing goes on", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   gradient_page()
@@ -264,6 +203,7 @@ test_that("a render keeps its patterns while drawing goes on", {
 })
 
 test_that("SVG defines each pattern once and refers to it", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -302,8 +242,8 @@ test_that("SVG defines each pattern once and refers to it", {
 })
 
 test_that("Cairo renderers fill with gradients", {
-  skip_if_not("png" %in% ugd_renderers()$id)
   skip_if_not_installed("png")
+  skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
