@@ -410,7 +410,11 @@ class style_reader : public draw_call_visitor
     set(t_circle->line, true, t_circle->fill, t_circle->pattern, -1);
   }
 
-  void visit(const Line* t_line) override { set(t_line->line, false, 0, nullptr, -1); }
+  void visit(const Line* t_line) override
+  {
+    set(t_line->line, false, 0, nullptr, -1);
+    m_style.empty = color::alpha(t_line->line.col) == 0;
+  }
 
   void visit(const Polyline* t_polyline) override
   {

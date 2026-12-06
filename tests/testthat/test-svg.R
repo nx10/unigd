@@ -252,8 +252,23 @@ test_that("SVG numbers have no trailing zeros, leading zero or sign of zero", {
     expect_match(s, "[\" ]1[.]5[;\"]")
     expect_match(s, "[\" ][.]5[;\"]")
     s <- sub(".*class=\"httpgd\"", "", s)
+    # the random ID suffixes are no numbers
+    s <- gsub("([a-z][0-9]*-)[0-9a-f]{12}", "\\1", s)
     nums <- unlist(regmatches(s, gregexpr("-?([0-9]+[.]?[0-9]*|[.][0-9]+)", s)))
     expect_false(any(grepl("[.][0-9]*0$|[.]$|^-?0[.]|^-0$", nums)))
+  }
+})
+
+test_that("SVG lines with a transparent stroke are left out", {
+  for (as in c("svg", "svgp")) {
+    x <- xml2::read_xml(ugd_render_inline({
+      plot.new()
+      abline(h = 1:3 / 4, col = "transparent")
+      segments(0, 0, 1, 1)
+    }, as = as))
+    lines <- xml2::xml_find_all(x, ".//d1:line")
+    expect_length(lines, 1)
+    expect_length(xml2::xml_find_all(x, ".//d1:g[not(@*)]"), 0)
   }
 })
 
@@ -319,11 +334,11 @@ test_that("SVG writes each clip once, and no empty or bare groups", {
   }
 })
 
-test_that("portable SVG IDs end in 8 random hex digits", {
+test_that("portable SVG IDs end in 12 random hex digits", {
   ids <- replicate(2, {
     x <- xml2::read_xml(ugd_render_inline(plot.new(), as = "svgp"))
     xml2::xml_attr(xml2::xml_find_first(x, ".//d1:clipPath"), "id")
   })
-  expect_match(ids, "^c[0-9]+-[0-9a-f]{8}$")
+  expect_match(ids, "^c[0-9]+-[0-9a-f]{12}$")
   expect_false(ids[1] == ids[2])
 })

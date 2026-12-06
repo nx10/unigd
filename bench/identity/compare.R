@@ -65,8 +65,8 @@ inflate_pdf <- function(x) {
   do.call(c, parts)
 }
 
-# Random suffix of the portable SVG IDs: 8 hex digits (a UUID in earlier versions)
-unique_id <- "([a-z0-9]-)[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?(?![0-9a-f])"
+# Random suffix of the portable SVG IDs: 12 hex digits (a UUID in earlier versions)
+unique_id <- "([a-z0-9]-)[0-9a-f]{8}([0-9a-f]{4}|-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f])"
 
 normalize <- function(x, renderer) {
   switch(renderer,
