@@ -1,11 +1,6 @@
 #ifndef UNIGD_EXTERNAL_API_H
 #define UNIGD_EXTERNAL_API_H
 
-#ifndef R_NO_REMAP
-#define R_NO_REMAP
-#endif
-
-#include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 
 #include <stdlib.h>
@@ -32,13 +27,9 @@ static inline int unigd_api_v1_destroy(unigd_api_v1 *api)
     return ptr_api_v1_destroy(api);
 }
 
-// Revision of the API struct of the installed unigd: which appended members
-// it has (see unigd_api_v1.h). Read from info(), which every unigd has, so it
-// is safe with any unigd version. Revision 1: unigd >= 0.2.0.9002. Revision
-// 2: unigd >= 0.2.0.9005.
-// Contract: every unigd that reports a version at or above the first version
-// of a revision has its members (no release above that version without them,
-// including backports); later revisions name their first version here.
+// Revision of the installed API struct, parsed from info() (safe with any
+// unigd). 1: unigd >= 0.2.0.9002, 2: unigd >= 0.2.0.9005 (CRAN 1.0.0 has
+// both). Members of a revision exist in every later version.
 static inline int unigd_api_v1_revision(unigd_api_v1 *api)
 {
     static const long first[2][4] = {{0, 2, 0, 9002}, {0, 2, 0, 9005}};

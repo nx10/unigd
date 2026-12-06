@@ -3,9 +3,8 @@
 
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
-
-#include "unigd_commons.h"
 
 // Do not include any R headers here!
 
@@ -38,8 +37,8 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
   const std::unique_lock<std::shared_timed_mutex> w_lock(m_store_mutex);
   m_pages.emplace_back(std::make_shared<renderers::Page>(m_id_counter, t_size));
 
-  m_id_counter = incwrap(m_id_counter);
-  if (m_id_counter == ex::plot_id_newest)
+  // Wraps to 0, skipping the ID that selects the newest plot
+  if (++m_id_counter == ex::plot_id_newest)
   {
     m_id_counter = 0;
   }
@@ -390,7 +389,7 @@ bool page_store::stats(ex::plot_id_t t_id, page_stats* t_stats)
 
 void page_store::m_inc_upid()
 {
-  m_upid = incwrap(m_upid);
+  m_upid = m_upid == std::numeric_limits<int>::max() ? 0 : m_upid + 1;
 }
 
 unigd_device_state page_store::state()

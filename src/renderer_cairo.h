@@ -4,10 +4,9 @@
 #ifndef UNIGD_NO_CAIRO
 
 #include <cairo.h>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
-
-#include <fmt/format.h>
 
 #include "draw_data.h"
 #include "marker_stamp.h"
@@ -22,9 +21,11 @@ void glyph_run_box(const GlyphRun& t_run, double* t_box);
 // Glyph runs are drawn from their font files (cairo-ft), not their outlines.
 bool cairo_ft_glyphs();
 
-class RendererCairo : public draw_call_visitor
+class RendererCairo : public render_target, public draw_call_visitor
 {
  public:
+  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
+
   void visit(const Rect* t_rect) override;
   void visit(const Text* t_text) override;
   void visit(const Circle* t_circle) override;
@@ -46,6 +47,7 @@ class RendererCairo : public draw_call_visitor
 
   cairo_surface_t* surface = nullptr;
   cairo_t* cr = nullptr;
+  std::vector<uint8_t> m_data;
 
  private:
   // Cairo patterns of the patterns the page uses (null if one can not be
@@ -135,66 +137,42 @@ class RendererCairo : public draw_call_visitor
   void end_mask();
 };
 
-class RendererCairoPng : public render_target, public RendererCairo
+// PNG, or (t_base64) PNG as a base64 data URI.
+class RendererCairoPng : public RendererCairo
 {
  public:
+  explicit RendererCairoPng(bool t_base64) : m_base64(t_base64) {}
+
   void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
 
  private:
-  std::vector<unsigned char> m_render_data{};
+  bool m_base64;
 };
 
-class RendererCairoPngBase64 : public render_target, public RendererCairo
+class RendererCairoVector : public RendererCairo
 {
  public:
+  enum class Kind
+  {
+    PDF,
+    PS,
+    EPS
+  };
+
+  explicit RendererCairoVector(Kind t_kind) : m_kind(t_kind) {}
+
   void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
 
  private:
-  std::string m_buf;
-};
-
-class RendererCairoPdf : public render_target, public RendererCairo
-{
- public:
-  void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
-
- private:
-  std::vector<unsigned char> m_render_data{};
-};
-
-class RendererCairoPs : public render_target, public RendererCairo
-{
- public:
-  void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
-
- private:
-  fmt::memory_buffer m_os;
-};
-
-class RendererCairoEps : public render_target, public RendererCairo
-{
- public:
-  void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
-
- private:
-  fmt::memory_buffer m_os;
+  Kind m_kind;
 };
 
 #ifndef UNIGD_NO_TIFF
 
-class RendererCairoTiff : public render_target, public RendererCairo
+class RendererCairoTiff : public RendererCairo
 {
  public:
   void render(const Page& t_page, double t_scale) override;
-  void get_data(const uint8_t** t_buf, size_t* t_size) const override;
-
- private:
-  std::vector<unsigned char> m_render_data{};
 };
 
 #endif /* UNIGD_NO_TIFF */

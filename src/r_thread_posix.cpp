@@ -24,7 +24,6 @@ namespace
 {
 const int UNIGD_ACTIVITY_ID = 513;
 const size_t UNIGD_PIPE_BUFFER_SIZE = 32;
-threadsafe_queue<function_wrapper> work_queue;
 int message_fd[2];
 char message_buf[UNIGD_PIPE_BUFFER_SIZE];
 InputHandler* message_input_handle{nullptr};
@@ -32,22 +31,10 @@ InputHandler* message_input_handle{nullptr};
 // ipc_close() runs.
 std::mutex ipc_mutex;
 bool ipc_initialized{false};
-std::thread::id r_thread_id;
 
 inline void r_print_error(const char* message)
 {
   REprintf("Error (unigd IPC): %s\n", message);
-}
-
-// Runs the tasks queued so far. Later ones wait for their notification, so
-// R gets control back even while clients keep queuing tasks.
-inline void process_tasks()
-{
-  function_wrapper task;
-  for (auto n = work_queue.size(); n > 0 && work_queue.try_pop(task); --n)
-  {
-    task.call();
-  }
 }
 
 inline void empty_pipe()
@@ -61,7 +48,7 @@ inline void empty_pipe()
 void input_handler(void* userData)
 {
   empty_pipe();
-  process_tasks();
+  detail::run_batch();
 }
 }  // namespace
 
@@ -72,7 +59,7 @@ void ipc_open()
   {
     return;
   }
-  r_thread_id = std::this_thread::get_id();
+  detail::r_thread_id = std::this_thread::get_id();
 
   if (pipe(message_fd) == -1)
   {
@@ -115,23 +102,12 @@ void ipc_close()
     close(message_fd[0]);
     close(message_fd[1]);
   }
-  // Drop tasks that can no longer run: their destructors report failure to
-  // waiting callers.
-  function_wrapper task;
-  while (work_queue.try_pop(task))
-  {
-    task = function_wrapper();
-  }
-}
-
-bool is_r_thread()
-{
-  return std::this_thread::get_id() == r_thread_id;
+  detail::drop_tasks();
 }
 
 void run_queued_tasks()
 {
-  process_tasks();
+  detail::run_batch();
 }
 
 void r_thread_impl(function_wrapper&& task)
@@ -141,7 +117,7 @@ void r_thread_impl(function_wrapper&& task)
   {
     throw std::runtime_error("unigd IPC is not available");
   }
-  work_queue.push(std::move(task));
+  detail::work_queue.push(std::move(task));
   if (write(message_fd[1], "h", 1) == -1 && errno != EAGAIN && errno != EWOULDBLOCK)
   {
     throw std::runtime_error("unigd IPC: could not write to pipe");

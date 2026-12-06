@@ -38,6 +38,49 @@ struct pending_call
   double seconds{0};
   std::string output;  // render result
 };
+
+// The API as a LinkingTo client gets it.
+unigd_api_v1* create_api()
+{
+  unigd_api_v1* api = nullptr;
+  if (unigd_api_v1_create(&api) != 0 || !api)
+  {
+    cpp11::stop("Could not create API");
+  }
+  return api;
+}
+
+// The API with test_client attached to device `devnum`.
+UNIGD_HANDLE attach(unigd_api_v1** t_api, int devnum)
+{
+  *t_api = create_api();
+  UNIGD_HANDLE handle = (*t_api)->device_attach(devnum, &test_client,
+                                                (*t_api)->register_client_id(), nullptr);
+  if (!handle)
+  {
+    unigd_api_v1_destroy(*t_api);
+    cpp11::stop("Could not attach to device");
+  }
+  return handle;
+}
+
+void detach(unigd_api_v1* t_api, UNIGD_HANDLE t_handle)
+{
+  t_api->device_destroy(t_handle);
+  unigd_api_v1_destroy(t_api);
+}
+
+// The DevDesc of device `devnum`, to call its callbacks past the graphics
+// engine.
+pDevDesc dev_desc(int devnum)
+{
+  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
+  if (gdd == nullptr || gdd->dev == nullptr)
+  {
+    cpp11::stop("No such device");
+  }
+  return gdd->dev;
+}
 }  // namespace
 
 // Calls the C API from another thread to render the newest plot of device
@@ -49,19 +92,8 @@ struct pending_call
   using namespace cpp11::literals;
   using clock = std::chrono::steady_clock;
 
-  // Same entry points as a LinkingTo client.
   unigd_api_v1* api = nullptr;
-  if (unigd_api_v1_create(&api) != 0 || !api)
-  {
-    cpp11::stop("Could not create API");
-  }
-  UNIGD_HANDLE handle =
-      api->device_attach(devnum, &test_client, api->register_client_id(), nullptr);
-  if (!handle)
-  {
-    unigd_api_v1_destroy(api);
-    cpp11::stop("Could not attach to device");
-  }
+  UNIGD_HANDLE handle = attach(&api, devnum);
 
   auto call = std::make_shared<pending_call>();
   std::thread worker(
@@ -124,8 +156,7 @@ struct pending_call
       api->device_plots_remove(handle, static_cast<UNIGD_PLOT_ID>(-1));
   const bool after_clear = api->device_plots_clear(handle);
 
-  api->device_destroy(handle);
-  unigd_api_v1_destroy(api);
+  detach(api, handle);
 
   return cpp11::writable::list({"finished"_nm = finished, "rendered"_nm = rendered,
                                 "seconds"_nm = seconds, "after_render"_nm = after_render,
@@ -160,17 +191,7 @@ void start_call(int devnum, const std::string& op, double width, double height,
     cpp11::stop("A call is already running");
   }
   unigd_api_v1* api = nullptr;
-  if (unigd_api_v1_create(&api) != 0 || !api)
-  {
-    cpp11::stop("Could not create API");
-  }
-  UNIGD_HANDLE handle =
-      api->device_attach(devnum, &test_client, api->register_client_id(), nullptr);
-  if (!handle)
-  {
-    unigd_api_v1_destroy(api);
-    cpp11::stop("Could not attach to device");
-  }
+  UNIGD_HANDLE handle = attach(&api, devnum);
   auto state = std::make_shared<pending_call>();
   current_call.api = api;
   current_call.handle = handle;
@@ -331,8 +352,7 @@ void start_call(int devnum, const std::string& op, double width, double height,
                                                  : "none";
     seconds = state.seconds;
     output = state.output;
-    current_call.api->device_destroy(current_call.handle);
-    unigd_api_v1_destroy(current_call.api);
+    detach(current_call.api, current_call.handle);
   }
   else
   {
@@ -397,11 +417,7 @@ cpp11::list unigd_test_callback_detach_();
                                                      double height)
 {
   unigd_test_callback_detach_();
-  unigd_api_v1* api = nullptr;
-  if (unigd_api_v1_create(&api) != 0 || !api)
-  {
-    cpp11::stop("Could not create API");
-  }
+  unigd_api_v1* api = create_api();
   callback_state.api = api;
   callback_state.width = width;
   callback_state.height = height;
@@ -434,8 +450,7 @@ cpp11::list unigd_test_callback_detach_();
     {
       dev->remove_client();
     }
-    callback_state.api->device_destroy(callback_state.handle);
-    unigd_api_v1_destroy(callback_state.api);
+    detach(callback_state.api, callback_state.handle);
   }
   callback_state = callback_client_state();
   return cpp11::writable::list({"calls"_nm = calls, "rendered"_nm = rendered});
@@ -489,11 +504,7 @@ struct chain_task
 // unigd_api_v1_revision() as a LinkingTo client sees it.
 [[cpp11::register]] int unigd_test_api_revision_()
 {
-  unigd_api_v1* api = nullptr;
-  if (unigd_api_v1_create(&api) != 0 || !api)
-  {
-    cpp11::stop("Could not create API");
-  }
+  unigd_api_v1* api = create_api();
   const int rev = unigd_api_v1_revision(api);
   unigd_api_v1_destroy(api);
   return rev;
@@ -523,17 +534,7 @@ std::string fake_info;
 {
   using namespace cpp11::literals;
   unigd_api_v1* api = nullptr;
-  if (unigd_api_v1_create(&api) != 0 || !api)
-  {
-    cpp11::stop("Could not create API");
-  }
-  UNIGD_HANDLE handle =
-      api->device_attach(devnum, &test_client, api->register_client_id(), nullptr);
-  if (!handle)
-  {
-    unigd_api_v1_destroy(api);
-    cpp11::stop("Could not attach");
-  }
+  UNIGD_HANDLE handle = attach(&api, devnum);
   unigd_plot_stats st;
   std::memset(&st, 0xFF, sizeof(st));
   st.size = size > 0 ? static_cast<uint64_t>(size) : sizeof(st);
@@ -545,8 +546,7 @@ std::string fake_info;
   {
     dev->remove_client();
   }
-  api->device_destroy(handle);
-  unigd_api_v1_destroy(api);
+  detach(api, handle);
   if (!ok)
   {
     return R_NilValue;
@@ -571,72 +571,48 @@ std::string fake_info;
 // function for it; grid only releases all patterns).
 [[cpp11::register]] void unigd_test_release_pattern_(int devnum, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  gdd->dev->releasePattern(ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  dd->releasePattern(ref, dd);
 }
 
 // Calls the releaseClipPath callback of device `devnum` (R has no R level
 // function for it; grid only releases all clipping paths).
 [[cpp11::register]] void unigd_test_release_clip_path_(int devnum, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  gdd->dev->releaseClipPath(ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  dd->releaseClipPath(ref, dd);
 }
 
 // Calls the setClipPath callback of device `devnum` directly, past the
 // graphics engine's check for a path being recorded.
 [[cpp11::register]] SEXP unigd_test_set_clip_path_(int devnum, SEXP path, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  return gdd->dev->setClipPath(path, ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  return dd->setClipPath(path, ref, dd);
 }
 
 // Calls the releaseMask callback of device `devnum` (R has no R level
 // function for it; grid only releases all masks).
 [[cpp11::register]] void unigd_test_release_mask_(int devnum, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  gdd->dev->releaseMask(ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  dd->releaseMask(ref, dd);
 }
 
 // Calls the setMask callback of device `devnum` directly, past the graphics
 // engine's check for a path being recorded.
 [[cpp11::register]] SEXP unigd_test_set_mask_(int devnum, SEXP mask, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  return gdd->dev->setMask(mask, ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  return dd->setMask(mask, ref, dd);
 }
 
 // Calls the releaseGroup callback of device `devnum` (R has no R level
 // function for it; grid only releases all groups).
 [[cpp11::register]] void unigd_test_release_group_(int devnum, SEXP ref)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  gdd->dev->releaseGroup(ref, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  dd->releaseGroup(ref, dd);
 }
 
 // Calls the defineGroup callback of device `devnum` directly, past the
@@ -644,12 +620,8 @@ std::string fake_info;
 [[cpp11::register]] SEXP unigd_test_define_group_(int devnum, SEXP source, int op,
                                                   SEXP destination)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  return gdd->dev->defineGroup(source, op, destination, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  return dd->defineGroup(source, op, destination, dd);
 }
 
 // Calls the stroke callback of device `devnum` directly (with the current
@@ -657,11 +629,7 @@ std::string fake_info;
 // for a path being recorded.
 [[cpp11::register]] void unigd_test_stroke_(int devnum, SEXP path)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
+  const pDevDesc dd = dev_desc(devnum);
   R_GE_gcontext gc{};
   gc.col = R_RGB(0, 0, 0);
   gc.fill = R_TRANWHITE;
@@ -671,19 +639,15 @@ std::string fake_info;
   gc.ljoin = GE_ROUND_JOIN;
   gc.lmitre = 10;
   gc.patternFill = R_NilValue;
-  gdd->dev->stroke(path, &gc, gdd->dev);
+  dd->stroke(path, &gc, dd);
 }
 
 // Calls the setPattern callback of device `devnum` directly, past the
 // graphics engine, which ignores patterns while a path is recorded.
 [[cpp11::register]] SEXP unigd_test_set_pattern_(int devnum, SEXP pattern)
 {
-  const pGEDevDesc gdd = GEgetDevice(devnum - 1);
-  if (gdd == nullptr || gdd->dev == nullptr)
-  {
-    cpp11::stop("No such device");
-  }
-  return gdd->dev->setPattern(pattern, gdd->dev);
+  const pDevDesc dd = dev_desc(devnum);
+  return dd->setPattern(pattern, dd);
 }
 
 // The box Cairo bounds a glyph run of size 10 by: one glyph at (100, 200)

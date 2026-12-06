@@ -113,38 +113,6 @@ static inline cpp11::list r_graphics_par_get()
       cpp11::package("graphics")["par"]("no.readonly"_nm = true));
 }
 
-int DeviceTarget::get_index() const
-{
-  return m_index;
-}
-
-void DeviceTarget::set_index(int t_index)
-{
-  m_void = false;
-  m_index = t_index;
-}
-
-int DeviceTarget::get_newest_index() const
-{
-  return m_newest_index;
-}
-
-void DeviceTarget::set_newest_index(int t_index)
-{
-  m_newest_index = t_index;
-}
-
-bool DeviceTarget::is_void() const
-{
-  return m_void;
-}
-
-void DeviceTarget::set_void()
-{
-  m_void = true;
-  m_index = -1;
-}
-
 unigd_device::unigd_device(const device_params& t_params)
     : generic_dev(t_params.width, t_params.height, t_params.pointsize, t_params.bg)
     , system_aliases(cpp11::as_cpp<cpp11::list>(t_params.aliases["system"]))

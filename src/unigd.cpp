@@ -21,6 +21,17 @@
 #include "unigd_dev.h"
 #include "unigd_version.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define NOGDI
+#include <windows.h>
+#endif
+
 namespace
 {
 inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
@@ -184,45 +195,15 @@ std::unique_ptr<unigd::renderers::render_target> render_page(
 namespace
 {
 #ifdef _WIN32
-// UTF-16 copy of a valid UTF-8 string, for the wide-character file API.
+// UTF-16 copy of a UTF-8 string, for the wide-character file API.
 std::wstring utf8_to_wide(const std::string& t_str)
 {
-  std::wstring out;
-  for (std::size_t i = 0; i < t_str.size();)
+  const int size = static_cast<int>(t_str.size());
+  const int n = MultiByteToWideChar(CP_UTF8, 0, t_str.data(), size, nullptr, 0);
+  std::wstring out(n > 0 ? n : 0, wchar_t());
+  if (n > 0)
   {
-    const auto c = static_cast<unsigned char>(t_str[i]);
-    uint32_t cp = c;
-    std::size_t len = 1;
-    if (c >= 0xF0)
-    {
-      cp = c & 0x07;
-      len = 4;
-    }
-    else if (c >= 0xE0)
-    {
-      cp = c & 0x0F;
-      len = 3;
-    }
-    else if (c >= 0xC0)
-    {
-      cp = c & 0x1F;
-      len = 2;
-    }
-    for (std::size_t k = 1; k < len && i + k < t_str.size(); ++k)
-    {
-      cp = (cp << 6) | (static_cast<unsigned char>(t_str[i + k]) & 0x3F);
-    }
-    if (cp >= 0x10000)
-    {
-      cp -= 0x10000;
-      out.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
-      out.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
-    }
-    else
-    {
-      out.push_back(static_cast<wchar_t>(cp));
-    }
-    i += len;
+    MultiByteToWideChar(CP_UTF8, 0, t_str.data(), size, &out[0], n);
   }
   return out;
 }
