@@ -436,8 +436,16 @@ class GlyphOutline
   grect<double> box{0, 0, 0, 0};
 };
 
+// An axis of a variable font (wght, wdth, ...) and its value.
+struct FontVariation
+{
+  std::string axis;
+  double value;
+};
+
 // The font of a glyph run as R gives it (R >= 4.3): a file and the index of
-// the font in it, with the family, weight and style R reports.
+// the font in it, with the family, weight and style R reports, and the
+// values of variable font axes (R >= 4.6).
 class GlyphFace
 {
  public:
@@ -447,6 +455,7 @@ class GlyphFace
   double weight{400};
   // Values as in R_ext/GraphicsEngine.h: 1 normal, 2 italic, 3 oblique.
   int style{1};
+  std::vector<FontVariation> variations{};
 };
 
 struct Glyph

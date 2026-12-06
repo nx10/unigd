@@ -112,8 +112,29 @@ json_grobs <- function(page, W, H) {
       # the bottom left of the page).
       glyphs = {
         f <- dc$font
-        font <- grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style)
         g <- dc$glyphs
+        # ragg has no variable fonts: the outlines systemfonts gives for the
+        # axes instead.
+        if (!is.null(f$variations) && !isTRUE(grDevices::dev.capabilities()$variableFonts)) {
+          var <- do.call(systemfonts::font_variation, f$variations)
+          a <- dc$rot / 180 * pi
+          paths <- lapply(g, function(e) {
+            o <- systemfonts::glyph_outline(e$id, f$file, f$index, size = dc$size,
+                                            tolerance = 0.05, variation = var)
+            if (!nrow(o)) return(NULL)
+            grid::pathGrob(e$x + o$x * cos(a) - o$y * sin(a),
+                           H - e$y + o$x * sin(a) + o$y * cos(a), id = o$contour,
+                           rule = "winding", default.units = "bigpts",
+                           gp = grid::gpar(fill = dc$col, col = NA))
+          })
+          return(grid::gTree(children = do.call(grid::gList, Filter(Negate(is.null), paths))))
+        }
+        font <- if (is.null(f$variations)) {
+          grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style)
+        } else {
+          grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style,
+                               variations = unlist(f$variations))
+        }
         info <- grDevices::glyphInfo(
           vapply(g, function(e) e$id, 0), vapply(g, function(e) e$x, 0),
           H - vapply(g, function(e) e$y, 0), 1L, dc$size, grDevices::glyphFontList(font),

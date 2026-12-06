@@ -18,6 +18,8 @@ namespace renderers
 {
 // A box (x0, y0, x1, y1) that holds what Cairo draws of a glyph run.
 void glyph_run_box(const GlyphRun& t_run, double* t_box);
+// Glyph runs are drawn from their font files (cairo-ft), not their outlines.
+bool cairo_ft_glyphs();
 
 class RendererCairo : public draw_call_visitor
 {

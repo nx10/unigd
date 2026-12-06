@@ -360,7 +360,8 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   // --- Advanced typesetting (R >= 4.3, R_GE_version >= 16) ---
 
   // Render pre-positioned glyphs. glyphs[i] is a glyph ID in the font
-  // described by the SEXP font parameter (file path, index, family, etc.).
+  // described by the SEXP font parameter (file path, index, family, etc.,
+  // and variable font axes with R >= 4.6, R_GE_version >= 17).
   virtual void dev_glyph(int n, int* glyphs, double* x, double* y, SEXP font, double size,
                          int colour, double rot, pDevDesc dd)
   {
@@ -415,6 +416,9 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
     c[R_GE_capability_paths] = cpp11::writable::integers({0});
 #if R_GE_version >= 16
     c[R_GE_capability_glyphs] = cpp11::writable::integers({0});
+#endif
+#if R_GE_version >= 17
+    c[R_GE_capability_variableFonts] = cpp11::writable::integers({0});
 #endif
     return cpp11::as_sexp(c);
   }
@@ -775,8 +779,11 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
 #if R_GE_version == 15
     dd->deviceVersion = R_GE_group;
 #endif
-#if R_GE_version >= 16
+#if R_GE_version == 16
     dd->deviceVersion = R_GE_glyphs;
+#endif
+#if R_GE_version >= 17
+    dd->deviceVersion = R_GE_fontVar;
 #endif
 
     // Device specific

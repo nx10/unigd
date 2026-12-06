@@ -53,6 +53,51 @@ quad_raster <- function() {
 
 has_textshaping <- function() requireNamespace("textshaping", quietly = TRUE)
 
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+# A variable font with a weight axis (Inter on Linux, Bahnschrift on
+# Windows), or NULL.
+variable_font <- function() {
+  f <- systemfonts::system_fonts()
+  f <- f[f$variable, ]
+  hit <- f$path[tolower(basename(f$path)) %in% c("intervariable.ttf", "bahnschrift.ttf")]
+  if (length(hit)) hit[1] else NULL
+}
+
+# `txt` in a variable font with the weight axis at `wght`, its left baseline
+# end at (x, y) bigpts (y up), rotated by `rot` degrees about it. With
+# native = FALSE the glyphs are drawn as the outlines systemfonts gives for
+# the axes.
+draw_weight_run <- function(file, txt, wght, size, x, y, rot, col, native) {
+  chars <- strsplit(txt, "")[[1]]
+  var <- systemfonts::font_variation(weight = wght)
+  gi <- systemfonts::glyph_info(chars, path = file, index = 0L, size = size, variation = var)
+  adv <- cumsum(c(0, utils::head(gi$x_advance, -1)))
+  a <- rot / 180 * pi
+  gx <- x + adv * cos(a)
+  gy <- y + adv * sin(a)
+  if (native) {
+    font <- grDevices::glyphFont(file, 0L, "Variable", 400, "normal",
+                                 variations = grDevices::glyphFontVariation(wght = wght))
+    info <- grDevices::glyphInfo(
+      gi$index, gx, gy, 1L, size, grDevices::glyphFontList(font),
+      grDevices::glyphWidth(1), grDevices::glyphHeight(1),
+      grDevices::glyphAnchor(0, "left"), grDevices::glyphAnchor(0, "bottom"),
+      col = col, rot = rot)
+    grid::grid.glyph(info, x = grid::unit(0, "bigpts"), y = grid::unit(0, "bigpts"),
+                     hjust = "left", vjust = "bottom")
+    return(invisible())
+  }
+  for (k in seq_along(gi$index)) {
+    o <- systemfonts::glyph_outline(gi$index[k], file, 0L, size = size, tolerance = 0.05,
+                                    variation = var)
+    if (!nrow(o)) next
+    grid::grid.path(gx[k] + o$x * cos(a) - o$y * sin(a), gy[k] + o$x * sin(a) + o$y * cos(a),
+                    id = o$contour, rule = "winding", default.units = "bigpts",
+                    gp = grid::gpar(fill = col, col = NA))
+  }
+}
+
 # A glyph run of `txt` shaped by textshaping, rotated by `rot` degrees about
 # its left end (the glyphs and the baseline), anchored at its centre.
 shaped_glyphs <- function(txt, size, family = "sans", col = NA, rot = 0, ...) {
@@ -1255,7 +1300,27 @@ visual_cases <- list(
     grid::grid.fillStroke(word(), gp = grid::gpar(fill = "plum", col = "black", lwd = 1.5))
     grid::popViewport()
   }, known = list(tikz = "masks: drawn unmasked, patterns: mean colour"),
-  desc = "Glyphs in a group, as a mask, as a clipping path, and stroked and filled.")
+  desc = "Glyphs in a group, as a mask, as a clipping path, and stroked and filled."),
+
+  vcase("eng_glyphs_variable", "glyphs", function() {
+    grid::grid.newpage()
+    file <- variable_font()
+    if (getRversion() < "4.6.0" || is.null(file)) {
+      grid::grid.text("needs R >= 4.6 and a variable font")
+      return(invisible())
+    }
+    # ragg (the reference) has no variable fonts: there the runs are drawn
+    # as the outlines systemfonts gives for the same axes.
+    native <- isTRUE(grDevices::dev.capabilities()$variableFonts)
+    rows <- list(list(wght = 200), list(wght = 500), list(wght = 800),
+                 list(wght = 650, rot = 10, col = "#C03020"))
+    for (i in seq_along(rows)) {
+      r <- rows[[i]]
+      draw_weight_run(file, sprintf("Weight %d", r$wght), r$wght, size = 30,
+                      x = 20, y = 225 - 50 * i, rot = r$rot %||% 0, col = r$col %||% "black",
+                      native = native)
+    }
+  }, desc = "A variable font at three weights, and rotated (R >= 4.6; the reference draws systemfonts' outlines).")
 )
 
 names(visual_cases) <- vapply(visual_cases, `[[`, "", "name")

@@ -1068,6 +1068,15 @@ static cairo_font_face_t* ft_font_face(const GlyphFace& t_face)
 // it can not be made (instead of putting cr into an error state).
 static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
 {
+  // Variable font axes need Cairo 1.16, and pixels: PDF and PS output embed
+  // one instance of a variable font for all runs (as R's cairo_pdf() with
+  // Cairo 1.18). The outlines have the axes.
+  if (!t_run.face->variations.empty() &&
+      (CAIRO_VERSION < CAIRO_VERSION_ENCODE(1, 16, 0) ||
+       cairo_surface_get_type(cairo_get_group_target(cr)) != CAIRO_SURFACE_TYPE_IMAGE))
+  {
+    return nullptr;
+  }
   cairo_font_face_t* face = ft_font_face(*t_run.face);
   if (face == nullptr)
   {
@@ -1080,6 +1089,19 @@ static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
   cairo_get_matrix(cr, &ctm);
   cairo_font_options_t* options = cairo_font_options_create();
   cairo_surface_get_font_options(cairo_get_group_target(cr), options);
+#if CAIRO_VERSION >= CAIRO_VERSION_ENCODE(1, 16, 0)
+  if (!t_run.face->variations.empty())
+  {
+    // As R's Cairo device: "wght=700,wdth=80".
+    std::string variations;
+    for (const auto& v : t_run.face->variations)
+    {
+      fmt::format_to(std::back_inserter(variations), "{}{}={}",
+                     variations.empty() ? "" : ",", v.axis, v.value);
+    }
+    cairo_font_options_set_variations(options, variations.c_str());
+  }
+#endif
   cairo_scaled_font_t* font = cairo_scaled_font_create(face, &m, &ctm, options);
   cairo_font_options_destroy(options);
   if (cairo_scaled_font_status(font) != CAIRO_STATUS_SUCCESS)
@@ -1090,6 +1112,15 @@ static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
   return font;
 }
 #endif
+
+bool cairo_ft_glyphs()
+{
+#ifdef UNIGD_CAIRO_FT
+  return true;
+#else
+  return false;
+#endif
+}
 
 // As R's Cairo device: the glyph IDs of the font file (cairo-ft), each at its
 // position and rotated about it.

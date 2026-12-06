@@ -254,6 +254,13 @@ extern "C" SEXP _unigd_unigd_test_glyph_run_box_(SEXP outline) {
     return cpp11::as_sexp(unigd_test_glyph_run_box_(cpp11::as_cpp<cpp11::decay_t<std::string>>(outline)));
   END_CPP11
 }
+// unigd_test.cpp
+bool unigd_test_cairo_ft_glyphs_();
+extern "C" SEXP _unigd_unigd_test_cairo_ft_glyphs_() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_cairo_ft_glyphs_());
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -270,6 +277,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_save_",                     (DL_FUNC) &_unigd_unigd_save_,                     7},
     {"_unigd_unigd_state_",                    (DL_FUNC) &_unigd_unigd_state_,                    1},
     {"_unigd_unigd_test_api_revision_",        (DL_FUNC) &_unigd_unigd_test_api_revision_,        0},
+    {"_unigd_unigd_test_cairo_ft_glyphs_",     (DL_FUNC) &_unigd_unigd_test_cairo_ft_glyphs_,     0},
     {"_unigd_unigd_test_call_finish_",         (DL_FUNC) &_unigd_unigd_test_call_finish_,         0},
     {"_unigd_unigd_test_call_poll_",           (DL_FUNC) &_unigd_unigd_test_call_poll_,           1},
     {"_unigd_unigd_test_call_start_",          (DL_FUNC) &_unigd_unigd_test_call_start_,          4},

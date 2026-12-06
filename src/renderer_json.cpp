@@ -545,10 +545,21 @@ void RendererJSON::visit(const Glyphs* t_glyphs)
   json_string(os, face.file);
   fmt::format_to(std::back_inserter(os), R""(, "index": {}, "family": )"", face.index);
   json_string(os, face.family);
-  fmt::format_to(std::back_inserter(os),
-                 R""(, "weight": {:.0f}, "style": "{}" }}, "glyphs": [)"",
+  fmt::format_to(std::back_inserter(os), R""(, "weight": {:.0f}, "style": "{}")"",
                  num(face.weight),
                  face.style >= 1 && face.style <= 3 ? styles[face.style - 1] : "normal");
+  if (!face.variations.empty())
+  {
+    fmt::format_to(std::back_inserter(os), R""(, "variations": {{)"");
+    for (std::size_t i = 0; i < face.variations.size(); ++i)
+    {
+      fmt::format_to(std::back_inserter(os), "{}", i > 0 ? ", " : " ");
+      json_string(os, face.variations[i].axis);
+      fmt::format_to(std::back_inserter(os), ": {}", num(face.variations[i].value));
+    }
+    fmt::format_to(std::back_inserter(os), " }}");
+  }
+  fmt::format_to(std::back_inserter(os), R""( }}, "glyphs": [)"");
   for (std::size_t i = 0; i < run.glyphs.size(); ++i)
   {
     const Glyph& g = run.glyphs[i];

@@ -370,7 +370,11 @@ keeps them with the plot, so glyph runs survive replays at a new size and the
 removal of other plots, and are drawn in tiling patterns, masks and groups.
 Their outlines add to clipping paths and to stroked and filled paths, as in
 R's Cairo-based devices. A font that can not be loaded draws nothing, with a
-warning.
+warning. The axes of a variable font (`grDevices::glyphFont(variations = )`,
+R >= 4.6) apply in every renderer: the Cairo renderers set them as R's Cairo
+device does (with Cairo 1.16 or later; older Cairo draws the outlines), and
+the outlines are taken at the axis values. `dev.capabilities()` reports
+variable fonts.
 
 - Cairo renderers (PNG, TIFF, PDF, PS, EPS): the glyph IDs of the font file
   (with FreeType, as R's Cairo device), so PDF and PS output embed the font
@@ -389,7 +393,9 @@ warning.
 In `"json"` output, a glyph run is a draw call of type `"glyphs"` with its
 `"clip_id"`, `"col"`, `"size"` (in bigpts), `"rot"` (in degrees,
 anticlockwise), a `"font"` (`"file"`, `"index"` of the font in the file, and
-the `"family"`, `"weight"` and `"style"` R gives for it) and its `"glyphs"`,
+the `"family"`, `"weight"` and `"style"` R gives for it, and for a variable
+font its `"variations"`, an object of axis values such as
+`{ "wght": 700, "wdth": 80 }`) and its `"glyphs"`,
 each an `"id"` (the glyph's index in the font) and the position (`"x"`,
 `"y"`) of its origin, and a `"mask"` if it is masked. The outlines are not
 written.

@@ -25,10 +25,10 @@
 #include "unigd_commons.h"
 #include "unigd_external.h"
 
-struct FontSettings2;  // systemfonts.h
-
 namespace unigd
 {
+struct GlyphFontSettings;  // unigd_dev.cpp
+
 struct device_params
 {
   int bg;
@@ -111,8 +111,8 @@ struct GlyphCoverage
 struct GlyphFaceCache
 {
   std::shared_ptr<const renderers::GlyphFace> face;
-  std::shared_ptr<FontSettings2> settings;  // for systemfonts
-  bool found{false};                        // systemfonts can load it
+  std::shared_ptr<GlyphFontSettings> settings;  // for systemfonts
+  bool found{false};                            // systemfonts can load it
   // Null for bitmap glyphs, which have an image per size (and per colour if
   // grey).
   std::unordered_map<uint32_t, std::shared_ptr<const renderers::GlyphOutline>> outlines;
@@ -497,7 +497,8 @@ class unigd_device : public generic_dev<unigd_device>
   // Clips what is drawn next (on the page or tile) to t_path.
   void clip_to(const renderers::clip_path_ptr& t_path);
 
-  // Fonts of glyph runs, by file, index, family, weight and style.
+  // Fonts of glyph runs, by file, index, family, weight, style and
+  // variations.
   std::unordered_map<std::string, GlyphFaceCache> m_glyph_faces;
   // Outlines and images in m_glyph_faces (all are dropped at 65536).
   std::size_t m_glyph_outlines{0};

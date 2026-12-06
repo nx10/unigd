@@ -1861,6 +1861,14 @@ void unigd_device::dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDev
 // systemfonts when R draws them (renderers do not run on the R thread), at
 // glyph_ref_size so that one outline serves every size.
 
+// A font for systemfonts, with the variable font axes it points to.
+struct GlyphFontSettings
+{
+  FontSettings2 font;
+  std::vector<int> axes;    // OpenType tags
+  std::vector<int> coords;  // 16.16 fixed point
+};
+
 namespace
 {
 constexpr double glyph_ref_size = 1000;
@@ -1964,8 +1972,40 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
   const char* family = R_GE_glyphFontFamily(t_font);
   const double weight = R_GE_glyphFontWeight(t_font);
   const int style = R_GE_glyphFontStyle(t_font);
-  const std::string key =
-      fmt::format("{}\n{}\n{}\n{}\n{}", file, index, family, weight, style);
+  std::string key = fmt::format("{}\n{}\n{}\n{}\n{}", file, index, family, weight, style);
+  std::vector<renderers::FontVariation> variations;
+#if R_GE_version >= 17
+  // Axis names are 4 ASCII letters (checked by R). Values are finite and in
+  // the 16.16 range, and the last of an axis given twice wins, so that Cairo,
+  // the outlines and JSON output see the same axes.
+  constexpr double max_coord = 2147483647.0 / 65536;
+  const int nvar = R_GE_glyphFontNumVar(t_font);
+  for (int i = 0; i < nvar; ++i)
+  {
+    const double value = R_GE_glyphFontVarValue(t_font, i);
+    if (!std::isfinite(value))
+    {
+      continue;
+    }
+    const renderers::FontVariation v{R_GE_glyphFontVarAxis(t_font, i),
+                                     std::min(std::max(value, -32768.0), max_coord)};
+    const auto same = std::find_if(variations.begin(), variations.end(),
+                                   [&](const renderers::FontVariation& t_v)
+                                   { return t_v.axis == v.axis; });
+    if (same != variations.end())
+    {
+      same->value = v.value;
+    }
+    else
+    {
+      variations.push_back(v);
+    }
+  }
+  for (const auto& v : variations)
+  {
+    fmt::format_to(std::back_inserter(key), "\n{}={}", v.axis, v.value);
+  }
+#endif
   auto it = m_glyph_faces.find(key);
   if (it != m_glyph_faces.end())
   {
@@ -1977,16 +2017,32 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
   face->family = family;
   face->weight = weight;
   face->style = style;
+  auto settings = std::make_shared<GlyphFontSettings>();
+  FontSettings2& font = settings->font;
+  font.index = static_cast<unsigned int>(std::max(index, 0));
+  for (const auto& v : variations)
+  {
+    const std::string tag = (v.axis + "    ").substr(0, 4);
+    settings->axes.push_back(static_cast<int>(
+        (static_cast<uint32_t>(static_cast<unsigned char>(tag[0])) << 24) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(tag[1])) << 16) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(tag[2])) << 8) |
+        static_cast<uint32_t>(static_cast<unsigned char>(tag[3]))));
+    settings->coords.push_back(static_cast<int>(std::lround(v.value * 65536.0)));
+  }
+  font.axes = settings->axes.data();
+  font.coords = settings->coords.data();
+  font.n_axes = static_cast<int>(settings->axes.size());
+  face->variations = std::move(variations);
   GlyphFaceCache cache;
   cache.face = face;
-  cache.settings = std::make_shared<FontSettings2>();
-  cache.settings->index = static_cast<unsigned int>(std::max(index, 0));
+  cache.settings = settings;
   if (std::strlen(file) > PATH_MAX)
   {
     cpp11::warning("Font file path too long: %s", file);
     return m_glyph_faces.emplace(key, std::move(cache)).first->second;
   }
-  std::strcpy(cache.settings->file, file);
+  std::strcpy(font.file, file);
   // Whether systemfonts can load the font (not a glyph: a bitmap font can
   // lack one for glyph 0), without its warning per glyph. R's Cairo device
   // warns too, then draws with the family, which does not have these glyph
@@ -1997,7 +2053,7 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
       [&]
       {
         char name[256];
-        loaded = systemfonts::ver2::get_font_family(*cache.settings, name, sizeof(name));
+        loaded = systemfonts::ver2::get_font_family(font, name, sizeof(name));
       });
   cache.found = loaded != 0;
   if (!cache.found)
@@ -2031,7 +2087,7 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
   {
     return it->second;
   }
-  const FontSettings2& font = *t_face.settings;
+  const FontSettings2& font = t_face.settings->font;
   if (!known)
   {
     // y down: the outline is mirrored.
@@ -2253,6 +2309,9 @@ SEXP unigd_device::dev_capabilities(SEXP cap)
   c[R_GE_capability_paths] = cpp11::writable::integers({1});
 #if R_GE_version >= 16
   c[R_GE_capability_glyphs] = cpp11::writable::integers({1});
+#endif
+#if R_GE_version >= 17
+  c[R_GE_capability_variableFonts] = cpp11::writable::integers({1});
 #endif
   return c;
 }
