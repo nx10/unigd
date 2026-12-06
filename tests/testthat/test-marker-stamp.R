@@ -128,8 +128,9 @@ test_that("stamped markers keep to the clip rectangle", {
   expect_lt(mean(d), 1.5)
   # Pixels on and beyond the clip's edge are drawn by Cairo.
   inner <- matrix(FALSE, nrow(d), ncol(d))
-  inner[ceiling(200 * (1 - 0.497 - 0.5021 / 2)):floor(200 * (1 - 0.497 + 0.5021 / 2)),
-        ceiling(300 * (0.501 - 0.5013 / 2)):floor(300 * (0.501 + 0.5013 / 2))] <- TRUE
+  # Matrix index i is pixel i - 1, so pixel ceiling(edge) is the first whole one.
+  inner[(ceiling(200 * (1 - 0.497 - 0.5021 / 2)) + 1):floor(200 * (1 - 0.497 + 0.5021 / 2)),
+        (ceiling(300 * (0.501 - 0.5013 / 2)) + 1):floor(300 * (0.501 + 0.5013 / 2))] <- TRUE
   expect_equal(max(d[!inner]), 0)
 })
 

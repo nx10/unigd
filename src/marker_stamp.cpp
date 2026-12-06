@@ -20,6 +20,8 @@ constexpr double pi = 3.14159265358979323846;
 constexpr int max_side = 256;
 // Cache size per render.
 constexpr std::size_t max_bytes = std::size_t{32} << 20;
+// Mask::w of a shape met once, whose mask is not made yet.
+constexpr int seen_once = -2;
 // Positions beyond this many pixels are not stamped (and not rounded).
 constexpr double max_coord = 1 << 20;
 
@@ -186,12 +188,20 @@ const MarkerStamp::Mask* MarkerStamp::mask(const Key& t_key)
 {
   static_assert(sizeof(Key) == 48, "Key has padding");
   const auto it = m_masks.find(t_key);
-  if (it != m_masks.end())
+  if (it != m_masks.end() && it->second.w != seen_once)
   {
     return it->second.w < 0 ? nullptr : &it->second;
   }
   if (m_bytes > max_bytes)
   {
+    return nullptr;
+  }
+  if (it == m_masks.end())
+  {
+    // Cairo draws a shape the first time: one-off sizes (bars, treemap
+    // tiles) are not worth a mask.
+    m_masks.emplace(t_key, Mask{0, 0, seen_once, 0, {}});
+    m_bytes += sizeof(Mask) + sizeof(Key);
     return nullptr;
   }
   Mask m{0, 0, -1, 0, {}};
@@ -272,9 +282,9 @@ const MarkerStamp::Mask* MarkerStamp::mask(const Key& t_key)
     }
     cairo_surface_destroy(img);
   }
-  m_bytes += m.cov.size() + sizeof(Mask) + sizeof(Key);
-  const Mask& stored = m_masks.emplace(t_key, std::move(m)).first->second;
-  return stored.w < 0 ? nullptr : &stored;
+  m_bytes += m.cov.size();
+  it->second = std::move(m);
+  return it->second.w < 0 ? nullptr : &it->second;
 }
 
 bool MarkerStamp::stamp(int t_ix, int t_iy, const Part* t_parts, int t_n,

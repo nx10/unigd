@@ -21,7 +21,8 @@ void set_linetype(cairo_t* cr, const LineInfo& line);
 // fast: Cairo draws the coverage of each shape once per size, line and
 // subpixel offset, and each marker composites it in its colour as Cairo
 // composites a solid colour. Fill and stroke have masks of their own.
-// Positions are rounded to 1/sub px and circle radii to 1/16 px.
+// Positions are rounded to 1/sub px and circle radii to 1/16 px. A shape
+// is stamped from its second use on; Cairo draws the first.
 class MarkerStamp
 {
  public:
@@ -34,7 +35,7 @@ class MarkerStamp
   // Draw the fill (unless transparent) and the stroke (if t_line draws) of
   // a circle or rect (page units) as the Cairo renderer, clipped to the
   // rectangle t_clip. false, with nothing drawn, if a part is not stamped:
-  // too large, beyond the cache, or across the edge of the clip.
+  // first use, too large, beyond the cache, or across the edge of the clip.
   bool circle(gvertex<double> t_center, double t_radius, color_t t_fill,
               const LineInfo& t_line, const grect<double>& t_clip);
   bool rect(const grect<double>& t_rect, color_t t_fill, const LineInfo& t_line,
@@ -72,7 +73,8 @@ class MarkerStamp
   };
 
   // Coverage, w x h bytes, from pixel (x0, y0) relative to the anchor
-  // pixel; w is 0 if the part covers nothing, -1 if it is not stamped.
+  // pixel; w is 0 if the part covers nothing, -1 if it is not stamped, -2
+  // if it was met once (drawn by Cairo).
   struct Mask
   {
     int x0, y0, w, h;
