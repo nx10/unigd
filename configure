@@ -11,7 +11,8 @@
 #   4. R's configured paths (R CMD config CPPFLAGS / LDFLAGS) and system defaults
 #   5. Homebrew's prefix (macOS, if brew is available)
 #
-# Optional libraries can be forced off with UNIGD_NO_<ID>=1. Examples:
+# Optional libraries can be forced off with UNIGD_NO_<ID>=1 (CAIRO, FREETYPE,
+# TIFF). Examples:
 #
 #   UNIGD_NO_CAIRO=1 R CMD INSTALL unigd
 #   R CMD INSTALL --configure-vars='UNIGD_NO_TIFF=1' unigd
@@ -26,7 +27,7 @@ set -f
 #
 # Libraries are checked in this order. List a library after the ones it needs:
 # link flags are prepended, so dependents end up first on the link line.
-UNIGD_LIBS="zlib png cairo tiff"
+UNIGD_LIBS="zlib png cairo freetype tiff"
 #
 # Fields per library <id>:
 #   name      display name
@@ -69,6 +70,21 @@ lib_cairo_libs="-lcairo\
 lib_cairo_test="cairo.c"
 lib_cairo_feature="PNG, PDF, PS, EPS and TIFF output"
 lib_cairo_deb="libcairo2-dev" lib_cairo_rpm="cairo-devel" lib_cairo_brew="cairo" lib_cairo_conda="cairo"
+
+# FreeType for cairo-ft (Cairo has it if built with FreeType; the renderer
+# checks CAIRO_HAS_FT_FONT). Fallbacks: shared; static, as in the cairo ones.
+lib_freetype_name="FreeType"
+lib_freetype_kind=optional
+lib_freetype_needs="cairo"
+lib_freetype_pc="freetype2"
+lib_freetype_incsub="freetype2"
+lib_freetype_libs="-lfreetype\
+|-lfreetype -lbz2 -lpng16 -lz\
+|-lfreetype -lbz2 -lharfbuzz -lpng16 -lz\
+|-lfreetype -lbz2 -lharfbuzz -lpng16 -lz -lc++"
+lib_freetype_test="freetype.c"
+lib_freetype_feature="glyph rendering from font files in PNG, PDF, PS, EPS and TIFF output (glyph outlines are drawn instead)"
+lib_freetype_deb="libfreetype-dev" lib_freetype_rpm="freetype-devel" lib_freetype_brew="freetype" lib_freetype_conda="freetype"
 
 lib_tiff_name="libtiff"
 lib_tiff_kind=optional

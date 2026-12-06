@@ -50,5 +50,8 @@ void RendererStrings::visit(const StrokeFill* t_stroke_fill) {}
 
 void RendererStrings::visit(const GroupUse* t_use) {}
 
+// Glyph IDs are not text: which characters they show is not known.
+void RendererStrings::visit(const Glyphs* t_glyphs) {}
+
 }  // namespace renderers
 }  // namespace unigd

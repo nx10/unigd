@@ -32,6 +32,7 @@ class RendererSVG : public render_target, public draw_call_visitor
   void visit(const Raster* t_raster) override;
   void visit(const StrokeFill* t_stroke_fill) override;
   void visit(const GroupUse* t_use) override;
+  void visit(const Glyphs* t_glyphs) override;
 
  private:
   fmt::memory_buffer os;
@@ -76,6 +77,7 @@ class RendererSVGPortable : public render_target, public draw_call_visitor
   void visit(const Raster* t_raster) override;
   void visit(const StrokeFill* t_stroke_fill) override;
   void visit(const GroupUse* t_use) override;
+  void visit(const Glyphs* t_glyphs) override;
 
  private:
   fmt::memory_buffer os;

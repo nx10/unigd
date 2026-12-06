@@ -2,8 +2,10 @@
 # and newer ship and configure for static linking.
 #
 # Optional features can be forced off with environment variables:
-#   UNIGD_NO_CAIRO=1   no PNG, PDF, PS, EPS and TIFF output
-#   UNIGD_NO_TIFF=1    no TIFF output
+#   UNIGD_NO_CAIRO=1     no PNG, PDF, PS, EPS and TIFF output
+#   UNIGD_NO_TIFF=1      no TIFF output
+#   UNIGD_NO_FREETYPE=1  Cairo draws glyph runs from their outlines, not
+#                        from their font files
 
 ifeq ($(strip $(PKG_CONFIG)),)
   PKG_CONFIG := pkg-config
@@ -12,10 +14,12 @@ unigd_pc_has = $(shell $(PKG_CONFIG) --exists $(1) 2>/dev/null && echo yes)
 
 UNIGD_NO_CAIRO := $(filter-out 0,$(UNIGD_NO_CAIRO))
 UNIGD_NO_TIFF := $(filter-out 0,$(UNIGD_NO_TIFF))
+UNIGD_NO_FREETYPE := $(filter-out 0,$(UNIGD_NO_FREETYPE))
 
-# libtiff needs cairo.
+# libtiff and FreeType need cairo.
 ifneq ($(UNIGD_NO_CAIRO),)
   UNIGD_NO_TIFF := 1
+  UNIGD_NO_FREETYPE := 1
 endif
 
 ifneq ($(call unigd_pc_has,libpng zlib),yes)
@@ -32,6 +36,16 @@ ifeq ($(UNIGD_NO_CAIRO),)
   else
     UNIGD_NO_CAIRO := 1
     UNIGD_NO_TIFF := 1
+    UNIGD_NO_FREETYPE := 1
+  endif
+endif
+
+# Optional: FreeType, for glyph runs in Cairo (cairo-ft)
+ifeq ($(UNIGD_NO_FREETYPE),)
+  ifeq ($(call unigd_pc_has,freetype2),yes)
+    UNIGD_MODULES := $(UNIGD_MODULES) freetype2
+  else
+    UNIGD_NO_FREETYPE := 1
   endif
 endif
 
@@ -49,9 +63,9 @@ endif
 UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
 UNIGD_LIBS := $(UNIGD_EXTRA_LIBS) $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
 
-UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),-DUNIGD_NO_TIFF)
+UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),-DUNIGD_NO_TIFF) $(if $(UNIGD_NO_FREETYPE),-DUNIGD_NO_FREETYPE)
 
-$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes))
+$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes))
 
 PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -Ilib -I../inst/include -DFMT_HEADER_ONLY
 PKG_LIBS = $(UNIGD_LIBS)

@@ -313,6 +313,8 @@ class style_reader : public draw_call_visitor
 
   void visit(const GroupUse*) override {}
 
+  void visit(const Glyphs*) override {}
+
  private:
   void set(const LineInfo& t_line, bool t_has_fill, color_t t_fill,
            const Pattern* t_pattern, int t_rule)
@@ -477,6 +479,34 @@ static void write_outline_data(fmt::memory_buffer& os, const ClipPath& t_path)
           os.push_back('Z');
         }
       });
+}
+
+// Path data of the outlines of the glyphs of t_run; false if they have none.
+static bool write_glyph_data(fmt::memory_buffer& os, const GlyphRun& t_run)
+{
+  bool any = false;
+  for_each_glyph_contour(
+      t_run,
+      [&](gvertex<double> t_p)
+      {
+        fmt::format_to(std::back_inserter(os), "M{:.2f} {:.2f}", t_p.x, t_p.y);
+        any = true;
+      },
+      [&](gvertex<double> t_p)
+      { fmt::format_to(std::back_inserter(os), "L{:.2f} {:.2f}", t_p.x, t_p.y); },
+      [&](gvertex<double>, gvertex<double> t_c, gvertex<double> t_p)
+      {
+        fmt::format_to(std::back_inserter(os), "Q{:.2f} {:.2f} {:.2f} {:.2f}", t_c.x,
+                       t_c.y, t_p.x, t_p.y);
+      },
+      [&](gvertex<double> t_c1, gvertex<double> t_c2, gvertex<double> t_p)
+      {
+        fmt::format_to(std::back_inserter(os),
+                       "C{:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f}", t_c1.x, t_c1.y,
+                       t_c2.x, t_c2.y, t_p.x, t_p.y);
+      },
+      [&]() { os.push_back('Z'); });
+  return any;
 }
 
 static void write_clip_defs(fmt::memory_buffer& os, const std::vector<Clip>& t_cps,
@@ -1246,6 +1276,25 @@ void RendererSVG::visit(const GroupUse* t_use)
   }
 }
 
+// Glyph outlines as one path (in any viewer, without the font), bitmap
+// glyphs as images.
+void RendererSVG::visit(const Glyphs* t_glyphs)
+{
+  if (color::transparent(t_glyphs->col))
+  {
+    return;
+  }
+  fmt::memory_buffer d;
+  if (write_glyph_data(d, *t_glyphs->run))
+  {
+    fmt::format_to(std::back_inserter(os), R""(<path d="{}" style="stroke: none;)"",
+                   std::string_view(d.data(), d.size()));
+    css_fill_or_none(os, t_glyphs->col);
+    fmt::format_to(std::back_inserter(os), R""("/>)"");
+  }
+  for_each_glyph_image(*t_glyphs, [&](const Raster& t_raster) { visit(&t_raster); });
+}
+
 void RendererSVG::visit(const Raster* t_raster)
 {
   // If we specify the clip path inside <image>, the "transform" also
@@ -1694,6 +1743,23 @@ void RendererSVGPortable::visit(const GroupUse* t_use)
   {
     write_use(os, it->second, "-" + m_unique_id, t_use->transform);
   }
+}
+
+void RendererSVGPortable::visit(const Glyphs* t_glyphs)
+{
+  if (color::transparent(t_glyphs->col))
+  {
+    return;
+  }
+  fmt::memory_buffer d;
+  if (write_glyph_data(d, *t_glyphs->run))
+  {
+    fmt::format_to(std::back_inserter(os), R""(<path d="{}" stroke="none")"",
+                   std::string_view(d.data(), d.size()));
+    att_fill_or_none(os, t_glyphs->col);
+    fmt::format_to(std::back_inserter(os), "/>");
+  }
+  for_each_glyph_image(*t_glyphs, [&](const Raster& t_raster) { visit(&t_raster); });
 }
 
 void RendererSVGPortable::visit(const Raster* t_raster)

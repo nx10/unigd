@@ -108,6 +108,20 @@ json_grobs <- function(page, W, H) {
                            name = name),
           grid::useGrob(name, transform = function(...) m)))
       },
+      # The glyph IDs of the font file at their origins (bigpts, y up from
+      # the bottom left of the page).
+      glyphs = {
+        f <- dc$font
+        font <- grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style)
+        g <- dc$glyphs
+        info <- grDevices::glyphInfo(
+          vapply(g, function(e) e$id, 0), vapply(g, function(e) e$x, 0),
+          H - vapply(g, function(e) e$y, 0), 1L, dc$size, grDevices::glyphFontList(font),
+          grDevices::glyphWidth(1), grDevices::glyphHeight(1),
+          grDevices::glyphAnchor(0, "left"), grDevices::glyphAnchor(0, "bottom"),
+          col = dc$col, rot = dc$rot)
+        grid::glyphGrob(info, X(0), Y(H), hjust = "left", vjust = "bottom")
+      },
       raster = {
         if (dc$w > 0 && dc$h > 0 && nzchar(dc$raster$data)) {
           img <- png::readPNG(jsonlite::base64_dec(dc$raster$data))

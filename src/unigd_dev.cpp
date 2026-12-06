@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <cpp11/as.hpp>
@@ -1853,6 +1854,346 @@ void unigd_device::dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDev
   stroke_fill(path, rule, gc, true, true);
 }
 
+// GLYPHS
+
+// As R's Cairo device (cairoFns.c): glyph IDs of a font file, each drawn at
+// its position, rotated about it. Their outlines are taken from the font with
+// systemfonts when R draws them (renderers do not run on the R thread), at
+// glyph_ref_size so that one outline serves every size.
+
+namespace
+{
+constexpr double glyph_ref_size = 1000;
+// Resolution of the images of bitmap glyphs (as svglite).
+constexpr double glyph_image_res = 300;
+// Largest distance (bigpts) of the polygons glyph outlines are added to a
+// path as from their curves.
+constexpr double glyph_flatness = 0.05;
+
+// The outline in a path string of systemfonts (M, L, Q and C commands with
+// absolute coordinates, contours separated by Z), divided by t_size.
+std::shared_ptr<renderers::GlyphOutline> parse_glyph_path(const std::string& t_path,
+                                                          double t_size)
+{
+  using renderers::GlyphOutline;
+  auto o = std::make_shared<GlyphOutline>();
+  const char* p = t_path.c_str();
+  const auto number = [&](double* t_v)
+  {
+    char* end = nullptr;
+    *t_v = std::strtod(p, &end);
+    if (end == p || !std::isfinite(*t_v))
+    {
+      return false;
+    }
+    p = end;
+    return true;
+  };
+  bool open = false;
+  for (;;)
+  {
+    while (*p == ' ')
+    {
+      ++p;
+    }
+    const char cmd = *p;
+    if (cmd == '\0')
+    {
+      break;
+    }
+    ++p;
+    int npoints = 0;
+    GlyphOutline::Op op = GlyphOutline::LINE;
+    switch (cmd)
+    {
+      case 'M':
+        op = GlyphOutline::MOVE;
+        npoints = 1;
+        break;
+      case 'L':
+        npoints = 1;
+        break;
+      case 'Q':
+        op = GlyphOutline::QUAD;
+        npoints = 2;
+        break;
+      case 'C':
+        op = GlyphOutline::CUBIC;
+        npoints = 3;
+        break;
+      case 'Z':
+        continue;
+      default:
+        return nullptr;
+    }
+    if (op != GlyphOutline::MOVE && !open)
+    {
+      return nullptr;
+    }
+    open = true;
+    o->ops.push_back(op);
+    for (int i = 0; i < npoints; ++i)
+    {
+      gvertex<double> v{0, 0};
+      if (!number(&v.x) || !number(&v.y))
+      {
+        return nullptr;
+      }
+      v = {v.x / t_size, v.y / t_size};
+      o->radius = std::max(o->radius, std::hypot(v.x, v.y));
+      o->points.push_back(v);
+    }
+  }
+  return o;
+}
+
+// Number of line segments a curve with the second differences t_d of its
+// control points is drawn with, so that it deviates less than glyph_flatness.
+int curve_segments(double t_d)
+{
+  const double n = std::ceil(std::sqrt(t_d / (4 * glyph_flatness)));
+  return std::isfinite(n) ? static_cast<int>(std::min(std::max(n, 1.0), 64.0)) : 1;
+}
+}  // namespace
+
+GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
+{
+  const char* file = R_GE_glyphFontFile(t_font);
+  const int index = R_GE_glyphFontIndex(t_font);
+  const char* family = R_GE_glyphFontFamily(t_font);
+  const double weight = R_GE_glyphFontWeight(t_font);
+  const int style = R_GE_glyphFontStyle(t_font);
+  const std::string key =
+      fmt::format("{}\n{}\n{}\n{}\n{}", file, index, family, weight, style);
+  auto it = m_glyph_faces.find(key);
+  if (it != m_glyph_faces.end())
+  {
+    return it->second;
+  }
+  auto face = std::make_shared<renderers::GlyphFace>();
+  face->file = file;
+  face->index = index;
+  face->family = family;
+  face->weight = weight;
+  face->style = style;
+  GlyphFaceCache cache;
+  cache.face = face;
+  cache.settings = std::make_shared<FontSettings2>();
+  std::strncpy(cache.settings->file, file, PATH_MAX);
+  cache.settings->file[PATH_MAX] = '\0';
+  cache.settings->index = static_cast<unsigned int>(std::max(index, 0));
+  // Whether systemfonts can load the font, without its warning per glyph. R's
+  // Cairo device warns too, then draws with the family, which does not have
+  // these glyph IDs: nothing is drawn instead.
+  double ascent = 0, descent = 0, width = 0;
+  cache.found = systemfonts::ver2::glyph_metrics(0, *cache.settings, 12, 72, &ascent,
+                                                 &descent, &width) == 0;
+  if (!cache.found)
+  {
+    cpp11::warning("Font file not found or not readable: %s", file);
+  }
+  return m_glyph_faces.emplace(key, std::move(cache)).first->second;
+}
+
+std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
+    GlyphFaceCache& t_face, uint32_t t_id, double t_size, int t_col)
+{
+  if (!t_face.found)
+  {
+    return nullptr;
+  }
+  // Runs keep the outlines they use.
+  if (m_glyph_outlines >= 65536)
+  {
+    for (auto& f : m_glyph_faces)
+    {
+      f.second.outlines.clear();
+      f.second.bitmaps.clear();
+    }
+    m_glyph_outlines = 0;
+  }
+  const auto it = t_face.outlines.find(t_id);
+  const bool known = it != t_face.outlines.end();
+  if (known && it->second)
+  {
+    return it->second;
+  }
+  const FontSettings2& font = *t_face.settings;
+  if (!known)
+  {
+    // y down: the outline is mirrored.
+    double t[6] = {1, 0, 0, -1, 0, 0};
+    bool no_outline = false;
+    const std::string path = systemfonts::ver2::get_glyph_path(
+        static_cast<int>(t_id), t, font, glyph_ref_size, &no_outline);
+    ++m_glyph_outlines;
+    // Bitmap glyphs (no outline) are null here, empty glyphs have no contours.
+    std::shared_ptr<const renderers::GlyphOutline> o;
+    if (!no_outline)
+    {
+      o = parse_glyph_path(path, glyph_ref_size);
+      if (!o)
+      {
+        o = std::make_shared<renderers::GlyphOutline>();
+      }
+    }
+    t_face.outlines.emplace(t_id, o);
+    if (o)
+    {
+      return o;
+    }
+  }
+  // A bitmap glyph: an image for this size and colour.
+  const auto key = std::make_tuple(t_id, t_size, t_col);
+  const auto b = t_face.bitmaps.find(key);
+  if (b != t_face.bitmaps.end())
+  {
+    return b->second;
+  }
+  ++m_glyph_outlines;
+  std::shared_ptr<renderers::GlyphOutline> o;
+  if (!glyph_images())
+  {
+    t_face.bitmaps.emplace(key, o);
+    return o;
+  }
+  cpp11::sexp raster(systemfonts::ver2::get_glyph_raster(static_cast<int>(t_id), font,
+                                                         t_size, glyph_image_res, t_col));
+  if (raster != R_NilValue && TYPEOF(raster) == INTSXP)
+  {
+    const SEXP size = Rf_getAttrib(raster, Rf_install("size"));
+    const SEXP offset = Rf_getAttrib(raster, Rf_install("offset"));
+    const int w = Rf_ncols(raster);
+    const int h = Rf_nrows(raster);
+    if (TYPEOF(size) == REALSXP && Rf_xlength(size) >= 2 && TYPEOF(offset) == REALSXP &&
+        Rf_xlength(offset) >= 2 && w > 0 && h > 0 &&
+        Rf_xlength(raster) == static_cast<R_xlen_t>(w) * h)
+    {
+      o = std::make_shared<renderers::GlyphOutline>();
+      // By column, rows from the top: by row for R rasters.
+      const int* px = INTEGER(raster);
+      o->raster.resize(static_cast<std::size_t>(w) * h);
+      for (std::size_t j = 0; j < static_cast<std::size_t>(h); ++j)
+      {
+        for (std::size_t k = 0; k < static_cast<std::size_t>(w); ++k)
+        {
+          o->raster[j * w + k] = static_cast<unsigned int>(px[j + k * h]);
+        }
+      }
+      o->wh = {w, h};
+      // size: height and width, offset: from the origin to the top and left
+      // edges (bigpts, y up).
+      o->box = {REAL(offset)[1], -REAL(offset)[0], REAL(size)[1], REAL(size)[0]};
+    }
+  }
+  t_face.bitmaps.emplace(key, o);
+  return o;
+}
+
+bool unigd_device::glyph_images()
+{
+  // Before 1.3.3 systemfonts writes colour bitmaps past their buffer (and by
+  // row).
+  static int has = -1;
+  if (has < 0)
+  {
+    busy_scope busy(this);
+    busy.commit();
+    has = cpp11::as_cpp<bool>(cpp11::package("unigd")["systemfonts_glyph_images"]()) ? 1
+                                                                                     : 0;
+  }
+  return has == 1;
+}
+
+void unigd_device::dev_glyph(int n, int* glyphs, double* x, double* y, SEXP font,
+                             double size, int colour, double rot, pDevDesc dd)
+{
+  if (discarding() || n <= 0 || !std::isfinite(size) || !std::isfinite(rot))
+  {
+    return;
+  }
+  auto& face = glyph_face(font);
+  auto run = std::make_shared<renderers::GlyphRun>();
+  run->face = face.face;
+  run->size = size;
+  run->rot = rot;
+  run->glyphs.reserve(static_cast<std::size_t>(n));
+  std::unordered_set<const renderers::GlyphOutline*> kept;
+  for (int i = 0; i < n; ++i)
+  {
+    if (glyphs[i] < 0 || !std::isfinite(x[i]) || !std::isfinite(y[i]))
+    {
+      continue;
+    }
+    const auto id = static_cast<uint32_t>(glyphs[i]);
+    auto o = glyph_outline(face, id, size, colour);
+    run->glyphs.push_back({id, {x[i], y[i]}, o.get()});
+    if (o && kept.insert(o.get()).second)
+    {
+      run->outlines.push_back(std::move(o));
+    }
+  }
+  if (m_recording_path)
+  {
+    // The outlines, as polygons (R's Cairo device: cairo_glyph_path()).
+    std::vector<double> px, py;
+    std::vector<int> nper;
+    std::size_t start = 0;
+    const auto point = [&](gvertex<double> t_p)
+    {
+      px.push_back(t_p.x);
+      py.push_back(t_p.y);
+    };
+    const auto lerp = [](gvertex<double> a, gvertex<double> b, double t)
+    {
+      return gvertex<double>{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+    };
+    renderers::for_each_glyph_contour(
+        *run,
+        [&](gvertex<double> t_p)
+        {
+          start = px.size();
+          point(t_p);
+        },
+        point,
+        [&](gvertex<double> t_p0, gvertex<double> t_c, gvertex<double> t_p)
+        {
+          const int k = curve_segments(
+              std::hypot(t_p0.x - 2 * t_c.x + t_p.x, t_p0.y - 2 * t_c.y + t_p.y));
+          for (int j = 1; j <= k; ++j)
+          {
+            const double t = static_cast<double>(j) / k;
+            point(lerp(lerp(t_p0, t_c, t), lerp(t_c, t_p, t), t));
+          }
+        },
+        [&](gvertex<double> t_c1, gvertex<double> t_c2, gvertex<double> t_p)
+        {
+          const gvertex<double> p0{px.back(), py.back()};
+          const int k = curve_segments(
+              1.5 *
+              std::max(
+                  std::hypot(p0.x - 2 * t_c1.x + t_c2.x, p0.y - 2 * t_c1.y + t_c2.y),
+                  std::hypot(t_c1.x - 2 * t_c2.x + t_p.x, t_c1.y - 2 * t_c2.y + t_p.y)));
+          for (int j = 1; j <= k; ++j)
+          {
+            const double t = static_cast<double>(j) / k;
+            const auto a = lerp(p0, t_c1, t);
+            const auto b = lerp(t_c1, t_c2, t);
+            const auto c = lerp(t_c2, t_p, t);
+            point(lerp(lerp(a, b, t), lerp(b, c, t), t));
+          }
+        },
+        [&]() { nper.push_back(static_cast<int>(px.size() - start)); });
+    if (!nper.empty())
+    {
+      m_dc_buffer.path(outline_line, 0, nullptr, static_cast<int>(nper.size()),
+                       nper.data(), px.data(), py.data(), true, nullptr);
+    }
+    return;
+  }
+  m_dc_buffer.glyphs(colour, run, m_mask);
+}
+
 SEXP unigd_device::dev_capabilities(SEXP cap)
 {
   cpp11::writable::list c(generic_dev::dev_capabilities(cap));
@@ -1872,6 +2213,9 @@ SEXP unigd_device::dev_capabilities(SEXP cap)
   c[R_GE_capability_compositing] = ops;
   c[R_GE_capability_transformations] = cpp11::writable::integers({1});
   c[R_GE_capability_paths] = cpp11::writable::integers({1});
+#if R_GE_version >= 16
+  c[R_GE_capability_glyphs] = cpp11::writable::integers({1});
+#endif
   return c;
 }
 

@@ -12,7 +12,7 @@ gradient_page <- function() {
     fill = grid::linearGradient(c("red", "#0000FF80"), x1 = 0, y1 = 0.5, x2 = 1, y2 = 0.5)))
 }
 
-test_that("the device reports gradients and patterns, and no glyphs", {
+test_that("the device reports gradients, patterns and the other features", {
   ugd()
   on.exit(dev.off())
   cap <- dev.capabilities()
@@ -22,7 +22,7 @@ test_that("the device reports gradients and patterns, and no glyphs", {
   expect_equal(cap$compositing, grDevices:::compositingOperators)
   expect_true(cap$transformations)
   expect_true(cap$paths)
-  expect_false(cap$glyphs)
+  expect_true(cap$glyphs)
 })
 
 test_that("setPattern returns the lowest free index and releasePattern frees it", {

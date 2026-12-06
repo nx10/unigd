@@ -21,7 +21,8 @@ json_required <- list(
            "fontsize", "weight", "italic"),
   raster = c("clip_id", "x", "y", "w", "h", "rot", "raster", "interpolate"),
   stroke_fill = c("clip_id", "fill", "line", "path"),
-  group = c("clip_id", "group", "transform")
+  group = c("clip_id", "group", "transform"),
+  glyphs = c("clip_id", "col", "size", "rot", "font", "glyphs")
 )
 
 check_json <- function(f, expected) {

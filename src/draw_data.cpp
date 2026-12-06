@@ -51,7 +51,9 @@ enum : uint8_t
   // i32 index into the stream's paths.
   OP_STROKE_FILL,
   // i32 index into the stream's groups, f64 xx yx xy yy x0 y0.
-  OP_GROUP
+  OP_GROUP,
+  // i32 index into the stream's glyph runs.
+  OP_GLYPHS
 };
 
 // Chunk sizes: the first chunk is small, later ones grow with the stream.
@@ -62,6 +64,7 @@ constexpr std::size_t text_header = 1 + 5 * 8 + 3 * 4;
 constexpr std::size_t raster_header = 56;
 constexpr std::size_t stroke_fill_size = 1 + 4;
 constexpr std::size_t group_size = 1 + 4 + 6 * 8;
+constexpr std::size_t glyphs_size = 1 + 4;
 
 static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= 8, "chunks must be 8-byte aligned");
 
@@ -194,6 +197,8 @@ static std::size_t record_size(const uint8_t* t_p)
       return stroke_fill_size;
     case OP_GROUP:
       return group_size;
+    case OP_GLYPHS:
+      return glyphs_size;
     default:
       return 0;
   }
@@ -259,6 +264,8 @@ DrawStream& DrawStream::operator=(DrawStream&& t_other) noexcept
     m_path_index = std::move(t_other.m_path_index);
     m_groups = std::move(t_other.m_groups);
     m_group_index = std::move(t_other.m_group_index);
+    m_glyph_runs = std::move(t_other.m_glyph_runs);
+    m_glyph_run_index = std::move(t_other.m_glyph_run_index);
     t_other.clear();
   }
   return *this;
@@ -289,6 +296,8 @@ DrawStream DrawStream::clone() const
   s.m_path_index = m_path_index;
   s.m_groups = m_groups;
   s.m_group_index = m_group_index;
+  s.m_glyph_runs = m_glyph_runs;
+  s.m_glyph_run_index = m_glyph_run_index;
   return s;
 }
 
@@ -312,6 +321,8 @@ void DrawStream::clear()
   m_path_index.clear();
   m_groups.clear();
   m_group_index.clear();
+  m_glyph_runs.clear();
+  m_glyph_run_index.clear();
 }
 
 void DrawStream::seal()
@@ -742,6 +753,16 @@ void DrawStream::group(const group_ptr& t_group, const Transform& t_transform,
   ++m_count;
 }
 
+void DrawStream::glyphs(color_t t_col, const glyph_run_ptr& t_run, const mask_ptr& t_mask)
+{
+  sync_mask(t_mask);
+  sync_col(t_col);
+  uint8_t* p = record(glyphs_size, false);
+  p[0] = OP_GLYPHS;
+  commit(write<int32_t>(p + 1, table_index(m_glyph_runs, m_glyph_run_index, t_run)));
+  ++m_count;
+}
+
 void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
 {
   DrawState s;
@@ -838,6 +859,16 @@ void DrawStream::append(DrawStream&& t_src, clip_id_t t_clip)
           std::memcpy(q, p, size);
           write<int32_t>(q + 1, table_index(m_groups, m_group_index, group));
           commit(q + size);
+          break;
+        }
+        case OP_GLYPHS:
+        {
+          sync_col(s.line.col);
+          const auto& run = t_src.m_glyph_runs[read<int32_t>(p + 1)];
+          uint8_t* q = record(size, false);
+          q[0] = OP_GLYPHS;
+          commit(
+              write<int32_t>(q + 1, table_index(m_glyph_runs, m_glyph_run_index, run)));
           break;
         }
         default:
@@ -1051,6 +1082,15 @@ const DrawCall* DrawCursor::next(DrawViews& t_views)
         v.transform = {m[0], m[1], m[2], m[3], m[4], m[5]};
         return &v;
       }
+      case OP_GLYPHS:
+      {
+        Glyphs& v = t_views.glyphs;
+        v.clip_id = s.clip;
+        v.mask = mask();
+        v.col = s.line.col;
+        v.run = m_stream->m_glyph_runs[read<int32_t>(p + 1)].get();
+        return &v;
+      }
       default:
         // Not reached for streams this file wrote.
         m_p = m_end;
@@ -1105,6 +1145,11 @@ void StrokeFill::visit(draw_call_visitor* t_visitor) const
 }
 
 void GroupUse::visit(draw_call_visitor* t_visitor) const
+{
+  t_visitor->visit(this);
+}
+
+void Glyphs::visit(draw_call_visitor* t_visitor) const
 {
   t_visitor->visit(this);
 }

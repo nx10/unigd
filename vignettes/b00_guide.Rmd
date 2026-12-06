@@ -193,15 +193,16 @@ to capture its ID.
 `unigd` ships with a few special renderers beyond image formats:
 
 - `"strings"`: All text elements inside a plot, one per line. Useful for
-  searching through plots.
+  searching through plots. Glyph runs are not listed: their glyph IDs do not
+  say which characters they show.
 - `"meta"`: Plot metadata in JSON format. Includes complexity (number of draw
   calls and clipping planes). Guaranteed O(1) render time regardless of
   plot complexity.
 - `"json"`: All information `unigd` has about a plot, in JSON format. Colors
   are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
   colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`. Fill patterns, clipping paths, masks, groups and
-  stroked and filled paths are described below.
+  are written as `null`. Fill patterns, clipping paths, masks, groups,
+  stroked and filled paths and glyph runs are described below.
 
 ### Gradients and patterns
 
@@ -239,9 +240,9 @@ Drawing can be clipped to any shape (`grid::viewport(clip = <grob>)`, with
 `grid::as.path()` for the fill rule, R >= 4.1), as in R's Cairo-based
 devices: the shapes the clipping path draws are its outlines, combined into
 one path and filled with its rule (`"winding"` or `"evenodd"`). Rectangles,
-circles, polygons, paths and polylines (filled as if closed) add to it, lines
-and rasters do not. Unlike in R's Cairo-based devices, text does not add to a
-clipping path yet. A clipping path replaces the clip rectangle of a
+circles, polygons, paths, polylines (filled as if closed) and the outlines of
+glyph runs add to it, lines and rasters do not. Unlike in R's Cairo-based
+devices, text does not add to a clipping path yet. A clipping path replaces the clip rectangle of a
 viewport, and a clip rectangle replaces the clipping path, so a viewport with
 `clip = "on"` inside one with a clipping path is clipped to its rectangle only.
 The SVG renderers write a `<clipPath>` with a `clip-rule`, the Cairo renderers
@@ -347,7 +348,8 @@ A path made of the outlines of several shapes can be stroked, filled or both
 with `grid::as.path()` for the fill rule, R >= 4.2). As in R's Cairo-based
 devices, the shapes add their outlines to one path as for clipping paths
 (lines add to it too, open), which is drawn with the graphical parameters of
-the path, not those of its shapes. Text does not add to the path yet. The SVG
+the path, not those of its shapes. Glyph runs add their outlines; text does
+not add to the path yet. The SVG
 renderers write a `<path>`, the Cairo renderers draw it as R's Cairo device,
 and TikZ uses `\draw`.
 
@@ -355,6 +357,42 @@ In `"json"` output, such a path is a draw call of type `"stroke_fill"`, with
 its `"clip_id"`, `"fill"` (and `"pattern"`), `"line"` and a `"path"` with
 the fill `"rule"` and the `"outlines"`, as for clipping paths. A stroked path
 has a transparent fill (`"#00000000"`), a filled one a transparent line color.
+
+### Glyphs
+
+Text that is already shaped, as glyph IDs of a font file at given positions
+(`grid::grid.glyph()` with glyph information from, for example,
+'textshaping', R >= 4.3), is drawn as R's Cairo-based devices draw it: each
+glyph at its position in the font's size and the run's color, rotated about
+its position. `dev.capabilities()` reports glyphs. unigd takes the outlines
+of the glyphs from the font file (with 'systemfonts') when R draws them, and
+keeps them with the plot, so glyph runs survive replays at a new size and the
+removal of other plots, and are drawn in tiling patterns, masks and groups.
+Their outlines add to clipping paths and to stroked and filled paths, as in
+R's Cairo-based devices. A font that can not be loaded draws nothing, with a
+warning.
+
+- Cairo renderers (PNG, TIFF, PDF, PS, EPS): the glyph IDs of the font file
+  (with FreeType, as R's Cairo device), so PDF and PS output embed the font
+  and color fonts are drawn in color. A build without FreeType, or a font file
+  that is gone when the plot is rendered, draws the outlines recorded with the
+  plot instead.
+- SVG renderers: the outlines as one `<path>` per run, so the output looks the
+  same in every viewer, without the font. This makes text drawn as glyphs
+  much larger than text: a glyph of Arial at 12 points takes about 470 bytes
+  (140 in `svgz`), a character of `<text>` about 5.
+  Glyphs without outlines (bitmap color emoji, as Noto Color Emoji) are
+  images, as in 'svglite' (with 'systemfonts' 1.3.3 or later); glyphs of color
+  outline fonts (as Segoe UI Emoji) are drawn in the run's color.
+- TikZ: the outlines, filled; bitmap glyphs are left out, as rasters are.
+
+In `"json"` output, a glyph run is a draw call of type `"glyphs"` with its
+`"clip_id"`, `"col"`, `"size"` (in bigpts), `"rot"` (in degrees,
+anticlockwise), a `"font"` (`"file"`, `"index"` of the font in the file, and
+the `"family"`, `"weight"` and `"style"` R gives for it) and its `"glyphs"`,
+each an `"id"` (the glyph's index in the font) and the position (`"x"`,
+`"y"`) of its origin, and a `"mask"` if it is masked. The outlines are not
+written.
 
 ### Web fonts
 
