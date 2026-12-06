@@ -63,6 +63,7 @@ const fn_t unigd_cairo_used[] = {
     (fn_t)cairo_stroke,
     (fn_t)cairo_surface_destroy,
     (fn_t)cairo_surface_get_font_options,
+    (fn_t)cairo_surface_get_type,
     (fn_t)cairo_surface_write_to_png_stream,
     (fn_t)cairo_text_extents,
     (fn_t)cairo_translate,
