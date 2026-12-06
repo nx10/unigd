@@ -42,29 +42,17 @@ font file.}
 on device start and reset every time \code{\link[=ugd_clear]{ugd_clear()}} is called (see
 \code{\link[graphics:par]{graphics::par()}}).}
 
-\item{web_fonts}{Web fonts to use in the SVG output, as in 'svglite'.
-Viewers of the SVG do not need these fonts installed. The fonts still
-need to be available in R for text measurement (see \code{system_fonts} and
-\code{user_fonts}). A list or character vector where each element is one
-\code{svglite::font_face()} object, one \verb{@import} or \verb{@font-face} rule, a URL
-for an \verb{@import} directive (e.g. to Google Fonts), or a font family name.
-Family names are converted with \code{\link[systemfonts:fonts_as_import]{systemfonts::fonts_as_import()}} once,
-when the device opens, which looks them up online; a family that can not
-be looked up is left out with a warning. Viewers that show the SVG as an
-image (e.g. \verb{<img>}, as in 'httpgd') load no fonts from URLs, only fonts
-embedded in the SVG. Only the \code{svg} and \code{svgz} renderers write web fonts,
-the portable renderers (\code{svgp}, \code{svgzp}) have no style block. See
-\code{vignette("b00_guide")}.}
+\item{web_fonts}{Web fonts for SVG output, as in 'svglite': URLs,
+\verb{@import} or \verb{@font-face} rules, \code{svglite::font_face()} objects or font
+family names, which are looked up with \code{\link[systemfonts:fonts_as_import]{systemfonts::fonts_as_import()}}
+when the device opens. Only the \code{svg} and \code{svgz} renderers write them.
+See \code{vignette("b00_guide")}.}
 }
 \value{
 No return value, called to initialize graphics device.
 }
 \description{
 This function initializes a unigd graphics device.
-}
-\details{
-All font settings and descriptions are adopted from the excellent
-'svglite' package.
 }
 \examples{
 ugd() # Initialize graphics device

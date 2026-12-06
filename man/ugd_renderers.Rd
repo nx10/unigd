@@ -7,17 +7,17 @@
 ugd_renderers()
 }
 \value{
-List of renderers with the following named items:
-\verb{$id}: Renderer ID,
-\verb{$mime}: File mime type,
-\verb{$ext}: File extension,
-\verb{$name}: Human readable name,
-\verb{$type}: Renderer type (currently either \code{plot} or \code{other}),
-\verb{$bin}: Is the file a binary blob or text.
+Data frame of renderers, one row each, with the columns
+\code{id}: Renderer ID,
+\code{mime}: File mime type,
+\code{ext}: File extension,
+\code{name}: Human readable name,
+\code{type}: Renderer type (\code{"plot"} or \code{"data"}),
+\code{text}: Whether the output is text (\code{TRUE}) or binary (\code{FALSE}),
+\code{descr}: Short description.
 }
 \description{
-Get a list of available renderers.
-This function will only work after starting a device with \code{\link[=ugd]{ugd()}}.
+Get the available renderers.
 }
 \examples{
 

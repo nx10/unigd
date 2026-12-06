@@ -21,8 +21,10 @@ Authors@R:
       person("RStudio", role = "cph", comment = "Copyright holder of included svglite code"),
       person("Victor", "Zverovich", role = "cph", comment = "Author of included fmt library")
     )
-Description: A unified R graphics backend. Render R graphics fast and easy to many common file formats.
-    Provides a thread safe 'C' interface for asynchronous rendering of R graphics.
+Description: A graphics device that records plots and renders them on demand,
+    at any size, to SVG, PNG, PDF, PostScript, TIFF, TikZ and JSON. Provides a
+    thread-safe 'C' interface for packages that render plots asynchronously,
+    such as 'httpgd'.
 License: GPL (>= 2)
 Depends:
     R (>= 4.3.0)
@@ -50,11 +52,9 @@ Suggests:
     jsonlite,
     png,
     fontquiver (>= 0.2.0),
-    covr,
     knitr,
     rmarkdown
 Config/testthat/edition: 3
-Config/Needs/website: tidyverse/tidytemplate
 Config/Needs/visual: ragg, png, jsonlite, callr, rsvg, tiff, chromote,
     pdftools, textshaping, ggplot2
 VignetteBuilder: knitr

@@ -1,25 +1,24 @@
 # `unigd` <img src="man/figures/logo.png" align="right" width="25%"/>
 
-
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/nx10/unigd/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/nx10/unigd/actions/workflows/R-CMD-check.yaml)
 [![CRAN](https://www.r-pkg.org/badges/version/unigd)](https://CRAN.R-project.org/package=unigd)
 ![downloads](https://cranlogs.r-pkg.org/badges/grand-total/unigd)
-[![Codecov test coverage](https://codecov.io/gh/nx10/unigd/branch/master/graph/badge.svg)](https://app.codecov.io/gh/nx10/unigd?branch=master)
 <!-- badges: end -->
 
-A unified R graphics backend. Render R graphics fast and easy to many common file formats.
+A unified R graphics backend. Records plots once and renders them to many formats, at any size.
 
-This package provides a thread-safe interface to power interactive graphics clients such as [`httpgd`](https://github.com/nx10/httpgd).
+It powers interactive graphics clients such as [`httpgd`](https://github.com/nx10/httpgd) through a thread-safe C API.
 
 ## Features
 
-* Fast plotting
-* Plot resizing and history
-* Render to various image formats (SVG, PNG, PDF, EPS, ...)
-* In-memory access to rendered graphics
-* Platform independent
-* Stateless thread-safe C client API for package developers
+* Fast and memory-efficient, even with millions of points
+* Renders to SVG, PNG, PDF, PostScript, TIFF, TikZ and JSON
+* Plot history: re-render, resize or remove any plot by index or ID
+* Output in memory or to files
+* Supports gradients, patterns, masks, groups and glyphs
+* Runs on Linux, macOS, Windows and webR
+* Thread-safe C API for package developers
 
 ## Installation
 
@@ -47,12 +46,4 @@ See [the guide](https://nx10.dev/unigd/articles/b00_guide.html) for more details
 
 ## About &amp; License
 
-Depends on `cpp11` and `systemfonts`.
-    
-Much of the font handling and SVG rendering code is modified code from the excellent [`svglite`](<https://github.com/r-lib/svglite>) package.
-
-This project is licensed GPL v2.0.
-
-It includes parts of [`svglite`](<https://github.com/r-lib/svglite>) (GPL &geq; 2) and [`fmt`](https://github.com/fmtlib/fmt) (MIT).
-
-Full copies of the license agreements used by these components are included in [`./inst/licenses`](https://github.com/nx10/unigd/tree/master/inst/licenses).
+GPL (>= 2). Much of the font handling and SVG rendering code is modified code from the excellent [`svglite`](https://github.com/r-lib/svglite) package (GPL >= 2). It also includes [`fmt`](https://github.com/fmtlib/fmt) (MIT). Full copies of these licenses are in [`./inst/licenses`](https://github.com/nx10/unigd/tree/master/inst/licenses).

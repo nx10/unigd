@@ -13,18 +13,9 @@ ugd_web_fonts_css(web_fonts = getOption("unigd.web_fonts", list()))
 A string with the CSS rules, \code{""} if there are none.
 }
 \description{
-The CSS rules that \code{\link[=ugd]{ugd()}} writes into the style block of SVG output for
-\code{web_fonts}. Use it to add the fonts once to an HTML page that inlines
-portable SVGs (\code{svgp}), which have no style block, as the viewer of
-'httpgd' does. Family names are looked up as in \code{\link[=ugd]{ugd()}}. Passing the result
-as \code{web_fonts} to \code{\link[=ugd]{ugd()}} gives the same SVG output without looking them up
-again. Pass it alone, not together with other \code{web_fonts} elements: it
-starts with \verb{@import} rules, which must precede all other rules.
-}
-\details{
-The CSS is meant for the content of a \verb{<style>} element set through the
-DOM (e.g. \code{textContent}), not for pasting into HTML: URLs are escaped, but
-\verb{@import} and \verb{@font-face} rules from \code{web_fonts} are kept as they are.
+The CSS that \code{\link[=ugd]{ugd()}} writes into SVG output for \code{web_fonts}. Use it to load
+the fonts once in an HTML page that inlines portable SVGs (\code{svgp}), which
+have no style block. Set it as the content of a \verb{<style>} element.
 }
 \examples{
 ugd_web_fonts_css("https://fonts.googleapis.com/css2?family=Roboto")

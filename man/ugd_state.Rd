@@ -13,7 +13,9 @@ ugd_state(which = dev.cur())
 List of status variables with the following named items:
 \verb{$hsize}: Plot history size (how many plots are accessible),
 \verb{$upid}: Update ID (changes when the device has received new information),
-\verb{$active}: Is the device the currently activated device.
+\verb{$active}: Is the device the currently activated device,
+\verb{$client}: Info string of the client attached through the C API (such as
+'httpgd'), or \code{NULL}.
 }
 \description{
 Access status information of a unigd graphics device.

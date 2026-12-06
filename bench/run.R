@@ -1,21 +1,14 @@
 #!/usr/bin/env Rscript
-# Run unigd benchmarks and save results for the vignette.
+# Runs the benchmark and writes the results, charts and plot thumbnails for
+# the pkgdown article vignettes/articles/benchmark.Rmd.
 #
-# Usage: Rscript bench/run.R
+# Usage, from the package root: Rscript bench/run.R
 
 source(file.path("bench", "benchmark.R"))
+out_dir <- file.path("vignettes", "articles")
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
-message("Saving example plot thumbnails...")
-save_example_plots("vignettes")
-
-message("Running unigd benchmarks...")
+save_example_plots(out_dir)
 results <- run_benchmarks()
-message("Done. ", nrow(results), " measurements collected.")
-
-out_path <- file.path("vignettes", "bench_results.rds")
-saveRDS(results, out_path)
-message("Results saved to ", out_path)
-
-message("Rendering benchmark charts...")
-save_benchmark_charts(results, "vignettes")
-message("All done.")
+saveRDS(results, file.path(out_dir, "bench_results.rds"))
+save_benchmark_charts(results, out_dir)

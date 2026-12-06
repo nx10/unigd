@@ -23,9 +23,9 @@ identity_cases <- function(repo) {
     add(paste0("visual_", vc$name), vc$draw, vc$width, vc$height, vc$bg)
   }
 
-  # Profiling cases, at sizes that span many chunks.
+  # Large cases, at sizes that span many chunks.
   penv <- new.env()
-  sys.source(file.path(repo, "bench", "profiling", "cases.R"), envir = penv)
+  sys.source(file.path(repo, "bench", "identity", "large_cases.R"), envir = penv)
   for (case in penv$CASES) {
     for (n in c(1e3, 1e5)) {
       if (case == "ggplot_point" && n > 1e4) next

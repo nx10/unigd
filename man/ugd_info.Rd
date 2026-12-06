@@ -10,12 +10,11 @@ ugd_info(which = dev.cur())
 \item{which}{Which device (ID).}
 }
 \value{
-List of status variables with the following named items:
-\verb{$id}: Server unique ID,
-\verb{$version}: unigd and library versions.
+List with one named item, \verb{$version}: a list with the unigd
+version string in \verb{$unigd}.
 }
 \description{
-Access general information of a unigd graphics device.
+Version information of a unigd graphics device.
 This function will only work after starting a device with \code{\link[=ugd]{ugd()}}.
 }
 \examples{

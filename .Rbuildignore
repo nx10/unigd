@@ -2,17 +2,11 @@
 ^\.Rproj\.user$
 ^\.github$
 ^\.vscode$
-^\.idea$
-^CMakeLists.txt$
-^cmake-build-debug$
-^windows$
-^codecov\.yml$
+^CMakeLists\.txt$
 ^_pkgdown\.yml$
 ^docs$
 ^pkgdown$
-^\.covrignore$
-^.clang-format$
-^valgrind.dockerfile$
+^\.clang-format$
 ^CRAN-SUBMISSION$
 ^cran-comments\.md$
 ^\.clang-tidy$
@@ -23,6 +17,7 @@
 ^\.claude$
 ^CLAUDE\.md$
 ^tests/visual$
+^vignettes/articles$
 ^configure\.log$
 ^conftest\.dir$
 ^src/Makevars$

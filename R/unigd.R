@@ -2,9 +2,6 @@
 #'
 #' This function initializes a unigd graphics device.
 #'
-#' All font settings and descriptions are adopted from the excellent
-#' 'svglite' package.
-#'
 #' @param width Graphics device width (pixels).
 #' @param height Graphics device height (pixels).
 #' @param bg Background color.
@@ -24,19 +21,11 @@
 #' @param reset_par If set to `TRUE`, global graphics parameters will be saved
 #'   on device start and reset every time [ugd_clear()] is called (see
 #'   [graphics::par()]).
-#' @param web_fonts Web fonts to use in the SVG output, as in 'svglite'.
-#'   Viewers of the SVG do not need these fonts installed. The fonts still
-#'   need to be available in R for text measurement (see `system_fonts` and
-#'   `user_fonts`). A list or character vector where each element is one
-#'   `svglite::font_face()` object, one `@import` or `@font-face` rule, a URL
-#'   for an `@import` directive (e.g. to Google Fonts), or a font family name.
-#'   Family names are converted with [systemfonts::fonts_as_import()] once,
-#'   when the device opens, which looks them up online; a family that can not
-#'   be looked up is left out with a warning. Viewers that show the SVG as an
-#'   image (e.g. `<img>`, as in 'httpgd') load no fonts from URLs, only fonts
-#'   embedded in the SVG. Only the `svg` and `svgz` renderers write web fonts,
-#'   the portable renderers (`svgp`, `svgzp`) have no style block. See
-#'   `vignette("b00_guide")`.
+#' @param web_fonts Web fonts for SVG output, as in 'svglite': URLs,
+#'   `@import` or `@font-face` rules, `svglite::font_face()` objects or font
+#'   family names, which are looked up with [systemfonts::fonts_as_import()]
+#'   when the device opens. Only the `svg` and `svgz` renderers write them.
+#'   See `vignette("b00_guide")`.
 #'
 #' @return No return value, called to initialize graphics device.
 #'
@@ -109,7 +98,9 @@ stop_if_not_unigd_device <- function(which) {
 #' @return List of status variables with the following named items:
 #'   `$hsize`: Plot history size (how many plots are accessible),
 #'   `$upid`: Update ID (changes when the device has received new information),
-#'   `$active`: Is the device the currently activated device.
+#'   `$active`: Is the device the currently activated device,
+#'   `$client`: Info string of the client attached through the C API (such as
+#'   'httpgd'), or `NULL`.
 #'
 #' @export
 #'
@@ -127,14 +118,13 @@ ugd_state <- function(which = dev.cur()) {
 
 #' unigd device information.
 #'
-#' Access general information of a unigd graphics device.
+#' Version information of a unigd graphics device.
 #' This function will only work after starting a device with [ugd()].
 #'
 #' @param which Which device (ID).
 #'
-#' @return List of status variables with the following named items:
-#'   `$id`: Server unique ID,
-#'   `$version`: unigd and library versions.
+#' @return List with one named item, `$version`: a list with the unigd
+#'   version string in `$unigd`.
 #'
 #' @export
 #'
@@ -149,16 +139,16 @@ ugd_info <- function(which = dev.cur()) {
 
 #' unigd device renderers.
 #'
-#' Get a list of available renderers.
-#' This function will only work after starting a device with [ugd()].
+#' Get the available renderers.
 #'
-#' @return List of renderers with the following named items:
-#'   `$id`: Renderer ID,
-#'   `$mime`: File mime type,
-#'   `$ext`: File extension,
-#'   `$name`: Human readable name,
-#'   `$type`: Renderer type (currently either `plot` or `other`),
-#'   `$bin`: Is the file a binary blob or text.
+#' @return Data frame of renderers, one row each, with the columns
+#'   `id`: Renderer ID,
+#'   `mime`: File mime type,
+#'   `ext`: File extension,
+#'   `name`: Human readable name,
+#'   `type`: Renderer type (`"plot"` or `"data"`),
+#'   `text`: Whether the output is text (`TRUE`) or binary (`FALSE`),
+#'   `descr`: Short description.
 #'
 #' @export
 #'
