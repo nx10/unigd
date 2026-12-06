@@ -15,6 +15,11 @@ match_family <- function(font, bold = FALSE, italic = FALSE) {
 validate_aliases <- function(system_fonts, user_fonts) {
   system_fonts <- compact(lapply(system_fonts, compact))
   user_fonts <- compact(lapply(user_fonts, compact))
+  for (fonts in list(system_fonts, user_fonts)) {
+    if (length(fonts) && (is.null(names(fonts)) || !all(nzchar(names(fonts))))) {
+      stop("`system_fonts` and `user_fonts` must be named by font family", call. = FALSE)
+    }
+  }
 
   system_fonts <- lapply(system_fonts, validate_system_alias)
   user_fonts <- ilapply(user_fonts, validate_user_alias)
