@@ -89,6 +89,32 @@ test_that("the axes of a glyph run's font are recorded", {
   expect_null(json_doc()$draw_calls[[1]]$font$variations)
 })
 
+test_that("axes given twice keep the last value, and values are finite and in range", {
+  skip_without_variable_fonts()
+  skip_if_not_installed("jsonlite")
+  ugd(width = 300, height = 100)
+  on.exit(dev.off())
+  grid::grid.newpage()
+  file <- variable_font()
+  vars <- suppressWarnings(
+    grDevices::glyphFontVariation(wght = 300, slnt = 1e20, wdth = Inf, wght = 700)
+  )
+  info <- grDevices::glyphInfo(
+    systemfonts::glyph_info("W", path = file, index = 0L)$index, 0, 0, 1L, 30,
+    grDevices::glyphFontList(grDevices::glyphFont(file, 0L, "Variable", 400, "normal",
+                                                  variations = vars)),
+    grDevices::glyphWidth(30), grDevices::glyphHeight(30))
+  grid::grid.glyph(info, x = 0.1, y = 0.3, hjust = 0, vjust = 0)
+  v <- json_doc()$draw_calls[[1]]$font$variations
+  expect_equal(names(v), c("wght", "slnt"))
+  expect_equal(v$wght, 700)
+  # the largest 16.16 value
+  expect_equal(v$slnt, 32768, tolerance = 1e-6)
+  if ("png" %in% ugd_renderers()$id) {
+    expect_type(ugd_render(as = "png"), "raw")
+  }
+})
+
 test_that("the weight axis applies to glyph outlines in clipping paths and SVG", {
   skip_without_variable_fonts()
   skip_if_not_installed("jsonlite")
@@ -138,7 +164,8 @@ test_that("PDF output draws runs with axes from their outlines", {
   draw_run(weight_run("Wide", 800))
   pdf <- ugd_render(as = "pdf")
   expect_length(grepRaw("/FontFile", pdf, all = TRUE), 0)
-  # without axes, the font is embedded
+  # without axes, the font is embedded (if drawn from the font file)
+  skip_if_not(unigd_test_cairo_ft_glyphs_(), "Cairo draws glyph outlines")
   grid::grid.newpage()
   file <- variable_font()
   info <- grDevices::glyphInfo(

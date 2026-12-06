@@ -135,3 +135,7 @@ unigd_test_set_pattern_ <- function(devnum, pattern) {
 unigd_test_glyph_run_box_ <- function(outline) {
   .Call(`_unigd_unigd_test_glyph_run_box_`, outline)
 }
+
+unigd_test_cairo_ft_glyphs_ <- function() {
+  .Call(`_unigd_unigd_test_cairo_ft_glyphs_`)
+}

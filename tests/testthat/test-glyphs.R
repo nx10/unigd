@@ -371,7 +371,9 @@ test_that("Cairo does not hold font files open or keep stale or failed fonts", {
   expect_gt(i_sans$n, 100)
   # not held open (Windows can not remove open files)
   expect_true(file.remove(file))
-  # a new font at the same path is drawn from the new file
+  # a new font at the same path is drawn from the new file (systemfonts keeps
+  # the outlines of the old one)
+  skip_if_not(unigd_test_cairo_ft_glyphs_(), "Cairo draws glyph outlines")
   file.copy(mono, file)
   i_mono <- draw()
   expect_gt(i_mono$n, 100)

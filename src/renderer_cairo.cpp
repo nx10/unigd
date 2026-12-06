@@ -1113,6 +1113,15 @@ static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
 }
 #endif
 
+bool cairo_ft_glyphs()
+{
+#ifdef UNIGD_CAIRO_FT
+  return true;
+#else
+  return false;
+#endif
+}
+
 // As R's Cairo device: the glyph IDs of the font file (cairo-ft), each at its
 // position and rotated about it.
 void RendererCairo::visit(const Glyphs* t_glyphs)

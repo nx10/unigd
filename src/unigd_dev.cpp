@@ -1975,14 +1975,35 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
   std::string key = fmt::format("{}\n{}\n{}\n{}\n{}", file, index, family, weight, style);
   std::vector<renderers::FontVariation> variations;
 #if R_GE_version >= 17
-  // Axis names are 4 ASCII letters (checked by R).
+  // Axis names are 4 ASCII letters (checked by R). Values are finite and in
+  // the 16.16 range, and the last of an axis given twice wins, so that Cairo,
+  // the outlines and JSON output see the same axes.
+  constexpr double max_coord = 2147483647.0 / 65536;
   const int nvar = R_GE_glyphFontNumVar(t_font);
   for (int i = 0; i < nvar; ++i)
   {
-    variations.push_back(
-        {R_GE_glyphFontVarAxis(t_font, i), R_GE_glyphFontVarValue(t_font, i)});
-    fmt::format_to(std::back_inserter(key), "\n{}={}", variations.back().axis,
-                   variations.back().value);
+    const double value = R_GE_glyphFontVarValue(t_font, i);
+    if (!std::isfinite(value))
+    {
+      continue;
+    }
+    const renderers::FontVariation v{R_GE_glyphFontVarAxis(t_font, i),
+                                     std::min(std::max(value, -32768.0), max_coord)};
+    const auto same = std::find_if(variations.begin(), variations.end(),
+                                   [&](const renderers::FontVariation& t_v)
+                                   { return t_v.axis == v.axis; });
+    if (same != variations.end())
+    {
+      same->value = v.value;
+    }
+    else
+    {
+      variations.push_back(v);
+    }
+  }
+  for (const auto& v : variations)
+  {
+    fmt::format_to(std::back_inserter(key), "\n{}={}", v.axis, v.value);
   }
 #endif
   auto it = m_glyph_faces.find(key);

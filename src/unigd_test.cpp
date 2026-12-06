@@ -639,3 +639,13 @@ struct chain_task
   return cpp11::writable::doubles({b[0], b[1], b[2], b[3]});
 #endif
 }
+
+// Cairo draws glyph runs from their font files (cairo-ft).
+[[cpp11::register]] bool unigd_test_cairo_ft_glyphs_()
+{
+#ifdef UNIGD_NO_CAIRO
+  return false;
+#else
+  return unigd::renderers::cairo_ft_glyphs();
+#endif
+}
