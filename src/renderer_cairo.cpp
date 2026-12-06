@@ -62,7 +62,7 @@ inline void set_color(cairo_t* cr, color_t col)
   }
 }
 
-inline void set_linetype(cairo_t* cr, const LineInfo& line)
+void set_linetype(cairo_t* cr, const LineInfo& line)
 {
   cairo_line_cap_t lcap = CAIRO_LINE_CAP_SQUARE;
   cairo_line_join_t ljoin = CAIRO_LINE_JOIN_ROUND;
@@ -793,6 +793,7 @@ void RendererCairo::render_page(const Page* t_page)
   const auto& first_clip = t_page->cps.front();
   clip(first_clip);
   auto last_clip_id = first_clip.id;
+  const Clip* current_clip = &first_clip;
   for_each_draw_call(
       t_page->dcs,
       [&](const DrawCall& dc)
@@ -808,6 +809,7 @@ void RendererCairo::render_page(const Page* t_page)
           clip(next_clip);
 
           last_clip_id = next_clip.id;
+          current_clip = &next_clip;
         }
         // A mask that can not be drawn is left out.
         m_mask = nullptr;
@@ -819,6 +821,7 @@ void RendererCairo::render_page(const Page* t_page)
             m_mask = &it->second;
           }
         }
+        m_clip = current_clip;
         dc.visit(this);
       });
   m_mask = nullptr;
@@ -873,8 +876,23 @@ void RendererCairo::outline_path(const ClipPath& t_path)
       });
 }
 
+// Markers are stamped only in plain state: drawn on the output surface
+// itself (no group, pattern or mask being drawn), with "over", unmasked,
+// filled with a colour and clipped to a rectangle.
+bool RendererCairo::plain_state(const Pattern* t_pattern) const
+{
+  return cairo_get_target(cr) == surface &&
+         cairo_get_operator(cr) == CAIRO_OPERATOR_OVER && m_mask == nullptr &&
+         t_pattern == nullptr && m_clip != nullptr && !m_clip->path;
+}
+
 void RendererCairo::visit(const Rect* t_rect)
 {
+  if (plain_state(t_rect->pattern) &&
+      m_stamp.rect(t_rect->rect, t_rect->fill, t_rect->line, m_clip->rect))
+  {
+    return;
+  }
   cairo_new_path(cr);
 
   cairo_rectangle(cr, t_rect->rect.x, t_rect->rect.y, t_rect->rect.width,
@@ -1195,9 +1213,14 @@ void RendererCairo::visit(const Glyphs* t_glyphs)
 
 void RendererCairo::visit(const Circle* t_circle)
 {
+  const double radius = t_circle->radius > 0.5 ? t_circle->radius : 0.5;
+  if (plain_state(t_circle->pattern) &&
+      m_stamp.circle(t_circle->pos, radius, t_circle->fill, t_circle->line, m_clip->rect))
+  {
+    return;
+  }
   cairo_new_path(cr);
-  cairo_arc(cr, t_circle->pos.x, t_circle->pos.y,
-            (t_circle->radius > 0.5 ? t_circle->radius : 0.5), 0.0, 2 * MATH_PI);
+  cairo_arc(cr, t_circle->pos.x, t_circle->pos.y, radius, 0.0, 2 * MATH_PI);
 
   if (set_fill(t_circle->fill, t_circle->pattern))
   {
@@ -1782,6 +1805,7 @@ bool RendererCairo::draw(const Page& t_page, double t_scale)
   m_scale = t_scale;
   cr = cairo_create(surface);
   cairo_scale(cr, t_scale, t_scale);
+  m_stamp.begin(surface, t_scale);
   render_page(&t_page);
   const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
   cairo_destroy(cr);

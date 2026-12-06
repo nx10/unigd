@@ -261,6 +261,13 @@ extern "C" SEXP _unigd_unigd_test_cairo_ft_glyphs_() {
     return cpp11::as_sexp(unigd_test_cairo_ft_glyphs_());
   END_CPP11
 }
+// unigd_test.cpp
+bool unigd_test_marker_stamping_(bool on);
+extern "C" SEXP _unigd_unigd_test_marker_stamping_(SEXP on) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(unigd_test_marker_stamping_(cpp11::as_cpp<cpp11::decay_t<bool>>(on)));
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -287,6 +294,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_unigd_unigd_test_close_while_pending_", (DL_FUNC) &_unigd_unigd_test_close_while_pending_, 1},
     {"_unigd_unigd_test_define_group_",        (DL_FUNC) &_unigd_unigd_test_define_group_,        4},
     {"_unigd_unigd_test_glyph_run_box_",       (DL_FUNC) &_unigd_unigd_test_glyph_run_box_,       1},
+    {"_unigd_unigd_test_marker_stamping_",     (DL_FUNC) &_unigd_unigd_test_marker_stamping_,     1},
     {"_unigd_unigd_test_release_clip_path_",   (DL_FUNC) &_unigd_unigd_test_release_clip_path_,   2},
     {"_unigd_unigd_test_release_group_",       (DL_FUNC) &_unigd_unigd_test_release_group_,       2},
     {"_unigd_unigd_test_release_mask_",        (DL_FUNC) &_unigd_unigd_test_release_mask_,        2},
