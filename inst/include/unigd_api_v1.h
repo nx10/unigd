@@ -199,10 +199,13 @@ extern "C"
         // wait_ms of 0 queues nothing: it reports UNIGD_CALL_BUSY right away
         // if R would be needed, and schedules no state_change.
 
-        // Render a plot. Resizing needs R's main thread. If R is busy the status is
-        // UNIGD_CALL_BUSY and the handle holds the plot at its stored size (or is
-        // NULL). Plots R is still drawing on, or that cannot be replayed, render at
-        // their stored size with UNIGD_CALL_OK.
+        // Render a plot. Resizing needs R's main thread. If R does not start the
+        // call within wait_ms (> 0), the status is UNIGD_CALL_BUSY and the handle
+        // holds the last complete stored page at its stored size; with no such
+        // page it is NULL and the status UNIGD_CALL_FAILED. With wait_ms 0, or
+        // while the device is closing, a busy render returns NULL with
+        // UNIGD_CALL_BUSY. Plots R is still drawing on, or that cannot be
+        // replayed, render at their stored size with UNIGD_CALL_OK.
         UNIGD_RENDER_HANDLE(*device_render_create_wait)
         (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *,
          uint32_t wait_ms, UNIGD_CALL_STATUS *status);

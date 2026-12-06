@@ -16,21 +16,11 @@
 #include <cpp11/raws.hpp>
 #include <cpp11/strings.hpp>
 
+#include "file_io.h"
 #include "r_thread.h"
 #include "renderers.h"
 #include "unigd_dev.h"
 #include "unigd_version.h"
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#define NOGDI
-#include <windows.h>
-#endif
 
 namespace
 {
@@ -192,44 +182,6 @@ std::unique_ptr<unigd::renderers::render_target> render_page(
   }
 }
 
-namespace
-{
-#ifdef _WIN32
-// UTF-16 copy of a UTF-8 string, for the wide-character file API.
-std::wstring utf8_to_wide(const std::string& t_str)
-{
-  const int size = static_cast<int>(t_str.size());
-  const int n = MultiByteToWideChar(CP_UTF8, 0, t_str.data(), size, nullptr, 0);
-  std::wstring out(n > 0 ? n : 0, wchar_t());
-  if (n > 0)
-  {
-    MultiByteToWideChar(CP_UTF8, 0, t_str.data(), size, &out[0], n);
-  }
-  return out;
-}
-#endif
-
-std::FILE* open_file(const std::string& t_path, const char* t_mode)
-{
-#ifdef _WIN32
-  const std::string mode(t_mode);
-  return _wfopen(utf8_to_wide(t_path).c_str(),
-                 std::wstring(mode.begin(), mode.end()).c_str());
-#else
-  return std::fopen(t_path.c_str(), t_mode);
-#endif
-}
-
-void remove_file(const std::string& t_path)
-{
-#ifdef _WIN32
-  _wremove(utf8_to_wide(t_path).c_str());
-#else
-  std::remove(t_path.c_str());
-#endif
-}
-}  // namespace
-
 // Writes the rendered plot to t_file. Text output ends with a newline, as
 // written by writeLines() before.
 [[cpp11::register]] void unigd_save_(int devnum, int page, double width, double height,
@@ -255,7 +207,7 @@ void remove_file(const std::string& t_path)
   size_t buf_size;
   renderer->get_data(&buf, &buf_size);
 
-  std::FILE* f = open_file(path, "wb");
+  std::FILE* f = unigd::open_file(path, "wb");
   if (!f)
   {
     cpp11::stop("Cannot open file '%s': %s", path.c_str(), std::strerror(errno));
@@ -270,7 +222,7 @@ void remove_file(const std::string& t_path)
   if (!ok)
   {
     const int err = errno;
-    remove_file(path);
+    unigd::remove_file(path);
     cpp11::stop("Cannot write file '%s': %s", path.c_str(),
                 err != 0 ? std::strerror(err) : "write error");
   }
