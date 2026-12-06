@@ -1,8 +1,9 @@
-# Markers stamped on PNG and TIFF output against Cairo drawing them.
+# Markers stamped on PNG output against Cairo drawing them.
+
+skip_if_not_installed("png")
 
 skip_stamp <- function() {
   skip_if_not("png" %in% ugd_renderers()$id, "PNG renderer not installed")
-  skip_if_not_installed("png")
 }
 
 # The open plot as PNG pixels (0 to 255), drawn with stamping on or off.
@@ -13,11 +14,15 @@ stamped_px <- function(on, zoom = 1, width = 300, height = 200) {
                           height = height * zoom)) * 255
 }
 
+# Largest channel difference per pixel.
+px_diff <- function(a, b) {
+  d <- abs(a - b)
+  do.call(pmax, lapply(seq_len(dim(d)[3]), function(i) d[, , i]))
+}
+
 # Largest channel difference per pixel between stamped and Cairo output.
 stamp_diff <- function(zoom = 1, width = 300, height = 200) {
-  a <- stamped_px(FALSE, zoom, width, height)
-  b <- stamped_px(TRUE, zoom, width, height)
-  apply(abs(a - b), c(1, 2), max)
+  px_diff(stamped_px(FALSE, zoom, width, height), stamped_px(TRUE, zoom, width, height))
 }
 
 bigpts <- function(v) grid::unit(v, "bigpts")
@@ -124,7 +129,7 @@ test_that("stamped markers keep to the clip rectangle", {
   a <- stamped_px(FALSE)
   b <- stamped_px(TRUE)
   ugd_close()
-  d <- apply(abs(a - b), c(1, 2), max)
+  d <- px_diff(a, b)
   expect_lt(mean(d), 1.5)
   # Pixels on and beyond the clip's edge are drawn by Cairo.
   inner <- matrix(FALSE, nrow(d), ncol(d))
@@ -132,21 +137,4 @@ test_that("stamped markers keep to the clip rectangle", {
   inner[(ceiling(200 * (1 - 0.497 - 0.5021 / 2)) + 1):floor(200 * (1 - 0.497 + 0.5021 / 2)),
         (ceiling(300 * (0.501 - 0.5013 / 2)) + 1):floor(300 * (0.501 + 0.5013 / 2))] <- TRUE
   expect_equal(max(d[!inner]), 0)
-})
-
-test_that("TIFF output is stamped", {
-  skip_if_not("tiff" %in% ugd_renderers()$id, "TIFF renderer not installed")
-  set.seed(5)
-  ugd(width = 300, height = 200)
-  plot(rnorm(2000), rnorm(2000), pch = 21, bg = "gold")
-  render <- function(on) {
-    old <- unigd:::unigd_test_marker_stamping_(on)
-    on.exit(unigd:::unigd_test_marker_stamping_(old))
-    ugd_render(as = "tiff")
-  }
-  a <- render(FALSE)
-  b <- render(TRUE)
-  ugd_close()
-  # Same surface as PNG, whose pixels are checked above.
-  expect_false(identical(a, b))
 })

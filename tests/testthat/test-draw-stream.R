@@ -1,12 +1,13 @@
 # Pages store their draw calls as a stream of records in chunks (see
 # src/draw_data.h). These cases cross chunk and run boundaries.
 
+skip_if_not_installed("jsonlite")
+
 json_calls <- function() {
   jsonlite::fromJSON(ugd_render(as = "json"), simplifyVector = FALSE)$draw_calls
 }
 
 test_that("runs of circles keep every point and style across chunks", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot.new()
@@ -17,7 +18,7 @@ test_that("runs of circles keep every point and style across chunks", {
   points(x, y, col = cols)
   dc <- json_calls()
   expect_length(dc, n)
-  expect_true(all(vapply(dc, function(d) d$type, "") == "circle"))
+  expect_true(all(types(dc) == "circle"))
   got_x <- vapply(dc, function(d) d$x, 0)
   expect_equal(got_x, grconvertX(x, "user", "device"), tolerance = 0.006)
   got_col <- vapply(dc, function(d) d$line$col, "")
@@ -27,7 +28,6 @@ test_that("runs of circles keep every point and style across chunks", {
 })
 
 test_that("style changes between graphics operations are kept", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot.new()
@@ -47,7 +47,6 @@ test_that("style changes between graphics operations are kept", {
 })
 
 test_that("records larger than a chunk are kept", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot.new()
@@ -59,7 +58,7 @@ test_that("records larger than a chunk are kept", {
   text(0.5, 0.5, long)
   points(0.5, 0.5)
   dc <- json_calls()
-  expect_equal(vapply(dc, function(d) d$type, ""),
+  expect_equal(types(dc),
                c("polyline", "raster", "text", "circle"))
   expect_length(dc[[1]]$points, n)
   expect_equal(c(dc[[2]]$raster$w, dc[[2]]$raster$h), c(200, 150))
@@ -67,7 +66,6 @@ test_that("records larger than a chunk are kept", {
 })
 
 test_that("drawing after a render appends to the page", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot.new()

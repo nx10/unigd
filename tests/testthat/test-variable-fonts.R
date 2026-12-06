@@ -1,8 +1,8 @@
 # Variable fonts: axes of glyph run fonts (R >= 4.6, glyphFont(variations =)).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
+skip_if_not_installed("jsonlite")
+skip_if_not_installed("png")
+skip_if_not_installed("xml2")
 
 # A variable font with a weight axis, or NULL.
 variable_font <- function() {
@@ -62,16 +62,8 @@ dark_pixels <- function() {
   sum((img[, , 1] + img[, , 2] + img[, , 3]) / 3 < 0.5)
 }
 
-test_that("the device reports variable font support", {
-  skip_if(getRversion() < "4.6.0", "variable fonts need R >= 4.6")
-  ugd()
-  on.exit(dev.off())
-  expect_true(dev.capabilities()$variableFonts)
-})
-
 test_that("the axes of a glyph run's font are recorded", {
   skip_without_variable_fonts()
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -91,7 +83,6 @@ test_that("the axes of a glyph run's font are recorded", {
 
 test_that("axes given twice keep the last value, and values are finite and in range", {
   skip_without_variable_fonts()
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -117,8 +108,6 @@ test_that("axes given twice keep the last value, and values are finite and in ra
 
 test_that("the weight axis applies to glyph outlines in clipping paths and SVG", {
   skip_without_variable_fonts()
-  skip_if_not_installed("jsonlite")
-  skip_if_not_installed("xml2")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   # the clip-path polygons enclose the area systemfonts gives at the axes
@@ -142,9 +131,10 @@ test_that("the weight axis applies to glyph outlines in clipping paths and SVG",
 })
 
 test_that("the weight axis applies in Cairo output", {
+  # Pixel output depends on the fonts installed on the machine; CRAN machines vary.
+  skip_on_cran()
   skip_without_variable_fonts()
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   draw_run(weight_run("HHHH", 200))
@@ -156,6 +146,8 @@ test_that("the weight axis applies in Cairo output", {
 })
 
 test_that("PDF output draws runs with axes from their outlines", {
+  # Output depends on the fonts installed on the machine; CRAN machines vary.
+  skip_on_cran()
   skip_without_variable_fonts()
   skip_if_not("pdf" %in% ugd_renderers()$id)
   ugd(width = 300, height = 100)

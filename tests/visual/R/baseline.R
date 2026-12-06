@@ -59,7 +59,6 @@ apply_baseline <- function(res, base, scale) {
     add <- res[rep(NA_integer_, nrow(gone)), ]
     add[, c("case", "column", "page")] <- gone[, c("case", "column", "page")]
     add$group <- res$group[match(gone$case, res$case)]
-    add$expect <- res$expect[match(gone$case, res$case)]
     add$status <- add$content <- "missing"
     add$note <- "in the baseline but not produced"
     for (n in c("known", "caveat", "warnings", "case_warnings", "change")) add[[n]] <- ""

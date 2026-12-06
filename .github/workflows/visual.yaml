@@ -1,5 +1,5 @@
-# Visual regression suite (tests/visual). Report only for now: the job fails
-# when the harness crashes, not when images differ.
+# Visual regression suite (tests/visual). Fails when a result changes against
+# tests/visual/baselines/linux.csv; see tests/visual/README.md to refresh it.
 on:
   workflow_dispatch:
   pull_request:
@@ -49,7 +49,7 @@ jobs:
 
       # per case: 300 s; Ghostscript, LaTeX and Chrome calls: 60 s each
       - name: Run visual suite
-        run: Rscript tests/visual/run.R --out=visual-report --timeout=300
+        run: Rscript tests/visual/run.R --out=visual-report --timeout=300 --strict
 
       - name: Upload report
         if: always()

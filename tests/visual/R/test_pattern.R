@@ -1,24 +1,9 @@
-#' Plot a test pattern for evaluating graphics devices.
-#'
-#' Renders a 4x4 grid of panels, each isolating one group of features: all
-#' drawing primitives (rectangles, circles, lines, polylines, polygons, paths,
-#' text, rasters), fill rules, line types, caps and joins, fonts, rotation and
-#' alignment, text metrics, characters that need escaping, plotmath and
-#' Unicode, clipping, transparency and point characters.
-#'
-#' Red marks are guides: they show where an anchor point, an endpoint or a
-#' clip boundary must be, so deviations are easy to spot by eye.
-#'
-#' @return Invisible `NULL`; called for the side effect of drawing.
-#'
-#' @export
-#'
-#' @examples
-#' \dontrun{
-#'
-#' ugd_test_pattern()
-#' }
-ugd_test_pattern <- function() {
+# A 4x4 grid of panels, each isolating one group of features: all drawing
+# primitives, fill rules, line types, caps and joins, fonts, rotation and
+# alignment, text metrics, characters that need escaping, plotmath and
+# Unicode, clipping, transparency and point characters. Red marks show where
+# an anchor point, an endpoint or a clip boundary must be.
+test_pattern <- function() {
   old_par <- graphics::par(
     mfrow = c(4, 4),
     mar = c(0.5, 0.5, 1.5, 0.5),
@@ -39,7 +24,7 @@ ugd_test_pattern <- function() {
   invisible()
 }
 
-# Panels of ugd_test_pattern(), in drawing order. Each draws into the unit
+# Panels of test_pattern(), in drawing order. Each draws into the unit
 # square of the current plot.
 test_pattern_panels <- function() {
   list(

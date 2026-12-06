@@ -1,7 +1,12 @@
+# Font matching, aliases and metrics.
+
+skip_if_not_installed("fontquiver")
+skip_if_not_installed("xml2")
+# Font lookup depends on the fonts installed on the machine; CRAN's Windows
+# machines vary.
+if (.Platform$OS.type == "windows") skip_on_cran()
+
 test_that("font sets weight/style", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   x <- xmlSVG({
     plot.new()
     text(0.5, seq(0.9, 0.1, length = 4), "a", font = 1:4)
@@ -12,9 +17,6 @@ test_that("font sets weight/style", {
 })
 
 test_that("metrics are computed for different weight/style", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   x <- xmlSVG(user_fonts = fontquiver::font_families("Bitstream Vera"), {
     plot.new()
     text(1, 1, "text")
@@ -27,9 +29,6 @@ test_that("metrics are computed for different weight/style", {
 })
 
 test_that("symbol font family is the font matched for symbol", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   matched_symbol_font <- match_family("symbol")
 
   x <- xmlSVG({
@@ -41,17 +40,11 @@ test_that("symbol font family is the font matched for symbol", {
 })
 
 test_that("throw on malformed alias", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   expect_error(validate_aliases(list(mono = letters), list()), "must be scalar")
   expect_warning(validate_aliases(list(sans = "foobar"), list()), "not found")
 })
 
 test_that("fonts are aliased", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   matched <- match_family("cursive")
   x <- xmlSVG(
     system_fonts = list(sans = matched),
@@ -70,9 +63,6 @@ test_that("fonts are aliased", {
 })
 
 test_that("metrics are computed for different fonts", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   aliases <- fontquiver::font_families("Bitstream Vera")
   x <- xmlSVG(user_fonts = aliases, {
     plot.new()
@@ -88,9 +78,6 @@ test_that("metrics are computed for different fonts", {
 })
 
 test_that("unicode characters in plotmath are handled", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   rho <- suppressWarnings(as.name("\u03c1"))
   expr <- call("*", rho, rho)
 
@@ -103,10 +90,8 @@ test_that("unicode characters in plotmath are handled", {
 
   expect_true(x_attr[2] - x_attr[1] > 0)
 })
+
 test_that("font family is the font the metrics come from, with a generic fallback", {
-  if (.Platform$OS.type == "windows") {
-    skip_on_cran()
-  }
   x <- xmlSVG({
     plot.new()
     text(0.5, 0.1, "a", family = "sans")
@@ -118,4 +103,12 @@ test_that("font family is the font the metrics come from, with a generic fallbac
   expect_equal(first_family(text), unname(expected))
   expect_equal(sub("^.*, ", "", style_attr(text, "font-family")),
                c("sans-serif", "serif", "monospace"))
+})
+
+test_that("strwidth has fallback for unknown glyphs", {
+  xmlSVG(user_fonts = fontquiver::font_families("Bitstream Vera"), {
+    plot.new()
+    w <- strwidth("正規分布")
+  })
+  expect_true(w > 0)
 })

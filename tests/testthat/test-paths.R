@@ -1,10 +1,9 @@
 # Stroking and filling paths: stroke(), fill() and fillStroke() (R >= 4.2).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
+skip_if_not_installed("jsonlite")
+skip_if_not_installed("png")
+skip_if_not_installed("xml2")
 
-types <- function(dcs) vapply(dcs, function(d) d$type, "")
 outline_types <- function(dc) vapply(dc$path$outlines, function(o) o$type, "")
 
 shapes <- function() {
@@ -19,7 +18,6 @@ shapes <- function() {
 }
 
 test_that("stroke, fill and fillStroke record the outlines with the path's gc", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -48,7 +46,6 @@ test_that("stroke, fill and fillStroke record the outlines with the path's gc", 
 })
 
 test_that("a filled path keeps its pattern after grid releases it", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -61,7 +58,6 @@ test_that("a filled path keeps its pattern after grid releases it", {
 })
 
 test_that("paths are masked and clipped like other shapes", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -74,7 +70,6 @@ test_that("paths are masked and clipped like other shapes", {
 })
 
 test_that("a path drawn while one is recorded is ignored", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())
@@ -97,7 +92,6 @@ test_that("a path drawn while one is recorded is ignored", {
 })
 
 test_that("an error in a path keeps the page drawing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -130,11 +124,10 @@ test_that("the device counts as drawing while a path is recorded", {
   res <- unigd_test_call_finish_()
   expect_true(st$served)
   expect_true(res$ok)
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
 })
 
 test_that("paths survive replay at a new size", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -173,7 +166,6 @@ test_that("SVG draws paths as path elements with their rule", {
 
 test_that("Cairo renderers fill paths with their rule", {
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
@@ -207,7 +199,6 @@ test_that("TikZ draws paths with their rule", {
 })
 
 test_that("a tile recorded while a path is recorded keeps the path's lines", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())

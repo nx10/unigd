@@ -31,7 +31,7 @@ environment_info <- function(tools, scale) {
   )
 }
 
-status_order <- c("ok", "minor", "diff", "size", "warn", "fail", "unsupported", "error",
+status_order <- c("ok", "minor", "diff", "size", "warn", "fail", "error",
                   "skipped", "missing")
 bad_status <- c("minor", "diff", "size", "warn", "fail", "error", "missing")
 
@@ -46,9 +46,8 @@ known_rows <- function(res) {
 # Results to look at: non-ok ones no known bug explains, and every result
 # that got worse than its baseline (a known bug explains only its baseline).
 unexplained_rows <- function(res) {
-  supported <- res$expect == "supported"
   untagged <- res$status %in% bad_status & !nzchar(res$known)
-  res[(untagged & supported) | res$change %in% "regressed", ]
+  res[untagged | res$change %in% "regressed", ]
 }
 
 fmt_score <- function(s) ifelse(is.na(s), "", sprintf("%.2f%%", s))
@@ -88,7 +87,7 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
       n <- sum(r$status == s)
       add('<td>', if (n) n else '<span class="muted">0</span>', '</td>')
     }
-    add('<td>', fmt_score(stats::median(r$score[r$expect == "supported"], na.rm = TRUE)), '</td></tr>')
+    add('<td>', fmt_score(stats::median(r$score, na.rm = TRUE)), '</td></tr>')
   }
   add('</tbody></table></div>')
   for (col in columns) {
@@ -139,7 +138,6 @@ write_report <- function(res, cases, columns, env, out_dir, tol_ok, tol_minor) {
         ref <- rp$reference[1]
         add('<tr id="', case$name, if (p > 1) paste0("-p", p), '"><th class="case"><code>', case$name, '</code>',
             if (max(rc$page) > 1) paste0(' <span class="muted">page ', p, '</span>'),
-            if (case$expect == "unsupported") ' <span class="badge s-unsupported">engine feature</span>',
             '<p>', html_escape(case$desc), '</p>',
             if (nzchar(rp$case_warnings[1] %||% "")) {
               paste0('<p class="warn">warnings: ', html_escape(rp$case_warnings[1]), '</p>')
@@ -187,13 +185,13 @@ summary_markdown <- function(res, env) {
   m <- c("## unigd visual regression", "",
          paste0("unigd ", env[["unigd"]], ", ", env[["Platform"]], ", Ghostscript: ",
                 env[["Ghostscript"]], ", LaTeX: ", env[["LaTeX"]]), "",
-         "| column | ok | minor | diff | size | unsupported | error | skipped | warn/fail | missing |",
-         "|---|---|---|---|---|---|---|---|---|---|")
+         "| column | ok | minor | diff | size | error | skipped | warn/fail | missing |",
+         "|---|---|---|---|---|---|---|---|---|")
   for (cid in unique(res$column)) {
     r <- res[res$column == cid, ]
     n <- function(s) sum(r$status %in% s)
-    m <- c(m, sprintf("| %s | %d | %d | %d | %d | %d | %d | %d | %d | %d |", cid, n("ok"),
-                      n("minor"), n("diff"), n("size"), n("unsupported"), n("error"),
+    m <- c(m, sprintf("| %s | %d | %d | %d | %d | %d | %d | %d | %d |", cid, n("ok"),
+                      n("minor"), n("diff"), n("size"), n("error"),
                       n("skipped"), n(c("warn", "fail")), n("missing")))
   }
   k <- known_rows(res)
@@ -242,9 +240,9 @@ summary_markdown <- function(res, env) {
 
 report_css <- '
 :root { --bg:#fbfbfa; --fg:#1d1d1f; --muted:#6b6b70; --line:#e2e2e0; --card:#fff;
-  --ok:#1f7a3f; --minor:#9a6700; --diff:#c62828; --unsup:#4b5f8a; --err:#7a1020; --skip:#8a8a8a; }
+  --ok:#1f7a3f; --minor:#9a6700; --diff:#c62828; --err:#7a1020; --skip:#8a8a8a; }
 @media (prefers-color-scheme: dark) { :root { --bg:#151517; --fg:#e8e8ea; --muted:#9a9aa0;
-  --line:#2d2d31; --card:#1d1d20; --ok:#4cc27a; --minor:#e0a526; --diff:#ff6b6b; --unsup:#8fa6dc;
+  --line:#2d2d31; --card:#1d1d20; --ok:#4cc27a; --minor:#e0a526; --diff:#ff6b6b;
   --err:#ff8095; --skip:#8a8a8a; } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
@@ -265,7 +263,7 @@ table.summary td { text-align:right; font-variant-numeric: tabular-nums; }
 .badge { display:inline-block; padding:0 6px; border-radius:9px; font-size:11px; font-weight:600;
   color:#fff; background:var(--skip); }
 .s-ok { --c: var(--ok); } .s-minor, .s-warn { --c: var(--minor); } .s-diff, .s-fail { --c: var(--diff); }
-.s-unsupported { --c: var(--unsup); } .s-error { --c: var(--err); } .s-skipped { --c: var(--skip); }
+.s-error { --c: var(--err); } .s-skipped { --c: var(--skip); }
 .s-size { --c: var(--diff); } .s-missing { --c: var(--err); }
 .badge[class*="s-"] { background: var(--c); }
 td.cell { border-top: 3px solid var(--c, transparent); }

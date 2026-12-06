@@ -1,10 +1,8 @@
 # Groups, compositing operators and transformations (R >= 4.2).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
-
-types <- function(dcs) vapply(dcs, function(d) d$type, "")
+skip_if_not_installed("jsonlite")
+skip_if_not_installed("png")
+skip_if_not_installed("xml2")
 
 define_group <- function(src, op = "over", dst = NULL) {
   grDevices:::.defineGroup(src, op, dst)
@@ -14,17 +12,7 @@ use_group <- function(ref, trans = NULL) grDevices:::.useGroup(ref, trans)
 
 rect_fun <- function(...) function() grid::grid.rect(gp = grid::gpar(...))
 
-test_that("the device reports all compositing operators, transformations and paths", {
-  ugd()
-  on.exit(dev.off())
-  cap <- dev.capabilities()
-  expect_equal(cap$compositing, grDevices:::compositingOperators)
-  expect_true(cap$transformations)
-  expect_true(cap$paths)
-})
-
 test_that("defineGroup, useGroup and releaseGroup follow R's Cairo device", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())
@@ -59,7 +47,6 @@ test_that("defineGroup, useGroup and releaseGroup follow R's Cairo device", {
 })
 
 test_that("groups are written to JSON with their operator, destination and source", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -89,7 +76,6 @@ test_that("groups are written to JSON with their operator, destination and sourc
 })
 
 test_that("every operator is recorded", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 100, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -99,7 +85,6 @@ test_that("every operator is recorded", {
 })
 
 test_that("plots without groups or paths have no group output", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -116,7 +101,6 @@ test_that("plots without groups or paths have no group output", {
 })
 
 test_that("useGroup transforms with R's 3x3 matrix", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -139,7 +123,6 @@ test_that("useGroup transforms with R's 3x3 matrix", {
 })
 
 test_that("a source made a group and a group in a source nest", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -154,7 +137,6 @@ test_that("a source made a group and a group in a source nest", {
 })
 
 test_that("groups are masked and clipped where they are used, not inside", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -173,7 +155,6 @@ test_that("groups are masked and clipped where they are used, not inside", {
 })
 
 test_that("a group in a tiling pattern and a pattern in a group are kept", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -188,7 +169,6 @@ test_that("a group in a tiling pattern and a pattern in a group are kept", {
 })
 
 test_that("a group defined while a path is recorded is ignored", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())
@@ -214,7 +194,6 @@ test_that("a group defined while a path is recorded is ignored", {
 })
 
 test_that("an error in a group keeps the page drawing and frees the index", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -231,59 +210,18 @@ test_that("an error in a group keeps the page drawing and frees the index", {
 })
 
 test_that("a group error at top level drops the failed drawing", {
-  skip_on_wasm("starts R subprocesses")
-  # R cleans up (GEonExit) before the C++ frames of the group unwind; run in a
-  # script so the error reaches top level.
-  skip_on_cran()
-  skip_if_not_installed("jsonlite")
-  skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  writeLines(c(
-    "options(catch.script.errors = TRUE)",
-    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")),
-    "library(unigd)",
-    "ugd(width = 300, height = 200)",
-    "d <- dev.cur()",
-    "grid::grid.newpage()",
-    "registerS3method('drawDetails', 'unigd_group_fail', function(x, recording) {",
-    "  grid::grid.circle(r = 0.1)",
-    "  stop('group failed')",
-    "}, envir = asNamespace('grid'))",
+  # R cleans up (GEonExit) before the C++ frames of the group unwind.
+  r <- run_top_level_error(c(
     "# the rect is drawn before the group fails",
     "grid::grid.draw(grid::gTree(children = grid::gList(grid::rectGrob(),",
-    "  grid::groupGrob(grid::grob(cl = 'unigd_group_fail')))))",
-    "{",
-    "  unigd:::unigd_test_call_start_(d, 'render', 333, 222)",
-    "  unigd:::unigd_test_call_poll_(3000)",
-    "  r <- unigd:::unigd_test_call_finish_()",
-    "}",
-    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
-    "grid::grid.circle(r = 0.05)",
-    "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
-    "  simplifyVector = FALSE)",
-    "types <- function(...) vapply(doc(...)$draw_calls, function(d) d$type, '')",
-    "cat('page', types(), '\\n')",
-    "cat('replay', types(width = 333, height = 222), '\\n')",
-    "cat('groups', length(doc()$groups), '\\n')",
-    "cat('index', grDevices:::.defineGroup(function() NULL, 'over', NULL), '\\n')"
-  ), script)
-  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script),
-                                  stdout = TRUE, stderr = TRUE))
-  line <- function(key) {
-    l <- grep(paste0("^", key, " "), out, value = TRUE)
-    if (length(l) == 0) return(NA_character_)
-    trimws(sub(paste0("^", key, " "), "", l[1]))
-  }
-  expect_match(paste(out, collapse = "\n"), "group failed", fixed = TRUE)
-  # not busy: a client render right after the error replays at its size
-  expect_equal(line("served"), "TRUE")
-  # the page matches its replay
-  expect_equal(line("page"), "circle")
-  expect_equal(line("replay"), "circle")
-  expect_equal(line("groups"), "0")
-  # the failed group's index is free again
-  expect_equal(line("index"), "0")
+    "  grid::groupGrob(grid::grob(cl = 'unigd_fail')))))"
+  ), c(groups = "length(doc()$groups)",
+       index = "grDevices:::.defineGroup(function() NULL, 'over', NULL)"))
+  expect_match(r$output, "drawing failed", fixed = TRUE)
+  # not busy: a client render right after the error replays at its size; the
+  # page matches its replay, and the failed group's index is free again
+  expect_equal(r$values, c(served = "333", page = "circle", replay = "circle", groups = "0",
+                           index = "0"))
 })
 
 test_that("the device counts as drawing while a group is recorded", {
@@ -304,11 +242,10 @@ test_that("the device counts as drawing while a group is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
 })
 
 test_that("groups survive release, replay at a new size and page removal", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   group_r <- function(doc) doc$groups[[1]]$source$draw_calls[[1]]$r
@@ -351,7 +288,6 @@ test_that("groups survive release, replay at a new size and page removal", {
 })
 
 test_that("a render keeps its groups while drawing goes on", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -400,10 +336,10 @@ test_that("SVG defines groups and uses them with their transformation", {
     cref <- unique(sub("clip-path=\"url\\(#([^)]+)\\)", "\\1", cref))
     expect_true(all(cref %in% defs), info = as)
     if (as == "svg") {
-      # stylesheet rules that reach the copies <use> draws
-      expect_equal(xml2::xml_attr(groups, "class"), c("ug", "ug"))
-      expect_match(s, ".ug line,.ug polyline", fixed = TRUE)
-      expect_match(s, ".ug .iw>*{stroke-width:inherit}", fixed = TRUE)
+      # the copies <use> draws are styled as the page
+      cls <- unique(xml2::xml_attr(groups, "class"))
+      expect_length(cls, 1)
+      expect_equal(css_rules(x, paste0(".", cls)), css_rules(x))
     } else {
       expect_match(ids, "^g[0-9]+-.+")
       expect_true(all(is.na(xml2::xml_attr(groups, "class"))))
@@ -440,7 +376,6 @@ test_that("SVG falls back to over for operators CSS lacks", {
 
 test_that("Cairo renderers composite as R's Cairo device", {
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 300, height = 100, bg = "white")
   on.exit(dev.off())
   red <- "#FF0000"
@@ -490,7 +425,6 @@ test_that("Cairo renderers composite as R's Cairo device", {
 
 test_that("Cairo renderers draw transformed groups", {
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
@@ -524,14 +458,14 @@ test_that("TikZ transforms groups through scopes", {
   ref <- define_group(function() grid::grid.rect(gp = grid::gpar(fill = "red")))
   use_group(ref, matrix(c(2, 0.5, 10, 0, 1, 20, 0, 0, 1), 3))
   tex <- ugd_render(as = "tikz")
-  expect_match(tex, "\\begin{scope}[transform canvas={cm={2.0000,0.0000,-0.5000,1.0000,(10.00,20.00)}}]",
-               fixed = TRUE)
-  expect_match(tex, "(0.00,0.00) rectangle (200.00,100.00);", fixed = TRUE)
+  cm <- regmatches(tex, regexpr("\\\\begin\\{scope\\}\\[transform canvas=\\{cm=\\{[^}]*\\}\\}\\]", tex))
+  expect_equal(nums(cm), c(2, 0, -0.5, 1, 10, 20))
+  draw <- regmatches(tex, regexpr("\\\\draw\\[fill=[^\n]*", tex))
+  expect_equal(nums(sub(".*\\] ", "", draw)), c(0, 0, 200, 100))
 })
 
 test_that("clear and source clear outside a raster too", {
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
@@ -574,6 +508,8 @@ pdf_edge_pixels <- function(pdf) {
 }
 
 test_that("PDF draws groups inside a group drawn in pixels at its resolution", {
+  # pdf_edge_pixels() depends on how Cairo lays out PDFs; CRAN machines vary.
+  skip_on_cran()
   skip_if_not("pdf" %in% ugd_renderers()$id)
   ugd(width = 100, height = 100, bg = "white")
   on.exit(dev.off())

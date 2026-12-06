@@ -128,3 +128,21 @@ test_that("inline helpers close only their own device", {
   expect_error(ugd_render_inline(stop("boom")), "boom")
   expect_equal(dev.list(), before)
 })
+
+test_that("pages are found by index, negative indices count from the newest", {
+  ugd()
+  on.exit(dev.off())
+  for (i in 1:10) {
+    plot.new()
+    text(0, 0, paste0("plot_", i))
+  }
+  page_text <- function(page) ugd_render(page = page, as = "strings")
+  expect_equal(page_text(4), "plot_4")
+  expect_equal(page_text(-4), "plot_6")
+  expect_equal(page_text(1), "plot_1")
+  expect_equal(page_text(0), "plot_10")
+  expect_equal(page_text(10), "plot_10")
+  expect_equal(page_text(-9), "plot_1")
+  expect_error(page_text(11))
+  expect_error(page_text(-10))
+})

@@ -6,7 +6,7 @@ cairo_ids <- c("png", "png-base64", "tiff", "pdf", "ps", "eps")
 svg_ids <- c("svg", "svgp", "svgz", "svgzp")
 
 # Severity used for baselines: a higher rank is worse.
-status_rank <- c(ok = 0, minor = 1, warn = 1, unsupported = 1, diff = 2, fail = 2,
+status_rank <- c(ok = 0, minor = 1, warn = 1, diff = 2, fail = 2,
                  size = 2, error = 3, skipped = 3, missing = 3)
 
 via_missing <- function(via, tools) {
@@ -45,9 +45,8 @@ add_known <- function(known, extra) {
 }
 
 # Score based status, ignoring the image size.
-content_status <- function(case, cmp, cfg) {
+content_status <- function(cmp, cfg) {
   bad <- cmp$score > cfg$tol_ok || cmp$blob > 0 || cmp$sharp > sharp_min(cfg$scale)
-  if (case$expect == "unsupported") return(if (bad) "unsupported" else "ok")
   if (!bad) "ok" else if (cmp$score <= cfg$tol_minor) "minor" else "diff"
 }
 
@@ -85,7 +84,7 @@ join <- function(x) paste(x[nzchar(x)], collapse = "; ")
 
 new_row <- function(case, col, page) {
   list(case = case$name, group = case$group, page = page, column = col$id,
-       renderer = col$renderer, expect = case$expect, known = known_bug(case, col),
+       renderer = col$renderer, known = known_bug(case, col),
        caveat = col$caveat %||% "", status = NA_character_, content = NA_character_,
        score = NA_real_, bad_px = NA_real_, mean = NA_real_, blob = NA_real_,
        sharp = NA_real_, note = "", warnings = "", case_warnings = "",
@@ -183,7 +182,7 @@ run_case <- function(case, cfg) {
           v <- cmp$value
           row[c("score", "bad_px", "mean", "blob", "sharp")] <-
             v[c("score", "bad_px", "mean", "blob", "sharp")]
-          row$content <- content_status(case, v, cfg)
+          row$content <- content_status(v, cfg)
           row$status <- if (v$size_ok) row$content else "size"
           row$note <- join(c(r$value$note, v$note))
           row$output <- rel(out_png)

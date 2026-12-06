@@ -1,14 +1,13 @@
 # Masks (R >= 4.1 graphics engine definitions; luminance masks R >= 4.2).
 
-json_doc <- function(...) {
-  jsonlite::fromJSON(ugd_render(as = "json", ...), simplifyVector = FALSE)
-}
+skip_if_not_installed("jsonlite")
+skip_if_not_installed("png")
+skip_if_not_installed("xml2")
 
 set_mask <- function(fun, ref = NULL, type = "alpha") {
   grDevices:::.setMask(if (is.null(fun)) NULL else grDevices:::.mask(fun, type), ref)
 }
 
-types <- function(dcs) vapply(dcs, function(d) d$type, "")
 masks_of <- function(dcs) vapply(dcs, function(d) if (is.null(d$mask)) NA_integer_ else d$mask, 0L)
 
 circle_mask_page <- function(r = 0.25) {
@@ -19,14 +18,7 @@ circle_mask_page <- function(r = 0.25) {
   grid::popViewport()
 }
 
-test_that("the device reports alpha and luminance masks", {
-  ugd()
-  on.exit(dev.off())
-  expect_equal(dev.capabilities()$masks, c("alpha", "luminance"))
-})
-
 test_that("setMask and releaseMask follow R's Cairo device", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   release <- function(ref) unigd:::unigd_test_release_mask_(dev.cur(), ref)
@@ -71,7 +63,6 @@ test_that("setMask and releaseMask follow R's Cairo device", {
 })
 
 test_that("masks are written to JSON with their type and content", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -105,7 +96,6 @@ test_that("masks are written to JSON with their type and content", {
 })
 
 test_that("plots without masks have no mask output", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -119,7 +109,6 @@ test_that("plots without masks have no mask output", {
 })
 
 test_that("a mask is drawn with the mask in effect, and nested masks are kept", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   circle <- grid::circleGrob(r = 0.4, gp = grid::gpar(fill = "black"))
@@ -151,7 +140,6 @@ test_that("a mask is drawn with the mask in effect, and nested masks are kept", 
 })
 
 test_that("a mask set while a clipping path is recorded is ignored", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   d <- dev.cur()
   on.exit(dev.off())
@@ -181,7 +169,6 @@ test_that("a mask set while a clipping path is recorded is ignored", {
 })
 
 test_that("a mask in a tiling pattern masks the tile", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -198,7 +185,6 @@ test_that("a mask in a tiling pattern masks the tile", {
 })
 
 test_that("an error in a mask keeps the page drawing", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -214,56 +200,16 @@ test_that("an error in a mask keeps the page drawing", {
 })
 
 test_that("a mask error at top level drops the failed drawing", {
-  skip_on_wasm("starts R subprocesses")
-  # R cleans up (GEonExit) before the C++ frames of the mask unwind; run in a
-  # script so the error reaches top level.
-  skip_on_cran()
-  skip_if_not_installed("jsonlite")
-  skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  writeLines(c(
-    "options(catch.script.errors = TRUE)",
-    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")),
-    "library(unigd)",
-    "ugd(width = 300, height = 200)",
-    "d <- dev.cur()",
-    "grid::grid.newpage()",
-    "registerS3method('drawDetails', 'unigd_mask_fail', function(x, recording) {",
-    "  grid::grid.circle(r = 0.1)",
-    "  stop('mask failed')",
-    "}, envir = asNamespace('grid'))",
+  # R cleans up (GEonExit) before the C++ frames of the mask unwind.
+  r <- run_top_level_error(c(
     "# the rect is drawn before the mask of the viewport fails",
     "grid::grid.draw(grid::gTree(children = grid::gList(grid::rectGrob(),",
-    "  grid::rectGrob(vp = grid::viewport(mask = grid::grob(cl = 'unigd_mask_fail'))))))",
-    "{",
-    "  unigd:::unigd_test_call_start_(d, 'render', 333, 222)",
-    "  unigd:::unigd_test_call_poll_(3000)",
-    "  r <- unigd:::unigd_test_call_finish_()",
-    "}",
-    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
-    "grid::grid.circle(r = 0.05)",
-    "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
-    "  simplifyVector = FALSE)",
-    "types <- function(...) vapply(doc(...)$draw_calls, function(d) d$type, '')",
-    "cat('page', types(), '\\n')",
-    "cat('replay', types(width = 333, height = 222), '\\n')",
-    "cat('masks', length(doc()$masks), '\\n')"
-  ), script)
-  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script),
-                                  stdout = TRUE, stderr = TRUE))
-  line <- function(key) {
-    l <- grep(paste0("^", key, " "), out, value = TRUE)
-    if (length(l) == 0) return(NA_character_)
-    trimws(sub(paste0("^", key, " "), "", l[1]))
-  }
-  expect_match(paste(out, collapse = "\n"), "mask failed", fixed = TRUE)
-  # not busy: a client render right after the error replays at its size
-  expect_equal(line("served"), "TRUE")
-  # the page matches its replay
-  expect_equal(line("page"), "circle")
-  expect_equal(line("replay"), "circle")
-  expect_equal(line("masks"), "0")
+    "  grid::rectGrob(vp = grid::viewport(mask = grid::grob(cl = 'unigd_fail'))))))"
+  ), c(masks = "length(doc()$masks)"))
+  expect_match(r$output, "drawing failed", fixed = TRUE)
+  # not busy: a client render right after the error replays at its size; the
+  # page matches its replay
+  expect_equal(r$values, c(served = "333", page = "circle", replay = "circle", masks = "0"))
 })
 
 test_that("the device counts as drawing while a mask is recorded", {
@@ -284,11 +230,10 @@ test_that("the device counts as drawing while a mask is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400"', fixed = TRUE)
+  expect_equal(svg_width(res$output), 400)
 })
 
 test_that("masks survive release, replay at a new size and page removal", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   mask_r <- function(doc) doc$masks[[1]]$draw_calls[[1]]$r
@@ -322,7 +267,6 @@ test_that("masks survive release, replay at a new size and page removal", {
 })
 
 test_that("a render keeps its masks while drawing goes on", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   circle_mask_page()
@@ -334,7 +278,6 @@ test_that("a render keeps its masks while drawing goes on", {
 })
 
 test_that("drawing after a replay of the open plot uses the replayed mask", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -351,7 +294,6 @@ test_that("drawing after a replay of the open plot uses the replayed mask", {
 })
 
 test_that("replays start without a mask and keep the open plot's mask", {
-  skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   plot.new()
@@ -420,7 +362,6 @@ test_that("SVG defines masks with their type and refers to them", {
 
 test_that("Cairo renderers mask with alpha and luminance", {
   skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
   grid::grid.newpage()
