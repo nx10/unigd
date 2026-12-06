@@ -9,7 +9,7 @@ test_that("transparent blacks are written", {
   circle <- xml2::xml_find_all(x, ".//d1:circle")
 
   expect_equal(style_attr(circle, "stroke"), rep("#000000", 3))
-  expect_equal(style_attr(circle, "stroke-opacity"), c("0.25", "0.50", "0.75"))
+  expect_equal(style_attr(circle, "stroke-opacity"), c(".25", ".5", ".75"))
 })
 
 test_that("transparent colours are not written", {

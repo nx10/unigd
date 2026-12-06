@@ -56,7 +56,7 @@ class RendererSVG : public render_target, public draw_call_visitor
  * Produces SVG that can directly be embedded in HTML documents
  * without causing ID conflicts at the expense of larger file size.
  * - Does not use style tags or CDATA embedded CSS.
- * - Appends random UUID to document-wide (clipPath) IDs.
+ * - Appends a random ID (8 hex digits) to document-wide (clipPath) IDs.
  */
 class RendererSVGPortable : public render_target, public draw_call_visitor
 {

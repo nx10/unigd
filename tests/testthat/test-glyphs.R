@@ -169,7 +169,7 @@ test_that("SVG output draws glyph outlines as paths in the glyph colour", {
     style <- paste(xml2::xml_attr(paths[[1]], "style"), xml2::xml_attr(paths[[1]], "fill"),
                    xml2::xml_attr(paths[[1]], "fill-opacity"), xml2::xml_attr(paths[[1]], "stroke"))
     expect_match(style, "#0000FF")
-    expect_match(style, "0.50")
+    expect_match(style, "(: | )[.]5( |;|$)")
     expect_match(style, "none")
   }
 })

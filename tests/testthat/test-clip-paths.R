@@ -183,7 +183,7 @@ test_that("a clipping path error at top level drops the failed drawing", {
     "  unigd:::unigd_test_call_poll_(3000)",
     "  r <- unigd:::unigd_test_call_finish_()",
     "}",
-    "cat('served', grepl('width=\"333.00\"', r$output, fixed = TRUE), '\\n')",
+    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
     "grid::grid.circle(r = 0.05)",
     "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
     "  simplifyVector = FALSE)",
@@ -226,7 +226,7 @@ test_that("the device counts as drawing while a clipping path is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_match(res$output, 'width="400"', fixed = TRUE)
 })
 
 test_that("clipping paths survive release, replay at a new size and page removal", {
@@ -295,9 +295,9 @@ test_that("SVG defines clipping paths with their rule and refers to them", {
     paths <- xml2::xml_find_all(x, "//d1:defs/d1:clipPath/d1:path", ns)
     expect_equal(xml2::xml_attr(paths, "clip-rule"), c("evenodd", "nonzero"), info = as)
     # circles as two arcs, a rect as a closed polygon
-    expect_match(xml2::xml_attr(paths[[1]], "d"), "^M160.00,100.00A40.00,40.00 0 1,1 80.00,100.00A")
+    expect_match(xml2::xml_attr(paths[[1]], "d"), "^M160,100A40,40 0 1,1 80,100A")
     expect_equal(xml2::xml_attr(paths[[2]], "d"),
-                 "M75.00,200.00L225.00,200.00L225.00,0.00L75.00,0.00Z", info = as)
+                 "M75,200L225,200L225,0L75,0Z", info = as)
     ids <- xml2::xml_attr(xml2::xml_find_all(x, "//d1:defs/d1:clipPath", ns), "id")
     refs <- regmatches(s, gregexpr("url\\(#([^)]+)\\)", s))[[1]]
     refs <- unique(sub("url\\(#([^)]+)\\)", "\\1", refs))

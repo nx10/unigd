@@ -22,5 +22,5 @@ test_that("lwd has correct dimensions", {
     segments(0, 1, 0, 0, lwd = 96 / 72)
   })
   line <- xml2::xml_find_all(x, "//d1:line")
-  expect_equal(xml2::xml_attr(line, "style"), "stroke-width: 1.00;")
+  expect_equal(xml2::xml_attr(line, "style"), "stroke-width: 1;")
 })

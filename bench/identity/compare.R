@@ -65,7 +65,8 @@ inflate_pdf <- function(x) {
   do.call(c, parts)
 }
 
-uuid <- "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# Random suffix of the portable SVG IDs: 12 hex digits (a UUID in earlier versions)
+unique_id <- "([a-z0-9]-)[0-9a-f]{8}([0-9a-f]{4}|-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f])"
 
 normalize <- function(x, renderer) {
   switch(renderer,
@@ -82,8 +83,8 @@ normalize <- function(x, renderer) {
       y <- sub_raw(y, "/Length \\d+", "/Length")
       sub_raw(y, "startxref\\s+\\d+", "startxref")
     },
-    svgp = sub_raw(x, uuid, "UUID"),
-    svgzp = sub_raw(memDecompress(x, type = "gzip"), uuid, "UUID"),
+    svgp = sub_raw(x, unique_id, "\\1ID"),
+    svgzp = sub_raw(memDecompress(x, type = "gzip"), unique_id, "\\1ID"),
     x
   )
 }

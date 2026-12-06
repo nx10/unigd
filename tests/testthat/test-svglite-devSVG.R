@@ -22,7 +22,7 @@ test_that("if bg is transparent in par(), use device driver background", {
     plot.new()
   }, bg = "blue")
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "fill: none;")
+  expect_match(style, "fill:none;")
   expect_equal(style_attr(xml2::xml_find_first(x, "./d1:rect"), "fill"), rgb(0, 0, 1))
 })
 

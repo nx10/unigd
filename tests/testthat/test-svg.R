@@ -56,7 +56,7 @@ test_that("web_fonts accept font faces, rules and family names", {
     "    @Import url[(]d.css[)];\n",
     "    @font-face [{]\n      font-family: \"A\";.*[}]\n",
     "    @FONT-FACE [{] font-family: B; src: url[(]b.woff2[)]; [}]\n",
-    "    [.]httpgd line,"
+    "[.]httpgd line,"
   ))
 
   expect_warning(
@@ -192,7 +192,7 @@ test_that("text preserves leading, trailing and repeated spaces (#45)", {
   # textLength includes the spaces, so renderers must not collapse them
   x <- xml2::read_xml(ugd_render_inline(plot_spaces(), as = "svg"))
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd text [{][[:space:]]*white-space: pre;")
+  expect_match(style, "[.]httpgd text[{]white-space:pre[}]")
   text <- xml2::xml_find_first(x, ".//d1:text")
   expect_equal(xml2::xml_attr(text, "space"), "preserve")
   expect_equal(xml2::xml_text(text), " a  b ")
@@ -223,15 +223,15 @@ test_that("runs of shapes with the same style share one style group", {
   expect_length(xml2::xml_children(group), 3)
   lines <- xml2::xml_find_all(x, ".//d1:line")
   expect_equal(xml2::xml_attr(lines, "style"), rep(NA_character_, 2))
-  expect_match(style_attr(lines, "stroke-dasharray"), "^3[.]00, 3[.]00$")
+  expect_match(style_attr(lines, "stroke-dasharray"), "^3, 3$")
   # text keeps its own style
   expect_false(anyNA(xml2::xml_attr(xml2::xml_find_all(x, ".//d1:text"), "style")))
   # shapes inherit exactly the properties their group sets
   expect_equal(xml2::xml_attr(group, "class"), "iw is")
   expect_equal(xml2::xml_attr(xml2::xml_parent(lines[[1]]), "class"), "iw id")
   style <- xml2::xml_text(xml2::xml_find_first(x, "//d1:style"))
-  expect_match(style, "[.]httpgd [.]is > [*] [{] stroke: inherit; [}]")
-  expect_match(style, "[.]httpgd circle [{]")
+  expect_match(style, "[.]httpgd [.]is>[*][{]stroke:inherit[}]")
+  expect_match(style, "[.]httpgd circle[{]")
 
   x <- xml2::read_xml(ugd_render_inline(draw(), as = "svgp"))
   circles <- xml2::xml_find_all(x, ".//d1:circle")
@@ -240,4 +240,105 @@ test_that("runs of shapes with the same style share one style group", {
   expect_equal(xml2::xml_attr(group, "stroke"), "#FF0000")
   expect_equal(xml2::xml_attr(group, "fill"), "none")
   expect_length(xml2::xml_children(group), 3)
+})
+
+test_that("SVG numbers have no trailing zeros, leading zero or sign of zero", {
+  for (as in c("svg", "svgp")) {
+    s <- ugd_render_inline({
+      plot.new()
+      rect(0, 0.25, 0.5, 0.75, col = rgb(1, 0, 0, 0.5), lwd = 2)
+    }, as = as, width = 400, height = 300)
+    expect_match(s, 'width="400" height="300"', fixed = TRUE)
+    expect_match(s, "[\" ]1[.]5[;\"]")
+    expect_match(s, "[\" ][.]5[;\"]")
+    s <- sub(".*class=\"httpgd\"", "", s)
+    # the random ID suffixes are no numbers
+    s <- gsub("([a-z][0-9]*-)[0-9a-f]{12}", "\\1", s)
+    nums <- unlist(regmatches(s, gregexpr("-?([0-9]+[.]?[0-9]*|[.][0-9]+)", s)))
+    expect_false(any(grepl("[.][0-9]*0$|[.]$|^-?0[.]|^-0$", nums)))
+  }
+})
+
+test_that("SVG lines with a transparent stroke are left out", {
+  for (as in c("svg", "svgp")) {
+    x <- xml2::read_xml(ugd_render_inline({
+      plot.new()
+      abline(h = 1:3 / 4, col = "transparent")
+      segments(0, 0, 1, 1)
+    }, as = as))
+    lines <- xml2::xml_find_all(x, ".//d1:line")
+    expect_length(lines, 1)
+    expect_length(xml2::xml_find_all(x, ".//d1:g[not(@*)]"), 0)
+  }
+})
+
+test_that("SVG shapes without a stroke have no line properties", {
+  draw <- function() {
+    plot.new()
+    rect(0.1, 0.1, 0.2, 0.2, col = "red", border = NA, lwd = 3, lty = 2, ljoin = "mitre")
+    rect(0.3, 0.1, 0.4, 0.2, col = "red", border = NA, lwd = 1)
+  }
+  x <- xml2::read_xml(ugd_render_inline(draw(), as = "svg"))
+  drawn <- ".//d1:rect[@x and not(ancestor::d1:clipPath)]"
+  rects <- xml2::xml_find_all(x, drawn)
+  expect_length(rects, 2)
+  # one style group, as the line properties of no stroke do not count
+  group <- xml2::xml_parent(rects[[1]])
+  expect_length(xml2::xml_children(group), 2)
+  expect_equal(xml2::xml_attr(group, "style"), "stroke: none;fill: #FF0000;")
+  expect_equal(xml2::xml_attr(rects, "style"), rep(NA_character_, 2))
+  x <- xml2::read_xml(ugd_render_inline(draw(), as = "svgp"))
+  group <- xml2::xml_parent(xml2::xml_find_first(x, drawn))
+  expect_length(xml2::xml_children(group), 2)
+  expect_false(any(grepl("^stroke", names(xml2::xml_attrs(group)))))
+})
+
+test_that("SVG leaves out unstroked polygons that are one point", {
+  draw <- function(border) {
+    plot.new()
+    polygon(c(0.5, 0.5000001, 0.5), c(0.5, 0.5, 0.5000001), col = "red", border = border)
+  }
+  for (as in c("svg", "svgp")) {
+    x <- xml2::read_xml(ugd_render_inline(draw(NA), as = as))
+    expect_length(xml2::xml_find_all(x, ".//d1:polygon"), 0)
+    x <- xml2::read_xml(ugd_render_inline(draw("black"), as = as))
+    expect_length(xml2::xml_find_all(x, ".//d1:polygon"), 1)
+  }
+})
+
+test_that("SVG writes each clip once, and no empty or bare groups", {
+  draw <- function() {
+    plot.new()
+    for (i in 1:3) {
+      grid::pushViewport(grid::viewport(0.5, 0.5, 0.5, 0.5, clip = "on"))
+      grid::grid.rect()
+      grid::grid.text("a")
+      grid::popViewport()
+    }
+    rasterImage(as.raster(matrix("red")), 0, 0, 0.1, 0.1)
+  }
+  for (as in c("svg", "svgp")) {
+    s <- ugd_render_inline(draw(), as = as)
+    x <- xml2::read_xml(s)
+    clips <- xml2::xml_find_all(x, ".//d1:clipPath")
+    shapes <- vapply(clips, function(c) as.character(xml2::xml_child(c)), "")
+    expect_false(anyDuplicated(shapes) > 0)
+    groups <- xml2::xml_find_all(x, ".//d1:g[@clip-path]")
+    refs <- sub("^url[(]#(.*)[)]$", "\\1", xml2::xml_attr(groups, "clip-path"))
+    expect_true(all(refs %in% xml2::xml_attr(clips, "id")))
+    # adjacent groups with the same clip are merged
+    expect_false(any(refs[-1] == refs[-length(refs)]))
+    expect_true(all(xml2::xml_length(groups) > 0))
+    expect_length(xml2::xml_find_all(x, ".//d1:g[not(@*)]"), 0)
+    expect_equal(xml2::xml_attr(xml2::xml_find_all(x, ".//d1:text"), "space"), rep("preserve", 3))
+  }
+})
+
+test_that("portable SVG IDs end in 12 random hex digits", {
+  ids <- replicate(2, {
+    x <- xml2::read_xml(ugd_render_inline(plot.new(), as = "svgp"))
+    xml2::xml_attr(xml2::xml_find_first(x, ".//d1:clipPath"), "id")
+  })
+  expect_match(ids, "^c[0-9]+-[0-9a-f]{12}$")
+  expect_false(ids[1] == ids[2])
 })
