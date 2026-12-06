@@ -15,6 +15,7 @@
 #include <R_ext/GraphicsEngine.h>
 #include <unigd_api.h>
 
+#include "marker_stamp.h"
 #include "r_thread.h"
 #include "renderer_cairo.h"
 #include "unigd_dev.h"
@@ -647,5 +648,16 @@ struct chain_task
   return false;
 #else
   return unigd::renderers::cairo_ft_glyphs();
+#endif
+}
+
+// Turns marker stamping in the Cairo image renderers on or off, returns the
+// previous setting (false without Cairo).
+[[cpp11::register]] bool unigd_test_marker_stamping_(bool on)
+{
+#ifndef UNIGD_NO_CAIRO
+  return unigd::renderers::set_marker_stamping(on);
+#else
+  return false;
 #endif
 }

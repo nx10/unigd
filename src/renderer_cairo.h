@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 
 #include "draw_data.h"
+#include "marker_stamp.h"
 #include "renderers.h"
 
 namespace unigd
@@ -81,7 +82,12 @@ class RendererCairo : public draw_call_visitor
   // its page.
   const MaskPattern* m_mask{nullptr};
   cairo_matrix_t m_page_matrix{};
+  // The clip of the draw call being drawn.
+  const Clip* m_clip{nullptr};
+  MarkerStamp m_stamp;
 
+  // Whether a marker with t_pattern can be stamped (see MarkerStamp).
+  bool plain_state(const Pattern* t_pattern) const;
   // Sets t_clip as the clip region (within the current one).
   void clip(const Clip& t_clip);
   void create_patterns(const DrawStream& t_dcs);

@@ -340,6 +340,18 @@ visual_cases <- list(
            cex = 2)
   }, desc = "Point sizes and character pch."),
 
+  vcase("pch_dense", "points", function() {
+    set.seed(2)
+    n <- 1500
+    x <- rnorm(n)
+    y <- rnorm(n)
+    par(mfrow = c(2, 2), mar = c(1, 1, 1, 1))
+    plot(x, y, axes = FALSE, ann = FALSE)
+    plot(x, y, pch = 21, bg = "gold", cex = runif(n, 0.5, 2), axes = FALSE, ann = FALSE)
+    plot(x, y, pch = 19, col = adjustcolor(hcl.colors(n), 0.4), axes = FALSE, ann = FALSE)
+    plot(x, y, pch = 22, bg = "steelblue", lty = "dashed", axes = FALSE, ann = FALSE)
+  }, desc = "Dense scatter plots: open, filled with border and varying size, translucent per-point colours, squares."),
+
   # ---- Alpha and background --------------------------------------------
 
   vcase("alpha_stroke", "alpha", function() {
