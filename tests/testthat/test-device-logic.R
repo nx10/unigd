@@ -147,6 +147,7 @@ test_that("removing a page by a stale plot ID fails", {
 })
 
 test_that("a re-render requested while grid draws is served without a replay", {
+  skip_on_wasm("calls the C API from another thread")
   # httpgd issue 184: a replay in the middle of grid.draw() reset grid's
   # viewport tree, and the running code then failed in upViewport()/depth().
   ugd(width = 400, height = 300)
@@ -186,6 +187,7 @@ test_that("a re-render requested while grid draws is served without a replay", {
 })
 
 test_that("a re-render between top-level grid calls replays consistently", {
+  skip_on_wasm("calls the C API from another thread")
   # Each top-level grid call is recorded on the display list, so a replay
   # between them restores the same viewport tree. This also holds without the
   # drawing guard (checked manually); the test keeps it that way.
@@ -208,6 +210,7 @@ test_that("a re-render between top-level grid calls replays consistently", {
 })
 
 test_that("an error caught inside grid.draw() does not defer requests forever", {
+  skip_on_wasm("calls the C API from another thread")
   # recordGraphics stays FALSE after an error caught inside a recorded
   # operation (GEonExit() only runs on jumps to top level).
   ugd()
@@ -229,6 +232,7 @@ test_that("an error caught inside grid.draw() does not defer requests forever", 
 })
 
 test_that("C API calls that arrive during a replay are deferred, not nested", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -260,6 +264,7 @@ test_that("C API calls that arrive during a replay are deferred, not nested", {
 })
 
 test_that("a render that R does not start in time returns the stored plot", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -289,6 +294,7 @@ test_that("a render that R does not start in time returns the stored plot", {
 })
 
 test_that("remove and clear that R does not start in time are not done", {
+  skip_on_wasm("calls the C API from another thread")
   on.exit(unigd_test_call_finish_())
   for (op in c("remove", "clear")) {
     ugd()
@@ -307,6 +313,7 @@ test_that("remove and clear that R does not start in time are not done", {
 })
 
 test_that("a started call is waited for past the wait", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -330,6 +337,7 @@ test_that("a started call is waited for past the wait", {
 })
 
 test_that("a render with a wait of 0 queues nothing", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -354,6 +362,7 @@ test_that("a render with a wait of 0 queues nothing", {
 })
 
 test_that("calls without a wait keep waiting for R", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -369,6 +378,7 @@ test_that("calls without a wait keep waiting for R", {
 })
 
 test_that("renders from the page store see the last complete page during a replay", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -582,6 +592,7 @@ test_that("a replay that fails inside a graphics call leaves no partial drawing"
 })
 
 test_that("a replay that fails inside a graphics call does not defer C API calls", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -618,6 +629,7 @@ render_raises_interrupt <- function(d) {
 }
 
 test_that("an R error in a C API call fails it without raising an interrupt", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -642,6 +654,7 @@ test_that("an R error in a C API call fails it without raising an interrupt", {
 })
 
 test_that("an interrupt in a C API call is raised in R afterwards", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -745,6 +758,7 @@ test_that("an interrupted remove notifies clients only once R is idle", {
 })
 
 test_that("an interrupt while replaying an older plot in a C API call is raised in R", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
@@ -775,6 +789,7 @@ test_that("an interrupt while replaying an older plot in a C API call is raised 
 })
 
 test_that("a remove done before an R error in a C API call is reported done", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))

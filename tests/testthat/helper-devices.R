@@ -19,3 +19,8 @@ pump_events <- function(rounds = 20) {
     for (j in 1:2000) x <- x + 1
   }
 }
+
+# WebAssembly (webR) has no threads and cannot start processes.
+skip_on_wasm <- function(why) {
+  testthat::skip_if(R.version$os == "emscripten", paste("not in WebAssembly:", why))
+}

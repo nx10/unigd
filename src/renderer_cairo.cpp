@@ -114,6 +114,87 @@ void set_linetype(cairo_t* cr, const LineInfo& line)
   }
 }
 
+// Cairo 1.14 (webR's) splits curves of dashed strokes through a cast function
+// pointer of another signature, which traps in WebAssembly (R's own Cairo
+// devices crash on dashed circles there too). Replaces the curves of the
+// current path with line segments within Cairo's tolerance.
+static void flatten_dashed_curves(cairo_t* cr)
+{
+#ifdef __EMSCRIPTEN__
+  if (cairo_get_dash_count(cr) == 0)
+  {
+    return;
+  }
+  cairo_path_t* path = cairo_copy_path(cr);
+  bool curved = false;
+  for (int i = 0; path->status == CAIRO_STATUS_SUCCESS && i < path->num_data;
+       i += path->data[i].header.length)
+  {
+    curved = curved || path->data[i].header.type == CAIRO_PATH_CURVE_TO;
+  }
+  if (!curved)
+  {
+    cairo_path_destroy(path);
+    return;
+  }
+  const double tolerance = cairo_get_tolerance(cr);
+  cairo_new_path(cr);
+  double cx = 0, cy = 0;
+  for (int i = 0; i < path->num_data; i += path->data[i].header.length)
+  {
+    const cairo_path_data_t* d = &path->data[i];
+    switch (d->header.type)
+    {
+      case CAIRO_PATH_MOVE_TO:
+        cx = d[1].point.x;
+        cy = d[1].point.y;
+        cairo_move_to(cr, cx, cy);
+        break;
+      case CAIRO_PATH_LINE_TO:
+        cx = d[1].point.x;
+        cy = d[1].point.y;
+        cairo_line_to(cr, cx, cy);
+        break;
+      case CAIRO_PATH_CURVE_TO:
+      {
+        const double x1 = d[1].point.x, y1 = d[1].point.y;
+        const double x2 = d[2].point.x, y2 = d[2].point.y;
+        const double x3 = d[3].point.x, y3 = d[3].point.y;
+        // Uniform steps keep within (3/4) max |second difference| / n^2.
+        double ax = cx - 2 * x1 + x2, ay = cy - 2 * y1 + y2;
+        double bx = x1 - 2 * x2 + x3, by = y1 - 2 * y2 + y3;
+        cairo_user_to_device_distance(cr, &ax, &ay);
+        cairo_user_to_device_distance(cr, &bx, &by);
+        const double m = std::max(std::hypot(ax, ay), std::hypot(bx, by));
+        const int n = std::min(
+            1024,
+            std::max(1, static_cast<int>(std::ceil(std::sqrt(0.75 * m / tolerance)))));
+        for (int k = 1; k <= n; ++k)
+        {
+          const double t = static_cast<double>(k) / n, u = 1 - t;
+          const double a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, e = t * t * t;
+          cairo_line_to(cr, a * cx + b * x1 + c * x2 + e * x3,
+                        a * cy + b * y1 + c * y2 + e * y3);
+        }
+        cx = x3;
+        cy = y3;
+        break;
+      }
+      case CAIRO_PATH_CLOSE_PATH:
+        cairo_close_path(cr);
+        break;
+    }
+  }
+  cairo_path_destroy(path);
+#endif
+}
+
+void stroke_path(cairo_t* cr)
+{
+  flatten_dashed_curves(cr);
+  cairo_stroke(cr);
+}
+
 static cairo_extend_t cairo_extend(Pattern::Extend t_extend)
 {
   switch (t_extend)
@@ -721,6 +802,7 @@ void RendererCairo::stroke()
     cairo_new_path(cr);
     return;
   }
+  flatten_dashed_curves(cr);
   if (m_mask == nullptr)
   {
     cairo_stroke(cr);

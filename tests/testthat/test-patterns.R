@@ -129,6 +129,7 @@ test_that("an error in a tiling pattern keeps the page drawing", {
 })
 
 test_that("a tiling pattern error at top level drops the failed drawing", {
+  skip_on_wasm("starts R subprocesses")
   # R cleans up (GEonExit) before the C++ frames of the tile unwind; run in a
   # script so the error reaches top level.
   skip_on_cran()

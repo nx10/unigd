@@ -1,0 +1,55 @@
+# Builds unigd for WebAssembly as r-universe does (rwasm in r-universe's
+# build-wasm image) and runs a smoke test and the tests in webR under Node.
+# Runs on changes to the build, sources or tests, weekly and on demand.
+on:
+  push:
+    branches: [main, master]
+    paths: &wasm-paths
+      - 'configure'
+      - 'R/**'
+      - 'NAMESPACE'
+      - 'src/**'
+      - 'inst/include/**'
+      - 'DESCRIPTION'
+      - 'tests/**'
+      - '.github/wasm/**'
+      - '.github/workflows/wasm.yaml'
+  pull_request:
+    branches: [main, master]
+    paths: *wasm-paths
+  schedule:
+    - cron: '17 4 * * 0'
+  workflow_dispatch:
+
+name: wasm
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    name: webR
+    runs-on: ubuntu-latest
+    container: ghcr.io/r-universe-org/build-wasm:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build source package
+        run: |
+          chmod +x configure cleanup
+          R CMD build --no-build-vignettes --no-manual .
+
+      - name: Build WebAssembly binary
+        # As r-universe: a path to the tarball, the binary (.tgz) goes next to it.
+        run: Rscript -e 'rwasm::build(file.path(".", Sys.glob("unigd_*.tar.gz")))'
+
+      - name: Install webR for Node
+        # The webR release series of the build image, so the R versions match.
+        run: |
+          WEBR_SERIES=$(node -p "require('${WEBR_ROOT:-/opt/webr}/src/package.json').version.split('.').slice(0, 2).join('.')")
+          echo "webR series of the build image: $WEBR_SERIES"
+          npm install --prefix .github/wasm --no-save "webr@$WEBR_SERIES"
+
+      - name: Test in webR
+        run: node .github/wasm/run.mjs . .github/wasm/check.R
