@@ -114,13 +114,17 @@ void set_linetype(cairo_t* cr, const LineInfo& line)
   }
 }
 
-#ifdef __EMSCRIPTEN__
 // Cairo 1.14 (webR's) splits curves of dashed strokes through a cast function
 // pointer of another signature, which traps in WebAssembly (R's own Cairo
 // devices crash on dashed circles there too). Replaces the curves of the
 // current path with line segments within Cairo's tolerance.
-static void flatten_curves(cairo_t* cr)
+static void flatten_dashed_curves(cairo_t* cr)
 {
+#ifdef __EMSCRIPTEN__
+  if (cairo_get_dash_count(cr) == 0)
+  {
+    return;
+  }
   cairo_path_t* path = cairo_copy_path(cr);
   if (path->status != CAIRO_STATUS_SUCCESS)
   {
@@ -176,8 +180,14 @@ static void flatten_curves(cairo_t* cr)
     }
   }
   cairo_path_destroy(path);
-}
 #endif
+}
+
+void stroke_path(cairo_t* cr)
+{
+  flatten_dashed_curves(cr);
+  cairo_stroke(cr);
+}
 
 static cairo_extend_t cairo_extend(Pattern::Extend t_extend)
 {
@@ -786,12 +796,7 @@ void RendererCairo::stroke()
     cairo_new_path(cr);
     return;
   }
-#ifdef __EMSCRIPTEN__
-  if (cairo_get_dash_count(cr) > 0)
-  {
-    flatten_curves(cr);
-  }
-#endif
+  flatten_dashed_curves(cr);
   if (m_mask == nullptr)
   {
     cairo_stroke(cr);

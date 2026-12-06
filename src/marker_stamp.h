@@ -17,6 +17,9 @@ namespace renderers
 // As the Cairo renderer sets a line (defined there).
 void set_linetype(cairo_t* cr, const LineInfo& line);
 
+// Strokes the current path, as cairo_stroke() (defined in the Cairo renderer).
+void stroke_path(cairo_t* cr);
+
 // Draws the circles and rects of scatter plots on an ARGB32 image surface
 // fast: Cairo draws the coverage of each shape once per size, line and
 // subpixel offset, and each marker composites it in its colour as Cairo

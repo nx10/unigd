@@ -240,7 +240,7 @@ const MarkerStamp::Mask* MarkerStamp::mask(const Key& t_key)
                           static_cast<LineInfo::GC_linejoin>(t_key.ljoin),
                           t_key.lmitre};
       set_linetype(c, line);
-      cairo_stroke(c);
+      stroke_path(c);
     }
     else
     {
