@@ -605,6 +605,17 @@ done
 ALL_CPPFLAGS=$(dedup_flags "$ALL_CPPFLAGS")
 ALL_LIBS=$(link_libs "$(dedup_flags "$ALL_LIBS")")
 
+# webR's dynamic linker shares one symbol table (GOT) among all side modules,
+# whatever the dlopen flags, and the first definition of a name wins. unigd
+# links its own cairo, fontconfig, libpng etc., as does grDevices' cairo.so,
+# so the two would bind to each other's copies and crash. Export only the
+# init function and bind everything else locally. Hidden visibility also keeps
+# calls to unigd's own inline functions from going through JS stubs.
+if [ "$WASM" = yes ]; then
+  ALL_CPPFLAGS="$ALL_CPPFLAGS -fvisibility=hidden -fvisibility-inlines-hidden"
+  ALL_LIBS="$ALL_LIBS -sSIDE_MODULE=2 -sEXPORTED_FUNCTIONS=_R_init_unigd -Wl,-Bsymbolic"
+fi
+
 # R puts LDFLAGS before PKG_LIBS on the link line, so its search paths win.
 LDFLAGS_L=""
 for _f in $LDFLAGS; do
