@@ -10,6 +10,11 @@ for (p in c("testthat", "xml2", "jsonlite", "png", "fontquiver", "ggplot2")) {
 }
 untar(Sys.glob("/host/unigd_*.tgz"), exdir = lib, tar = "internal")
 
+# Base R's cairo devices before and after unigd is loaded; unigd_first.R
+# covers the other order.
+source("/host/.github/wasm/base_cairo.R")
+base_cairo()
+
 library(unigd)
 print(ugd_renderers()[, c("id", "mime")])
 stopifnot(all(c("svg", "svgp", "png", "pdf", "json") %in% ugd_renderers()$id))
@@ -33,6 +38,7 @@ for (page in 1:2) {
 ugd_remove(page = 1)
 stopifnot(ugd_state()$hsize == 1)
 dev.off()
+base_cairo()
 
 Sys.setenv(NOT_CRAN = "true")
 testthat::test_dir("/host/tests/testthat", package = "unigd",

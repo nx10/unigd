@@ -53,3 +53,6 @@ jobs:
 
       - name: Test in webR
         run: node .github/wasm/run.mjs . .github/wasm/check.R
+
+      - name: Test base R cairo devices with unigd loaded first
+        run: node .github/wasm/run.mjs . .github/wasm/unigd_first.R
