@@ -47,7 +47,7 @@ known_rows <- function(res) {
 # that got worse than its baseline (a known bug explains only its baseline).
 unexplained_rows <- function(res) {
   untagged <- res$status %in% bad_status & !nzchar(res$known)
-  res[untagged | res$change %in% "regressed", ]
+  res[untagged | res$change %in% c("regressed", "new"), ]
 }
 
 fmt_score <- function(s) ifelse(is.na(s), "", sprintf("%.2f%%", s))
@@ -221,9 +221,10 @@ summary_markdown <- function(res, env) {
            sprintf("| %s | %s | %s | %s | %s |", u$case, u$column, u$status, fmt_score(u$score),
                    gsub("|", "\\|", substr(note, 1, 140), fixed = TRUE)))
   }
-  reg <- res[res$change == "regressed", ]
-  if (nrow(reg)) {
-    m <- c(m, "", sprintf("### Regressions against baseline: %d", nrow(reg)), "",
+  for (ch in c("regressed", "new", "improved")) {
+    reg <- res[res$change == ch, ]
+    if (!nrow(reg)) next
+    m <- c(m, "", sprintf("### %s against baseline: %d", ch, nrow(reg)), "",
            sprintf("- %s / %s p%d: %s %s (baseline %s %s)", reg$case, reg$column, reg$page,
                    reg$status, fmt_score(reg$score), reg$baseline_status,
                    fmt_score(reg$baseline_score)))
@@ -268,6 +269,7 @@ table.summary td { text-align:right; font-variant-numeric: tabular-nums; }
 .badge[class*="s-"] { background: var(--c); }
 td.cell { border-top: 3px solid var(--c, transparent); }
 .ch-regressed { background: var(--diff); } .ch-improved { background: var(--ok); }
+.ch-new { background: var(--minor); }
 .known { color: var(--minor); margin-top: 4px; max-width: 150px; }
 .warn { color: var(--err); margin-top: 4px; max-width: 150px; word-break: break-word; }
 th.case p.warn { max-width: none; }

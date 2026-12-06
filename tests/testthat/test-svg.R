@@ -61,6 +61,7 @@ test_that("web_fonts accept font faces, rules and family names", {
     "@FONT-FACE { font-family: B; src: url(b.woff2); }",
     ".httpgd line,"
   )
+  expect_match(style, "^\\s*@import url[(]\"DATA:text/css,x\"[)];")
   pos <- vapply(rules, function(r) regexpr(r, style, fixed = TRUE), 0L)
   expect_true(all(pos > 0))
   expect_false(is.unsorted(pos))
@@ -251,8 +252,8 @@ test_that("SVG numbers have no trailing zeros, leading zero or sign of zero", {
     expect_match(s, "[\" ]1[.]5[;\"]")
     expect_match(s, "[\" ][.]5[;\"]")
     s <- sub(".*class=\"httpgd\"", "", s)
-    # the random ID suffixes are no numbers
-    s <- gsub("([a-z][0-9]*-)[0-9a-f]+", "\\1", s)
+    # IDs are no numbers
+    s <- gsub("(id=\"|url[(]#|href=\"#)[^\")]*", "\\1", s)
     nums <- unlist(regmatches(s, gregexpr("-?([0-9]+[.]?[0-9]*|[.][0-9]+)", s)))
     expect_false(any(grepl("[.][0-9]*0$|[.]$|^-?0[.]|^-0$", nums)))
   }
@@ -334,11 +335,12 @@ test_that("SVG writes each clip once, and no empty or bare groups", {
   }
 })
 
-test_that("portable SVG IDs differ between renders", {
+test_that("portable SVG IDs end in 12 random hex digits", {
   ids <- replicate(2, {
     x <- xml2::read_xml(ugd_render_inline(plot.new(), as = "svgp"))
     xml2::xml_attr(xml2::xml_find_first(x, ".//d1:clipPath"), "id")
   })
+  expect_match(ids, "^c[0-9]+-[0-9a-f]{12}$")
   expect_false(ids[1] == ids[2])
 })
 
@@ -547,9 +549,9 @@ test_that("UTF-8 characters are preserved", {
   skip_if_not(l10n_info()$`UTF-8`)
   x <- xmlSVG({
     plot.new()
-    text(0.5, 0.5, "µ")
+    text(0.5, 0.5, "\u00b5")
   })
-  expect_equal(xml2::xml_text(xml2::xml_find_first(x, ".//d1:text")), "µ")
+  expect_equal(xml2::xml_text(xml2::xml_find_first(x, ".//d1:text")), "\u00b5")
 })
 
 test_that("text colour and size are written", {

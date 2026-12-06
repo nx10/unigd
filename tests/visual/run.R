@@ -14,8 +14,8 @@
 #                       this process (no crash isolation, easier debugging)
 #   --timeout=SECONDS   per case (default 300)
 #   --update-baseline   write current results as this platform's baseline
-#   --strict            exit non-zero on regressions or improvements against
-#                       the baseline
+#   --strict            exit non-zero on regressions, missing results and
+#                       results the baseline lacks (improvements are reported)
 #   --no-chrome         skip headless Chrome rasterization
 #   --selftest          only run the comparison self-test
 
@@ -161,11 +161,14 @@ print(table(res$column, res$status))
 
 changed <- res[res$change != "", ]
 if (nrow(changed)) {
-  message(sum(changed$change == "regressed"), " regression(s) and ",
+  message(sum(changed$change == "regressed"), " regression(s), ",
+          sum(changed$change == "new"), " new result(s) and ",
           sum(changed$change == "improved"), " improvement(s) against the baseline")
-  if (strict) {
-    print(changed[, c("case", "column", "page", "change", "baseline_status", "status",
-                      "baseline_score", "score")])
+  print(changed[, c("case", "column", "page", "change", "baseline_status", "status",
+                    "baseline_score", "score")])
+  # Improvements do not fail: the toolchain (Chrome, ragg, Ghostscript) is not
+  # pinned and may drift.
+  if (strict && any(changed$change %in% c("regressed", "new"))) {
     message("If the change is intended, refresh the baseline (see tests/visual/README.md).")
     quit(status = 1)
   }

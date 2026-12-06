@@ -1,6 +1,5 @@
 # Font matching, aliases and metrics.
 
-skip_if_not_installed("fontquiver")
 skip_if_not_installed("xml2")
 # Font lookup depends on the fonts installed on the machine; CRAN's Windows
 # machines vary.
@@ -17,6 +16,7 @@ test_that("font sets weight/style", {
 })
 
 test_that("metrics are computed for different weight/style", {
+  skip_if_not_installed("fontquiver")
   x <- xmlSVG(user_fonts = fontquiver::font_families("Bitstream Vera"), {
     plot.new()
     text(1, 1, "text")
@@ -45,6 +45,7 @@ test_that("throw on malformed alias", {
 })
 
 test_that("fonts are aliased", {
+  skip_if_not_installed("fontquiver")
   matched <- match_family("cursive")
   x <- xmlSVG(
     system_fonts = list(sans = matched),
@@ -63,6 +64,7 @@ test_that("fonts are aliased", {
 })
 
 test_that("metrics are computed for different fonts", {
+  skip_if_not_installed("fontquiver")
   aliases <- fontquiver::font_families("Bitstream Vera")
   x <- xmlSVG(user_fonts = aliases, {
     plot.new()
@@ -106,6 +108,7 @@ test_that("font family is the font the metrics come from, with a generic fallbac
 })
 
 test_that("strwidth has fallback for unknown glyphs", {
+  skip_if_not_installed("fontquiver")
   xmlSVG(user_fonts = fontquiver::font_families("Bitstream Vera"), {
     plot.new()
     w <- strwidth("正規分布")

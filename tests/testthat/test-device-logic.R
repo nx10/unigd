@@ -368,7 +368,8 @@ test_that("calls without a wait keep waiting for R", {
   on.exit(close_devices(d))
   on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
   plot.new()
-  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 300)
+  # Longer than the waits of *_wait calls in clients (httpgd's R_WAIT_MS is 1500).
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 2000)
   expect_false(blk$finished)
   expect_true(unigd_test_call_poll_(5000))
   res <- unigd_test_call_finish_()

@@ -1,8 +1,6 @@
 # Groups, compositing operators and transformations (R >= 4.2).
 
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 define_group <- function(src, op = "over", dst = NULL) {
   grDevices:::.defineGroup(src, op, dst)
@@ -299,6 +297,7 @@ test_that("a render keeps its groups while drawing goes on", {
 })
 
 test_that("SVG defines groups and uses them with their transformation", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -351,6 +350,7 @@ test_that("SVG defines groups and uses them with their transformation", {
 })
 
 test_that("SVG falls back to over for operators CSS lacks", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   ns <- c(d1 = "http://www.w3.org/2000/svg")
@@ -375,6 +375,7 @@ test_that("SVG falls back to over for operators CSS lacks", {
 })
 
 test_that("Cairo renderers composite as R's Cairo device", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 300, height = 100, bg = "white")
   on.exit(dev.off())
@@ -424,6 +425,7 @@ test_that("Cairo renderers composite as R's Cairo device", {
 })
 
 test_that("Cairo renderers draw transformed groups", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())
@@ -465,6 +467,7 @@ test_that("TikZ transforms groups through scopes", {
 })
 
 test_that("clear and source clear outside a raster too", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())

@@ -1,8 +1,6 @@
 # Variable fonts: axes of glyph run fonts (R >= 4.6, glyphFont(variations =)).
 
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 # A variable font with a weight axis, or NULL.
 variable_font <- function() {
@@ -107,6 +105,7 @@ test_that("axes given twice keep the last value, and values are finite and in ra
 })
 
 test_that("the weight axis applies to glyph outlines in clipping paths and SVG", {
+  skip_if_not_installed("xml2")
   skip_without_variable_fonts()
   ugd(width = 300, height = 100)
   on.exit(dev.off())
@@ -131,6 +130,7 @@ test_that("the weight axis applies to glyph outlines in clipping paths and SVG",
 })
 
 test_that("the weight axis applies in Cairo output", {
+  skip_if_not_installed("png")
   # Pixel output depends on the fonts installed on the machine; CRAN machines vary.
   skip_on_cran()
   skip_without_variable_fonts()

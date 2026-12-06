@@ -1,8 +1,6 @@
 # Masks (R >= 4.1 graphics engine definitions; luminance masks R >= 4.2).
 
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 set_mask <- function(fun, ref = NULL, type = "alpha") {
   grDevices:::.setMask(if (is.null(fun)) NULL else grDevices:::.mask(fun, type), ref)
@@ -319,6 +317,7 @@ test_that("replays start without a mask and keep the open plot's mask", {
 })
 
 test_that("SVG defines masks with their type and refers to them", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -361,6 +360,7 @@ test_that("SVG defines masks with their type and refers to them", {
 })
 
 test_that("Cairo renderers mask with alpha and luminance", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())

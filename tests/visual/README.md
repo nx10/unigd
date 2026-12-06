@@ -25,9 +25,12 @@ listed at the top of `run.R`.
 
 `baselines/linux.csv` holds the result of every case and column on Linux.
 CI (`.github/workflows/visual.yaml`) runs the suite with `--strict`, which
-fails when a result regressed or improved against the baseline.
+fails when a result regressed, went missing or has no baseline row (a new
+case). Improvements are only reported, since the toolchain (Chrome, ragg,
+Ghostscript) is not pinned; refresh the baseline when you see them.
 
-When a PR changes output on purpose, refresh the baseline in the same PR:
+When a PR changes output on purpose or adds a case, refresh the baseline in
+the same PR:
 
 1. Download the `visual-report` artifact of the failing CI run and check the
    changed cells in `index.html`.
@@ -44,4 +47,4 @@ On Linux, `--update-baseline` writes the file directly.
 
 Add a `vcase()` to `cases.R`: small, deterministic (`set.seed()` if random)
 and focused on one feature. Add `strings` when it draws text, and `known` when
-it exposes a known bug. Then refresh the baseline.
+it exposes a known bug. Then refresh the baseline, or CI fails.

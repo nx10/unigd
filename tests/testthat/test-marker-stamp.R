@@ -1,9 +1,8 @@
-# Markers stamped on PNG output against Cairo drawing them.
-
-skip_if_not_installed("png")
+# Markers stamped on PNG and TIFF output against Cairo drawing them.
 
 skip_stamp <- function() {
   skip_if_not("png" %in% ugd_renderers()$id, "PNG renderer not installed")
+  skip_if_not_installed("png")
 }
 
 # The open plot as PNG pixels (0 to 255), drawn with stamping on or off.
@@ -137,4 +136,20 @@ test_that("stamped markers keep to the clip rectangle", {
   inner[(ceiling(200 * (1 - 0.497 - 0.5021 / 2)) + 1):floor(200 * (1 - 0.497 + 0.5021 / 2)),
         (ceiling(300 * (0.501 - 0.5013 / 2)) + 1):floor(300 * (0.501 + 0.5013 / 2))] <- TRUE
   expect_equal(max(d[!inner]), 0)
+})
+
+test_that("TIFF output is stamped", {
+  skip_if_not("tiff" %in% ugd_renderers()$id, "TIFF renderer not installed")
+  set.seed(5)
+  ugd(width = 100, height = 80)
+  on.exit(ugd_close())
+  par(mar = c(0, 0, 0, 0))
+  plot(rnorm(200), rnorm(200), pch = 21, bg = "gold", axes = FALSE, ann = FALSE)
+  render <- function(on) {
+    old <- unigd:::unigd_test_marker_stamping_(on)
+    on.exit(unigd:::unigd_test_marker_stamping_(old))
+    ugd_render(as = "tiff")
+  }
+  # Same surface as PNG, whose pixels are checked above.
+  expect_false(identical(render(FALSE), render(TRUE)))
 })

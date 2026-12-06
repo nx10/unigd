@@ -1,8 +1,6 @@
 # Clipping paths (R >= 4.1 graphics engine definitions).
 
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 # Clip of a draw call.
 clip_of <- function(doc, dc) Filter(function(c) c$id == dc$clip_id, doc$clips)[[1]]
@@ -225,6 +223,7 @@ test_that("a render keeps its clipping paths while drawing goes on", {
 })
 
 test_that("SVG defines clipping paths with their rule and refers to them", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -261,6 +260,7 @@ test_that("SVG defines clipping paths with their rule and refers to them", {
 })
 
 test_that("Cairo renderers clip to paths as R's Cairo device", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())

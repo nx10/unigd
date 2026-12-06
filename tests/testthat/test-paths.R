@@ -1,8 +1,6 @@
 # Stroking and filling paths: stroke(), fill() and fillStroke() (R >= 4.2).
 
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 outline_types <- function(dc) vapply(dc$path$outlines, function(o) o$type, "")
 
@@ -140,6 +138,7 @@ test_that("paths survive replay at a new size", {
 })
 
 test_that("SVG draws paths as path elements with their rule", {
+  skip_if_not_installed("xml2")
   ugd(width = 300, height = 200)
   on.exit(dev.off())
   grid::grid.newpage()
@@ -165,6 +164,7 @@ test_that("SVG draws paths as path elements with their rule", {
 })
 
 test_that("Cairo renderers fill paths with their rule", {
+  skip_if_not_installed("png")
   skip_if_not("png" %in% ugd_renderers()$id)
   ugd(width = 200, height = 100, bg = "white")
   on.exit(dev.off())

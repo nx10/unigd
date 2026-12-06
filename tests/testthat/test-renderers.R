@@ -1,7 +1,4 @@
-skip_if_not_installed("fontquiver")
 skip_if_not_installed("jsonlite")
-skip_if_not_installed("png")
-skip_if_not_installed("xml2")
 
 render_as <- function(as, code, ...) {
   ugd_render_inline(code, as = as, width = 300, height = 200, ...)
@@ -40,7 +37,7 @@ test_that("Cairo renderers stroke dashed curves", {
     })
     expect_gt(length(out), 0)
   }
-  if ("png" %in% ugd_renderers()$id) {
+  if ("png" %in% ugd_renderers()$id && requireNamespace("png", quietly = TRUE)) {
     px <- png::readPNG(render_as("png", {
       grid::grid.circle(0.5, 0.5, r = 0.4, gp = grid::gpar(col = "red", lwd = 4, lty = "dashed"))
     }))
@@ -53,6 +50,7 @@ test_that("Cairo renderers stroke dashed curves", {
 })
 
 test_that("SVG escapes font family and stays well-formed", {
+  skip_if_not_installed("xml2")
   font <- systemfonts::font_info("sans")$path[1]
   fonts <- list(sans = list(plain = list(alias = "Fo\"o<&>'s", file = font)))
   for (as in c("svg", "svgp")) {
@@ -67,6 +65,7 @@ test_that("SVG escapes font family and stays well-formed", {
 })
 
 test_that("portable SVG background keeps alpha", {
+  skip_if_not_installed("xml2")
   s <- render_as("svgp", plot.new(), bg = "transparent")
   bg <- xml2::xml_find_first(xml2::read_xml(s), "/d1:svg/d1:rect")
   expect_equal(xml2::xml_attr(bg, "fill"), "none")
@@ -77,6 +76,7 @@ test_that("portable SVG background keeps alpha", {
 })
 
 test_that("SVG dash lengths are in points", {
+  skip_if_not_installed("xml2")
   s <- render_as("svgp", {
     plot.new()
     lines(c(0, 1), c(0.5, 0.5), lty = "dashed", lwd = 2)
@@ -206,6 +206,7 @@ test_that("TikZ dash lengths scale with lwd", {
 })
 
 test_that("SVG rasters rotate about their bottom-left corner", {
+  skip_if_not_installed("xml2")
   for (as in c("svg", "svgp")) {
     s <- render_as(as, {
       plot.new()
@@ -232,6 +233,7 @@ test_that("Cairo renderers draw rasters wider than 32767 pixels", {
 })
 
 test_that("glyphs a user font file has are not replaced by a fallback", {
+  skip_if_not_installed("fontquiver")
   fonts <- fontquiver::font_families("Bitstream Vera")
   file <- fonts$sans$plain$ttf
   s <- "\u00E9\u00E8\u00EA\u00F1\u00FC"
@@ -245,6 +247,7 @@ test_that("glyphs a user font file has are not replaced by a fallback", {
 })
 
 test_that("text with fallback glyphs is measured as it is drawn", {
+  skip_if_not_installed("png")
   # Pixel output depends on the fonts installed on the machine; CRAN machines vary.
   skip_on_cran()
   skip_if_not("png" %in% ugd_renderers()$id)
@@ -267,6 +270,7 @@ test_that("text with fallback glyphs is measured as it is drawn", {
 })
 
 test_that("invalid UTF-8 becomes U+FFFD and latin1 text is converted", {
+  skip_if_not_installed("xml2")
   bad <- "caf\xe9 ok"
   Encoding(bad) <- "bytes"
   bad <- rawToChar(charToRaw(bad))  # unmarked, invalid in UTF-8

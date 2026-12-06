@@ -1,7 +1,6 @@
 # Draw stats: counts of what a page draws, kept as R draws (DrawStats in
 # src/draw_data.h), in the "meta" renderer and the C API.
 
-skip_if_not_installed("fontquiver")
 skip_if_not_installed("jsonlite")
 
 stats_of <- function(...) {
@@ -161,6 +160,7 @@ test_that("patterns, masks, groups and clipping paths count their content once",
 })
 
 test_that("glyph runs count their glyphs and outline points", {
+  skip_if_not_installed("fontquiver")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
   grid::grid.newpage()
