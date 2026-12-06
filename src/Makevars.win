@@ -40,10 +40,11 @@ ifeq ($(UNIGD_NO_CAIRO),)
   endif
 endif
 
-# Optional: FreeType, for glyph runs in Cairo (cairo-ft)
+# Optional: FreeType, for glyph runs in Cairo. cairo-ft.pc exists if Cairo
+# has its FreeType backend, and brings that backend's headers.
 ifeq ($(UNIGD_NO_FREETYPE),)
-  ifeq ($(call unigd_pc_has,freetype2),yes)
-    UNIGD_MODULES := $(UNIGD_MODULES) freetype2
+  ifeq ($(call unigd_pc_has,cairo-ft freetype2),yes)
+    UNIGD_MODULES := $(UNIGD_MODULES) cairo-ft freetype2
   else
     UNIGD_NO_FREETYPE := 1
   endif

@@ -113,7 +113,8 @@ struct GlyphFaceCache
   std::shared_ptr<const renderers::GlyphFace> face;
   std::shared_ptr<FontSettings2> settings;  // for systemfonts
   bool found{false};                        // systemfonts can load it
-  // Null for bitmap glyphs, which have an image per size and colour.
+  // Null for bitmap glyphs, which have an image per size (and per colour if
+  // grey).
   std::unordered_map<uint32_t, std::shared_ptr<const renderers::GlyphOutline>> outlines;
   std::map<std::tuple<uint32_t, double, int>,
            std::shared_ptr<const renderers::GlyphOutline>>

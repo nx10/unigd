@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 
+#include <cpp11/doubles.hpp>
 #include <cpp11/function.hpp>
 #include <cpp11/integers.hpp>
 #include <cpp11/list.hpp>
@@ -15,6 +16,7 @@
 #include <unigd_api.h>
 
 #include "r_thread.h"
+#include "renderer_cairo.h"
 #include "unigd_dev.h"
 
 namespace
@@ -613,4 +615,27 @@ struct chain_task
     cpp11::stop("No such device");
   }
   return gdd->dev->setPattern(pattern, gdd->dev);
+}
+
+// The box Cairo bounds a glyph run of size 10 by: one glyph at (100, 200)
+// with an unknown (null), empty, or one point outline.
+[[cpp11::register]] cpp11::doubles unigd_test_glyph_run_box_(std::string outline)
+{
+#ifdef UNIGD_NO_CAIRO
+  return cpp11::writable::doubles();
+#else
+  unigd::renderers::GlyphOutline o;
+  if (outline == "point")
+  {
+    o.ops = {unigd::renderers::GlyphOutline::MOVE};
+    o.points = {{0.3, 0.4}};
+    o.radius = 0.5;
+  }
+  unigd::renderers::GlyphRun run;
+  run.size = 10;
+  run.glyphs.push_back({1, {100, 200}, outline == "null" ? nullptr : &o});
+  double b[4];
+  unigd::renderers::glyph_run_box(run, b);
+  return cpp11::writable::doubles({b[0], b[1], b[2], b[3]});
+#endif
 }

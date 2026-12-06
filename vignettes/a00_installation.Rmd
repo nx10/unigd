@@ -36,7 +36,7 @@ from source, unigd needs these system libraries:
 | `zlib` | yes | |
 | `cairo` | no | PNG, PDF, PS and EPS renderers |
 | `libtiff` | no | TIFF renderer (needs `cairo`) |
-| `freetype2` | no | Glyph runs drawn from their font files in the `cairo` renderers (needs `cairo`; without it they draw the glyph outlines) |
+| `freetype2` | no | Glyph runs drawn from their font files in the `cairo` renderers (needs `cairo` with its FreeType backend; without it they draw the glyph outlines) |
 
 The SVG, JSON, TikZ and other renderers are always available. Use
 `ugd_renderers()` to list the renderers of an installed build.

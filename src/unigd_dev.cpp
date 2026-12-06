@@ -1980,22 +1980,26 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
   GlyphFaceCache cache;
   cache.face = face;
   cache.settings = std::make_shared<FontSettings2>();
-  std::strncpy(cache.settings->file, file, PATH_MAX);
-  cache.settings->file[PATH_MAX] = '\0';
   cache.settings->index = static_cast<unsigned int>(std::max(index, 0));
-  // Whether systemfonts can load the font, without its warning per glyph. R's
-  // Cairo device warns too, then draws with the family, which does not have
-  // these glyph IDs: nothing is drawn instead.
+  if (std::strlen(file) > PATH_MAX)
+  {
+    cpp11::warning("Font file path too long: %s", file);
+    return m_glyph_faces.emplace(key, std::move(cache)).first->second;
+  }
+  std::strcpy(cache.settings->file, file);
+  // Whether systemfonts can load the font (not a glyph: a bitmap font can
+  // lack one for glyph 0), without its warning per glyph. R's Cairo device
+  // warns too, then draws with the family, which does not have these glyph
+  // IDs: nothing is drawn instead.
   // systemfonts calls can jump out (an R error, or a warning with warn = 2).
-  int error = 0;
+  int loaded = 0;
   cpp11::unwind_protect(
       [&]
       {
-        double ascent = 0, descent = 0, width = 0;
-        error = systemfonts::ver2::glyph_metrics(0, *cache.settings, 12, 72, &ascent,
-                                                 &descent, &width);
+        char name[256];
+        loaded = systemfonts::ver2::get_font_family(*cache.settings, name, sizeof(name));
       });
-  cache.found = error == 0;
+  cache.found = loaded != 0;
   if (!cache.found)
   {
     cpp11::warning("Font file not found or not readable: %s", file);
@@ -2057,13 +2061,18 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
       return o;
     }
   }
-  // A bitmap glyph: an image for this size and colour.
-  const auto key = std::make_tuple(t_id, t_size, t_col);
-  const auto b = t_face.bitmaps.find(key);
+  // A bitmap glyph: an image for this size, and colour unless it has its own
+  // (cached with colour 0, which is transparent and not drawn).
+  auto b = t_face.bitmaps.find(std::make_tuple(t_id, t_size, 0));
+  if (b == t_face.bitmaps.end())
+  {
+    b = t_face.bitmaps.find(std::make_tuple(t_id, t_size, t_col));
+  }
   if (b != t_face.bitmaps.end())
   {
     return b->second;
   }
+  auto key = std::make_tuple(t_id, t_size, t_col);
   ++m_glyph_outlines;
   std::shared_ptr<renderers::GlyphOutline> o;
   if (!glyph_images())
@@ -2100,6 +2109,16 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
       }
       o->wh = {w, h};
       m_glyph_image_bytes += o->raster.size() * sizeof(unsigned int);
+      // Grey bitmaps are drawn in t_col: any other colour is the glyph's own.
+      for (const unsigned int c : o->raster)
+      {
+        if (R_ALPHA(c) != 0 &&
+            (c & 0xFFFFFFu) != (static_cast<unsigned int>(t_col) & 0xFFFFFFu))
+        {
+          std::get<2>(key) = 0;
+          break;
+        }
+      }
       // size: height and width, offset: from the origin to the top and left
       // edges (bigpts, y up).
       o->box = {REAL(offset)[1], -REAL(offset)[0], REAL(size)[1], REAL(size)[0]};

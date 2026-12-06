@@ -131,3 +131,7 @@ unigd_test_stroke_ <- function(devnum, path) {
 unigd_test_set_pattern_ <- function(devnum, pattern) {
   .Call(`_unigd_unigd_test_set_pattern_`, devnum, pattern)
 }
+
+unigd_test_glyph_run_box_ <- function(outline) {
+  .Call(`_unigd_unigd_test_glyph_run_box_`, outline)
+}

@@ -312,6 +312,72 @@ test_that("a font that can not be loaded warns and draws nothing", {
   }
 })
 
+test_that("a font path too long for systemfonts warns and draws nothing", {
+  skip_if_not_installed("jsonlite")
+  ugd(width = 300, height = 100)
+  on.exit(dev.off())
+  grid::grid.newpage()
+  # R passes up to 500 bytes; PATH_MAX is 260 on Windows
+  long <- file.path(tempdir(), paste0(strrep("a", 380), ".ttf"))
+  info <- grDevices::glyphInfo(
+    1L, 0, 0, 1L, 12,
+    grDevices::glyphFontList(grDevices::glyphFont(long, 0L, "sans", 400, "normal",
+                                                  PSname = "a")),
+    grDevices::glyphWidth(10), grDevices::glyphHeight(12)
+  )
+  expect_warning(grid::grid.glyph(info),
+                 if (.Platform$OS.type == "windows") "too long" else "not found")
+  dc <- json_doc()$draw_calls
+  expect_equal(dc[[1]]$font$file, long)
+  expect_false(grepl("<path", ugd_render(as = "svg"), fixed = TRUE))
+})
+
+test_that("Cairo bounds glyphs with unknown or empty outlines by twice their size", {
+  box <- unigd_test_glyph_run_box_("point")
+  skip_if(length(box) == 0, "no Cairo")
+  expect_equal(box, c(95, 195, 105, 205))
+  # empty outlines (e.g. COLRv1 base glyphs) can still be drawn by FreeType
+  expect_equal(unigd_test_glyph_run_box_("empty"), c(80, 180, 120, 220))
+  expect_equal(unigd_test_glyph_run_box_("null"), c(80, 180, 120, 220))
+})
+
+test_that("Cairo does not hold font files open or keep stale or failed fonts", {
+  skip_if_not_installed("fontquiver")
+  skip_if_not(has_png())
+  file <- tempfile(fileext = ".ttf")
+  on.exit(unlink(file), add = TRUE)
+  sans <- glyph_font_file()
+  mono <- fontquiver::font("Liberation", "Mono", "Regular")$ttf
+  # the glyphs of "WWW" in Liberation Sans, from `file`
+  run <- glyph_run("WWW", size = 40)
+  info <- grDevices::glyphInfo(
+    run$glyphs$id, run$glyphs$x, run$glyphs$y, 1L, 40,
+    grDevices::glyphFontList(grDevices::glyphFont(file, 0L, "Liberation Sans", 400,
+                                                  "normal")),
+    run$width, run$height
+  )
+  draw <- function() {
+    ugd(width = 300, height = 100)
+    grid::grid.newpage()
+    suppressWarnings(grid::grid.glyph(info, x = 0.1, y = 0.3, hjust = 0, vjust = 0))
+    i <- ink()
+    dev.off()
+    i
+  }
+  # not there yet: nothing drawn, and the failure is not remembered
+  expect_equal(draw()$n, 0)
+  file.copy(sans, file)
+  i_sans <- draw()
+  expect_gt(i_sans$n, 100)
+  # not held open (Windows can not remove open files)
+  expect_true(file.remove(file))
+  # a new font at the same path is drawn from the new file
+  file.copy(mono, file)
+  i_mono <- draw()
+  expect_gt(i_mono$n, 100)
+  expect_false(isTRUE(all.equal(i_sans, i_mono)))
+})
+
 test_that("plots without glyphs write no glyph output", {
   skip_if_not_installed("jsonlite")
   ugd(width = 300, height = 200)

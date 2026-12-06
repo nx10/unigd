@@ -19,9 +19,13 @@
 #if !defined(UNIGD_NO_FREETYPE) && CAIRO_HAS_FT_FONT
 #define UNIGD_CAIRO_FT
 #include <cairo-ft.h>
+#include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
+#include <tuple>
 #include <utility>
 #endif
 
@@ -249,15 +253,16 @@ static cairo_surface_t* luminance_to_alpha(cairo_surface_t* t_argb)
 }
 
 // A box (x0, y0, x1, y1) that holds what the glyphs of t_run draw, each
-// within a circle about its origin: twice the size if its outline is unknown,
-// and with room for Cairo's own scaling of bitmap glyphs.
-static void glyph_run_box(const GlyphRun& t_run, double* t_box)
+// within a circle about its origin: twice the size if its outline is unknown
+// or empty (FreeType can still draw it, e.g. COLRv1), and with room for
+// Cairo's own scaling of bitmap glyphs.
+void glyph_run_box(const GlyphRun& t_run, double* t_box)
 {
   double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
   for (const auto& g : t_run.glyphs)
   {
     double r = 2 * t_run.size;
-    if (g.outline != nullptr)
+    if (g.outline != nullptr && (!g.outline->ops.empty() || !g.outline->raster.empty()))
     {
       const auto& box = g.outline->box;
       r = g.outline->raster.empty()
@@ -995,40 +1000,64 @@ void RendererCairo::visit(const Text* t_text)
 }
 
 #ifdef UNIGD_CAIRO_FT
-// The Cairo font face of a font file, made once per file and index and kept
-// with its FreeType face for the session: no destroy callback points into
-// this library, which can be unloaded while Cairo still caches faces. Null if
-// FreeType can not load it.
+// The Cairo font face of a font file, kept with its FreeType face for the
+// session: no destroy callback points into this library, which can be
+// unloaded while Cairo still caches faces. The file is read into memory, so
+// it is not held open, and a file that changes (time or size) is read again.
+// Null if FreeType can not load it (tried again next time).
 static cairo_font_face_t* ft_font_face(const GlyphFace& t_face)
 {
   static std::mutex mutex;
   static FT_Library library = nullptr;
-  static bool no_library = false;
-  static std::map<std::pair<std::string, int>, cairo_font_face_t*> faces;
+  // By file, time and size: the file's bytes, which its faces use.
+  using file_key = std::tuple<std::string, long long, long long>;
+  static std::map<file_key, std::unique_ptr<std::string>> files;
+  static std::map<std::pair<file_key, int>, cairo_font_face_t*> faces;
 
+  struct stat st;
+  if (t_face.index < 0 || stat(t_face.file.c_str(), &st) != 0)
+  {
+    return nullptr;
+  }
+  const file_key fkey{t_face.file, static_cast<long long>(st.st_mtime),
+                      static_cast<long long>(st.st_size)};
+  const auto key = std::make_pair(fkey, t_face.index);
   const std::lock_guard<std::mutex> lock(mutex);
-  const auto key = std::make_pair(t_face.file, t_face.index);
   const auto it = faces.find(key);
   if (it != faces.end())
   {
     return it->second;
   }
-  if (library == nullptr && !no_library)
+  if (library == nullptr && FT_Init_FreeType(&library) != 0)
   {
-    no_library = FT_Init_FreeType(&library) != 0;
+    library = nullptr;
+    return nullptr;
   }
-  cairo_font_face_t* font_face = nullptr;
-  FT_Face face = nullptr;
-  if (!no_library && t_face.index >= 0 &&
-      FT_New_Face(library, t_face.file.c_str(), t_face.index, &face) == 0)
+  auto& data = files[fkey];
+  if (!data)
   {
-    font_face = cairo_ft_font_face_create_for_ft_face(face, 0);
-    if (cairo_font_face_status(font_face) != CAIRO_STATUS_SUCCESS)
+    std::ifstream in(t_face.file, std::ios::binary);
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    if (!in || buf.str().empty())
     {
-      cairo_font_face_destroy(font_face);
-      FT_Done_Face(face);
-      font_face = nullptr;
+      files.erase(fkey);
+      return nullptr;
     }
+    data = std::make_unique<std::string>(buf.str());
+  }
+  FT_Face face = nullptr;
+  if (FT_New_Memory_Face(library, reinterpret_cast<const FT_Byte*>(data->data()),
+                         static_cast<FT_Long>(data->size()), t_face.index, &face) != 0)
+  {
+    return nullptr;
+  }
+  cairo_font_face_t* font_face = cairo_ft_font_face_create_for_ft_face(face, 0);
+  if (cairo_font_face_status(font_face) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_font_face_destroy(font_face);
+    FT_Done_Face(face);
+    return nullptr;
   }
   faces.emplace(key, font_face);
   return font_face;

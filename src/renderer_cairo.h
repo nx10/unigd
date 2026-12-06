@@ -16,6 +16,9 @@ namespace unigd
 {
 namespace renderers
 {
+// A box (x0, y0, x1, y1) that holds what Cairo draws of a glyph run.
+void glyph_run_box(const GlyphRun& t_run, double* t_box);
+
 class RendererCairo : public draw_call_visitor
 {
  public:

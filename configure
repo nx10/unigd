@@ -287,9 +287,16 @@ try_link() {
   esac
   tried_cflags=${OVR_CFLAGS:-$2}
   tried_libs=${OVR_LIBS:-$3}
+  # With the flags of the libraries it needs (cairo-ft.h for FreeType).
+  _need_cflags=""
+  _need_libs=""
+  for _n in $(getv "lib_$1_needs"); do
+    _need_cflags="$_need_cflags $(getv "cflags_$_n")"
+    _need_libs="$_need_libs $(getv "libs_$_n")"
+  done
   log ""
-  log "+ $_cc $tried_cflags $CPPFLAGS $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $tried_libs"
-  $_cc $tried_cflags $CPPFLAGS $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $tried_libs >> "$LOGFILE" 2>&1
+  log "+ $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $tried_libs $_need_libs"
+  $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $tried_libs $_need_libs >> "$LOGFILE" 2>&1
 }
 
 # try_fallbacks <id> <cflags> <ldprefix> <source label>
@@ -518,6 +525,8 @@ for id in $UNIGD_LIBS; do
       detail=$found_src
       ALL_CPPFLAGS="$ALL_CPPFLAGS $found_cflags"
       ALL_LIBS="$found_libs $ALL_LIBS"
+      eval "cflags_${id}=\$found_cflags"
+      eval "libs_${id}=\$found_libs"
     else
       status=no
       detail=${found_src:-not found}
