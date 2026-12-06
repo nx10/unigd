@@ -18,9 +18,9 @@ the struct, marked with the API revision that added them. The struct of an
 older unigd ends before them, so check `unigd_api_v1_revision(api)` from
 `unigd_api.h` before using them (it reads the version from `info()`, which
 every unigd has), and fall back to the older functions otherwise. Revision 1
-(unigd >= 0.2.0.9002) adds the `_wait` functions, revision 2 (unigd >=
-0.2.0.9005) `device_plot_stats`. All functions are thread-safe, so
-clients can call into `unigd` from background threads.
+adds the `_wait` functions, revision 2 `device_plot_stats`; unigd 1.0.0 has
+both. All functions are thread-safe, so clients can call into `unigd` from
+background threads.
 
 The examples in this document use C++ for brevity, but the API itself is plain C.
 
@@ -215,6 +215,8 @@ struct unigd_find_results {
 };
 ```
 
+`ids` is valid until the corresponding `UNIGD_FIND_HANDLE` is destroyed.
+
 #### `unigd_plot_stats`
 
 API revision 2. Counts of what a stored plot draws, see
@@ -403,9 +405,11 @@ renderer is unknown, rendering fails, or the device is closing.
 status: `UNIGD_CALL_OK`, `UNIGD_CALL_FAILED` (unknown or missing plot, unknown
 renderer, rendering failed, device closing), or `UNIGD_CALL_BUSY` when a
 re-render at the requested size needed R's main thread and R could not run it
-within `wait_ms`. A busy render still returns a handle with the stored plot at
-its stored size (`NULL` if there is none), so a viewer can show
-something. `device_plots_remove_wait` and `device_plots_clear_wait` return the
+within `wait_ms`. A busy render with `wait_ms > 0` still returns a handle with
+the plot at its stored size, so a viewer can show something; with
+`wait_ms = 0`, or when the device is closing, it returns `NULL`. If there is no
+complete stored plot to fall back to, it returns `NULL` with
+`UNIGD_CALL_FAILED`. `device_plots_remove_wait` and `device_plots_clear_wait` return the
 same statuses. See [Thread safety](#thread-safety).
 
 The buffer holds the renderer's output format. For the `"json"` renderer,
@@ -479,87 +483,27 @@ api->log("Something happened");
 
 Safe to call from any thread.
 
-## Memory management
-
-Every function that returns a handle allocates memory that must be freed by the
-corresponding destroy function. Failing to do so will leak memory.
-
-| Allocator                | Deallocator                |
-|--------------------------|----------------------------|
-| `device_attach`          | `device_destroy`           |
-| `device_render_create`   | `device_render_destroy`    |
-| `device_plots_find`      | `device_plots_find_destroy`|
-| `renderers`              | `renderers_destroy`        |
-| `renderers_find`         | `renderers_find_destroy`   |
-
-The `unigd_render_access` buffer is owned by its `UNIGD_RENDER_HANDLE`. Copy
-the data out if you need it after calling `device_render_destroy`.
-
-Similarly, the `unigd_find_results.ids` array is owned by its
-`UNIGD_FIND_HANDLE` and becomes invalid after `device_plots_find_destroy`.
-
 ## Thread safety
 
-`device_attach` and `device_get` read R's device list and must be called from
-R's main thread. All other API functions are safe to call from any thread and
-never throw C++ exceptions or raise R errors, also when called on R's main
-thread: failures are reported through return values (`NULL` or `false`). An R
-error or C++ exception inside unigd is printed to the R console instead.
-Internally, `unigd` uses a shared mutex to synchronize access to the plot store.
+`device_attach` and `device_get` must be called on R's main thread. All other
+functions can be called from any thread. They never throw or raise R errors:
+failures return `NULL` or `false`, and errors are printed to the R console.
 
-Rendering at a new size, removing and clearing plots need R's main thread. The
-calling thread waits until R processes the request (when R is idle or
-processes events). R may not process events for a long time, for example
-during a long computation or in an event loop that runs no input handlers
-(such as Rserve's). `device_render_create`, `device_plots_remove` and
-`device_plots_clear` then keep waiting. Their `_wait` variants (API revision 1)
-wait at most `wait_ms` for R to start the request; a request that R has
-started always runs to completion, however long it takes. If R could not run
-it in time, they report `UNIGD_CALL_BUSY`: a render returns the stored plot at
-its stored size, a remove or clear does nothing, and the queued request is
-skipped when R gets to it. The client then receives a `state_change` with a new
-`upid` once R runs tasks again (after the current top-level call, or when R
-next processes events). Under Rserve, which processes events only while it
-evaluates code, this can be as late as the next drawing. A `wait_ms` of 0 queues
-nothing: it reports `UNIGD_CALL_BUSY` right away if R would be needed, and no
-`state_change` follows, so clients can try without waiting.
+Rendering at a new size, removing and clearing need R's main thread, so these
+calls wait until R processes events, which can take long during a computation
+or under Rserve. The `_wait` variants (revision 1) give up after `wait_ms` and
+return `UNIGD_CALL_BUSY` (see [Rendering plots](#rendering-plots) for what a
+busy render returns). The client gets a `state_change` with a new `upid` once
+R runs tasks again. With `wait_ms = 0` nothing is queued and no
+`state_change` follows.
 
-A replay at a new size builds a new plot that replaces the stored one when it
-is complete. Renders from the plot store never wait for it: they render the
-last complete plot. In the `_wait` variants, `wait_ms` bounds the wait for R
-to start the request; a replay that R has started and the render itself come
-on top. If the replayed plotting code fails with an R error, the plot keeps
-what was drawn until then (as with R's own devices, R gets a warning); a plot
-with nothing to replay (for example with the display list inhibited) is
-rendered at its stored size (finding that out takes a trip to R's main
-thread). An interrupt during a replay keeps what was drawn, the render
-fails, the next request replays the plot again (unless drawing continued on
-it), and R raises the interrupt
-at its next check. Replaying, removing or clearing from R code that
-a replay runs (for example `ugd_render()` at a new size inside plotting code)
-is an error.
+A render at a new size while R is drawing the plot returns it at its current
+size, followed by a `state_change` when the drawing is done.
 
-Once the device starts closing (before the client's `close` callback runs)
-these calls return `NULL` or `false` immediately, calls that are already
-waiting are released with the same result, and requests still queued for R's
-main thread are skipped when they run. A `close` callback may therefore join
-threads that are inside API calls.
-
-Requests that arrive while R is replaying, removing or clearing plots are
-queued again shortly instead of running nested. A remove or clear that arrives
-while R is drawing waits until the drawing has finished, and a render returns
-the stored plot at its current size, as replaying in the middle of drawing
-code would break it; the client then receives a `state_change` once R has
-finished, so it can ask again. Calls that are still deferred 10 seconds after
-the first deferral (when the wait is over for the `_wait` variants) give up. `state_change` is not called during replays or while an R error or interrupt unwinds (it follows when R next processes events), and
-clients may call the API from it on R's main thread.
-
-`device_destroy` may be called from any thread. If the handle holds the last
-reference to the device, the device is released on R's main thread.
-
-The `state_change` callback is invoked from R's main thread (during graphics
-engine operations). If your callback needs to communicate with background
-threads, use appropriate synchronization.
+Once the device starts closing, all calls return `NULL` or `false` at once,
+including calls already waiting, so a `close` callback may join threads that
+are inside API calls. `device_destroy` may be called from any thread.
+`state_change` runs on R's main thread.
 
 ## API reference
 
@@ -593,16 +537,17 @@ threads, use appropriate synchronization.
 | `device_plots_find_destroy` | `void (UNIGD_FIND_HANDLE)` | Free find results |
 | `device_plots_remove` | `bool (UNIGD_HANDLE, UNIGD_PLOT_ID)` | Remove a plot |
 | `device_plots_clear` | `bool (UNIGD_HANDLE)` | Clear all plots |
-| `device_plots_remove_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, UNIGD_PLOT_ID, uint32_t wait_ms)` | Remove a plot, waiting at most `wait_ms` for R to start (unigd >= 0.2.0.9002) |
-| `device_plots_clear_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, uint32_t wait_ms)` | Clear all plots, waiting at most `wait_ms` for R to start (unigd >= 0.2.0.9002) |
+| `device_plots_remove_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, UNIGD_PLOT_ID, uint32_t wait_ms)` | Remove a plot, waiting at most `wait_ms` for R to start (revision 1) |
+| `device_plots_clear_wait` | `UNIGD_CALL_STATUS (UNIGD_HANDLE, uint32_t wait_ms)` | Clear all plots, waiting at most `wait_ms` for R to start (revision 1) |
 
 ### Rendering
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `device_render_create` | `UNIGD_RENDER_HANDLE (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *)` | Render a plot |
-| `device_render_create_wait` | `UNIGD_RENDER_HANDLE (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *, uint32_t wait_ms, UNIGD_CALL_STATUS *)` | Render a plot, waiting at most `wait_ms` for R to start a re-render (unigd >= 0.2.0.9002) |
+| `device_render_create_wait` | `UNIGD_RENDER_HANDLE (UNIGD_HANDLE, UNIGD_RENDERER_ID, UNIGD_PLOT_ID, unigd_render_args, unigd_render_access *, uint32_t wait_ms, UNIGD_CALL_STATUS *)` | Render a plot, waiting at most `wait_ms` for R to start a re-render (revision 1) |
 | `device_render_destroy` | `void (UNIGD_RENDER_HANDLE)` | Free render data |
+| `device_plot_stats` | `bool (UNIGD_HANDLE, UNIGD_PLOT_ID, unigd_plot_stats *)` | Counts of what a stored plot draws (revision 2) |
 
 ### Renderers
 

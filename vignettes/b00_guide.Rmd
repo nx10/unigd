@@ -195,219 +195,86 @@ to capture its ID.
 - `"strings"`: All text elements inside a plot, one per line. Useful for
   searching through plots. Glyph runs are not listed: their glyph IDs do not
   say which characters they show.
-- `"meta"`: Plot metadata in JSON format. Includes complexity (number of draw
-  calls and clipping planes) and a `"stats"` object that counts what the plot
-  draws: `markers` (circles), `rects`, `segments` (lines), `paths`
-  (polylines, polygons, paths, stroked and filled paths) and their
-  `vertices`, `texts` and their `text_bytes` (UTF-8), `glyph_runs`, their
-  `glyphs` and `glyph_points` (points of the glyph outlines), `rasters` and
-  their `raster_pixels` (also bitmap glyphs), and `group_uses`. The content
-  of patterns, masks, groups, clipping paths and stroked and filled paths is
-  counted once per stream; nested reuse and repeated clip paths may count
-  more than once (the counts are an estimate for choosing a format).
-  Guaranteed O(1) render time regardless of plot complexity: the counts are
-  kept as R draws.
-- `"json"`: All information `unigd` has about a plot, in JSON format. Colors
-  are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise (fully transparent
-  colors end in `00`), as understood by R and CSS. Numbers that are not finite
-  are written as `null`. Fill patterns, clipping paths, masks, groups,
-  stroked and filled paths and glyph runs are described below.
+- `"meta"`: Plot metadata in JSON format: the size, the number of clips and
+  draw calls, and a `"stats"` object that counts what the plot draws
+  (markers, rectangles, segments, paths and their vertices, texts, glyph
+  runs, rasters and group uses). The counts are kept as R draws, so this
+  renderer takes the same time for any plot. They are an estimate: nested
+  content may count more than once.
+- `"json"`: All information `unigd` has about a plot, in JSON format (see
+  [JSON output](#json-output)).
 
-### Gradients and patterns
+### Graphics engine features
 
-Shapes can be filled with linear and radial gradients and with tiling
-patterns (`grid::linearGradient()`, `grid::radialGradient()` and
-`grid::pattern()`, R >= 4.1), as in R's Cairo-based devices. The SVG and Cairo
-renderers (PNG, TIFF, PDF, PS, EPS) draw them with every extend mode (`"pad"`,
-`"repeat"`, `"reflect"` and `"none"`). In SVG, which can not extend the edge
-pixels of a tile, a tiling pattern with `extend = "pad"` is drawn once, like
-`"none"`. A radial gradient whose start circle has a radius (`r1 > 0`) is
-written with the SVG 2 attribute `fr`, so it needs an SVG 2 viewer (current
-browsers and librsvg); older viewers start it at a point. How a radial
-gradient whose start circle lies outside its end circle looks depends on the
-viewer. TikZ has no equivalent: it fills a shape with a gradient in the mean
-color of the gradient's stops and leaves a shape with a tiling pattern
-unfilled.
+unigd draws the newer features of R's graphics engine as R's Cairo-based
+devices do. How each renderer draws them:
 
-In `"json"` output, a fill that uses a pattern has a `"pattern"` field next to
-its `"fill"`: the index of the pattern in the page's `"patterns"` array, which
-is only written when the page uses patterns. Each pattern has its `"id"` (that
-index), a `"type"` and an `"extend"`:
+| Feature | Cairo (PNG, TIFF, PDF, PS, EPS) | SVG | TikZ |
+|---|---|---|---|
+| Gradients, tiling patterns | yes | yes; `pad` tiling is drawn once | gradients in the mean colour; no tiling |
+| Clipping paths | yes | yes | yes |
+| Masks (alpha, luminance) | yes; luminance in pixels | yes | no |
+| Groups, operators | all | blend modes; other operators fall back | all operators fall back |
+| Stroked and filled paths | yes | yes | yes |
+| Glyph runs, variable fonts | yes, from the font file | outlines | outlines |
 
-- `"linear_gradient"`: from (`x1`, `y1`) to (`x2`, `y2`), with `"stops"`, each
-  an `offset` and a `col`.
-- `"radial_gradient"`: from the circle of radius `r1` at (`cx1`, `cy1`) to the
-  circle of radius `r2` at (`cx2`, `cy2`), with `"stops"`.
-- `"tiling"`: the tile at `x`, `y` (top left corner) with size `w`, `h`, and
-  what R drew for it, like a page: `"clips"`, `"draw_calls"` and, if those use
-  them, its own `"patterns"`, `"masks"` and `"groups"`, all in page
-  coordinates.
+- Gradients and patterns: `grid::linearGradient()`, `grid::radialGradient()`
+  and `grid::pattern()`. A radial gradient with a start radius uses the SVG 2
+  attribute `fr`, which older SVG viewers ignore.
+- Clipping paths: `grid::viewport(clip = <grob>)`. Text does not add to a
+  clipping path yet.
+- Masks: `grid::viewport(mask = <grob>)`. SVG alpha masks need a viewer that
+  supports `mask-type`, as current browsers and librsvg do.
+- Groups: `grid::grid.group()`, `grid::grid.define()` and `grid::grid.use()`.
+  Operators a renderer lacks fall back as in 'svglite' (the source drawn over
+  the destination, with special cases for `"clear"`, `"source"`, `"dest"` and
+  `"dest.over"`), which is exact for a source of one shape. TikZ has no blend
+  modes, so they fall back too.
+- Stroked and filled paths: `grid::grid.stroke()`, `grid::grid.fill()` and
+  `grid::grid.fillStroke()`. Text does not add to the path yet.
+- Glyph runs: `grid::grid.glyph()`; variable fonts need R >= 4.6. Without
+  FreeType, the Cairo renderers draw the glyph outlines. In SVG, a glyph takes
+  hundreds of bytes, a character of text a few.
 
-### Clipping paths
+### JSON output
 
-Drawing can be clipped to any shape (`grid::viewport(clip = <grob>)`, with
-`grid::as.path()` for the fill rule, R >= 4.1), as in R's Cairo-based
-devices: the shapes the clipping path draws are its outlines, combined into
-one path and filled with its rule (`"winding"` or `"evenodd"`). Rectangles,
-circles, polygons, paths, polylines (filled as if closed) and the outlines of
-glyph runs add to it, lines and rasters do not. Unlike in R's Cairo-based
-devices, text does not add to a clipping path yet. A clipping path replaces the clip rectangle of a
-viewport, and a clip rectangle replaces the clipping path, so a viewport with
-`clip = "on"` inside one with a clipping path is clipped to its rectangle only.
-The SVG renderers write a `<clipPath>` with a `clip-rule`, the Cairo renderers
-(PNG, TIFF, PDF, PS, EPS) clip as R's Cairo device, and TikZ uses `\clip`.
+The `"json"` renderer writes a page as an object with its `"id"`, size (`"w"`,
+`"h"`), `"scale"`, background `"fill"`, `"clips"` and `"draw_calls"`, and,
+only if the page uses them, `"patterns"`, `"masks"` and `"groups"`. Colours
+are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise. Numbers that are not
+finite are `null`.
 
-In `"json"` output, each entry of `"clips"` has its `"id"` and a rectangle
-(`x`, `y`, `w`, `h`), which draw calls refer to by their `"clip_id"`. A clip
-to a clipping path also has a `"path"` field, with the fill `"rule"`
-(`"winding"` or `"evenodd"`) and its `"outlines"`, each a `"type"` with its
-geometry: `"circle"` (`x`, `y`, `r`), `"polygon"` or `"polyline"` (`points`,
-filled as if closed). A rectangle is a polygon with its corners in the order R
-drew them and each subpath of a path is a polygon, so the direction of each
-outline, which matters for the winding rule, is kept. The rectangle of such a clip is the page (or tile), so readers
-that do not know clipping paths draw it unclipped. A path that R sets again
-(for example when a viewport is revisited) is the same clip, so its outlines
-are written once.
+- Each clip has an `"id"` and a rectangle (`x`, `y`, `w`, `h`). Draw calls
+  refer to it by their `"clip_id"`. A clip to a clipping path also has a
+  `"path"`: the fill `"rule"` (`"winding"` or `"evenodd"`) and its
+  `"outlines"`, each a `"circle"` (`x`, `y`, `r`) or a `"polygon"` or
+  `"polyline"` (`points`), in the direction R drew them. Its rectangle is the
+  page, so readers that do not know clipping paths draw unclipped.
+- Each draw call has a `"type"`: `"rect"`, `"circle"`, `"line"`,
+  `"polyline"`, `"polygon"`, `"path"`, `"text"`, `"raster"`,
+  `"stroke_fill"`, `"glyphs"` or `"group"`.
+- A fill with a pattern has a `"pattern"` field, its index in `"patterns"`.
+  A pattern is a `"linear_gradient"` (`x1`, `y1`, `x2`, `y2`) or a
+  `"radial_gradient"` (`cx1`, `cy1`, `r1`, `cx2`, `cy2`, `r2`) with
+  `"stops"` (`offset`, `col`), or a `"tiling"` (`x`, `y`, `w`, `h`) with its
+  own content. Each has an `"extend"`.
+- A masked draw call has a `"mask"` field, its index in `"masks"`. A mask has
+  a `"type"` (`"alpha"` or `"luminance"`) and its own content.
+- A `"group"` draw call has the index of its group in `"groups"` and a
+  `"transform"` `[xx, yx, xy, yy, x0, y0]`, as SVG's `matrix()`. A group has
+  its operator `"op"` (R's name for it), a `"source"` and, if it has one, a
+  `"destination"`, each with its own content.
+- A `"stroke_fill"` draw call has a `"fill"`, a `"line"` and a `"path"` as a
+  clipping path. A stroked path has a transparent fill, a filled path a
+  transparent line.
+- A `"glyphs"` draw call has a `"col"`, a `"size"` (in big points), a `"rot"`
+  (in degrees, anticlockwise), a `"font"` (`file`, `index`, `family`,
+  `weight`, `style` and, for a variable font, `variations`) and its
+  `"glyphs"`, each an `"id"` and an origin (`x`, `y`). Glyph outlines are not
+  written.
 
-### Masks
-
-Drawing can be masked by what a grob draws (`grid::viewport(mask = <grob>)`,
-with `grid::as.mask()` for the type, R >= 4.1): by its alpha (`"alpha"`) or by
-its luminance (`"luminance"`, R >= 4.2). As in R's Cairo-based devices, each
-shape is masked on its own (a fill and its border too), a mask is drawn with
-the mask in effect when it is set (so a mask set inside a masked viewport
-only shows where both do), and masks live until R releases them. Unlike R's
-Cairo-based devices, which ignore luminance masks, unigd supports both types
-in every renderer but TikZ. The SVG renderers write a `<mask>` with its
-`mask-type` and mask each shape in a group of its own. Alpha masks need a
-viewer that supports `mask-type` (CSS Masking), as current browsers and
-librsvg do; SVG 1.1 viewers mask by luminance, so they show the shapes of an
-alpha mask drawn in dark colours faintly or not at all. The Cairo renderers
-(PNG, TIFF, PDF, PS, EPS) paint each shape through the mask, as R's Cairo
-device does. Cairo has no luminance masks, so the Cairo renderers draw a
-luminance mask in pixels, at the resolution of the output (on vector output
-at Cairo's fallback resolution of 300 dpi, at most 4096 x 4096 pixels), with
-the luminance coefficients of SVG (0.2125 red, 0.7154 green, 0.0721 blue).
-TikZ has no equivalent and draws masked shapes unmasked, as R does on devices
-without masks.
-
-In `"json"` output, a masked draw call has a `"mask"` field: the index of its
-mask in the page's `"masks"` array, which is only written when the page uses
-masks. Each mask has its `"id"` (that index), its `"type"` (`"alpha"` or
-`"luminance"`) and what R drew for it, like a page: `"clips"`,
-`"draw_calls"` and, if those use them, its own `"patterns"`, `"masks"` and
-`"groups"`, all in page coordinates. Tiling patterns and masks can have masks
-of their own in the same way.
-
-### Groups and compositing
-
-Groups (`grid::grid.group()`, `grid::grid.define()` and `grid::grid.use()`,
-R >= 4.2) draw a source, and optionally a destination, in isolation,
-composite them with an operator, and draw the result with an affine
-transformation (for example when a group is used in a viewport of another
-place, size or angle). As in R's Cairo-based devices, the destination is drawn
-with `"over"`, then each fill and each stroke of the source is composited onto
-what is there with the operator (so a source of overlapping shapes is not
-composited as a whole; make it a group of its own for that), `"clear"` and
-`"source"` replace everything within the clip, not only what the shape
-covers (R >= 4.3), groups live until R releases them, and a group is masked and
-clipped where it is used. `dev.capabilities()` reports all 25 operators, as R's
-Cairo-based devices do. Which ones a renderer draws:
-
-- Cairo renderers (PNG, TIFF, PDF, PS, EPS): all, as R's Cairo device. A group
-  is drawn once per page, however often it is used, on a surface the size of
-  what it covers (R's Cairo device takes a surface the size of the page for
-  each group). Transformed groups are drawn from that surface, so on image
-  output, as in R's Cairo device, a group scaled up looks like a scaled up
-  image. On vector output a group stays vector drawing, except on PDF, where
-  a group with an operator PDF lacks (all but `"over"` and the blend modes) is
-  drawn in pixels once, at Cairo's fallback resolution of 300 dpi (at most
-  4096 x 4096 pixels), instead of Cairo's fallback image for each shape. PS
-  and EPS can not composite; there Cairo draws fallback images, as in R's
-  Cairo device.
-- SVG renderers: a group is a `<g>` in `<defs>` that `<use>` elements draw
-  with a `transform` (with unique IDs in the portable renderers). The blend
-  modes (`"multiply"` to `"exclusion"`) are a CSS `mix-blend-mode` of each
-  source shape in an isolated group, and `"add"` is `mix-blend-mode:
-  plus-lighter` (current browsers; librsvg draws it as `"over"`). The
-  Porter-Duff operators SVG lacks fall back as in 'svglite': `"clear"` draws
-  nothing (the destination if the source draws nothing), `"source"` only the
-  source, `"dest"` only the destination, `"dest.over"` the source below the
-  destination, and the others (`"in"`, `"out"`, `"atop"`, `"dest.in"`,
-  `"dest.out"`, `"dest.atop"`, `"xor"`, `"saturate"`) draw the source over the
-  destination. These fallbacks are exact for a source of one shape.
-- TikZ: groups are drawn where they are used, in a scope that transforms the
-  canvas; operators fall back as in SVG, blend modes and `"add"` included.
-
-In `"json"` output, a group used has a draw call of type `"group"`, with its
-`"clip_id"`, the index of the group in the page's `"groups"` array (written
-only when the page uses groups) and its `"transform"`, an affine
-transformation `[xx, yx, xy, yy, x0, y0]` (as in Cairo and SVG's `matrix()`:
-a point (x, y) is drawn at (xx x + xy y + x0, yx x + yy y + y0)), and a
-`"mask"` if it is masked. Each group has its `"id"` (that index), its `"op"`
-(the operator's name in R, for example `"over"`, `"dest.out"` or
-`"color.dodge"`), its `"source"` and, if it has one, its `"destination"`,
-each what R drew for it like a page: `"clips"`, `"draw_calls"` and, if those
-use them, its own `"patterns"`, `"masks"` and `"groups"`, in page coordinates.
-
-### Stroking and filling paths
-
-A path made of the outlines of several shapes can be stroked, filled or both
-(`grid::grid.stroke()`, `grid::grid.fill()` and `grid::grid.fillStroke()`,
-with `grid::as.path()` for the fill rule, R >= 4.2). As in R's Cairo-based
-devices, the shapes add their outlines to one path as for clipping paths
-(lines add to it too, open), which is drawn with the graphical parameters of
-the path, not those of its shapes. Glyph runs add their outlines; text does
-not add to the path yet. The SVG
-renderers write a `<path>`, the Cairo renderers draw it as R's Cairo device,
-and TikZ uses `\draw`.
-
-In `"json"` output, such a path is a draw call of type `"stroke_fill"`, with
-its `"clip_id"`, `"fill"` (and `"pattern"`), `"line"` and a `"path"` with
-the fill `"rule"` and the `"outlines"`, as for clipping paths. A stroked path
-has a transparent fill (`"#00000000"`), a filled one a transparent line color.
-
-### Glyphs
-
-Text that is already shaped, as glyph IDs of a font file at given positions
-(`grid::grid.glyph()` with glyph information from, for example,
-'textshaping', R >= 4.3), is drawn as R's Cairo-based devices draw it: each
-glyph at its position in the font's size and the run's color, rotated about
-its position. `dev.capabilities()` reports glyphs. unigd takes the outlines
-of the glyphs from the font file (with 'systemfonts') when R draws them, and
-keeps them with the plot, so glyph runs survive replays at a new size and the
-removal of other plots, and are drawn in tiling patterns, masks and groups.
-Their outlines add to clipping paths and to stroked and filled paths, as in
-R's Cairo-based devices. A font that can not be loaded draws nothing, with a
-warning. The axes of a variable font (`grDevices::glyphFont(variations = )`,
-R >= 4.6) apply in every renderer: the Cairo renderers set them as R's Cairo
-device does (with Cairo 1.16 or later; older Cairo draws the outlines), and
-the outlines are taken at the axis values. `dev.capabilities()` reports
-variable fonts.
-
-- Cairo renderers (PNG, TIFF, PDF, PS, EPS): the glyph IDs of the font file
-  (with FreeType, as R's Cairo device), so PDF and PS output embed the font
-  and color fonts are drawn in color. A build without FreeType, or a font file
-  that is gone when the plot is rendered, draws the outlines recorded with the
-  plot instead.
-- SVG renderers: the outlines as one `<path>` per run, so the output looks the
-  same in every viewer, without the font. This makes text drawn as glyphs
-  much larger than text: a glyph of Arial at 12 points takes about 470 bytes
-  (140 in `svgz`), a character of `<text>` about 5.
-  Glyphs without outlines (bitmap color emoji, as Noto Color Emoji) are
-  images, as in 'svglite' (with 'systemfonts' 1.3.3 or later); glyphs of color
-  outline fonts (as Segoe UI Emoji) are drawn in the run's color.
-- TikZ: the outlines, filled; bitmap glyphs are left out, as rasters are.
-
-In `"json"` output, a glyph run is a draw call of type `"glyphs"` with its
-`"clip_id"`, `"col"`, `"size"` (in bigpts), `"rot"` (in degrees,
-anticlockwise), a `"font"` (`"file"`, `"index"` of the font in the file, and
-the `"family"`, `"weight"` and `"style"` R gives for it, and for a variable
-font its `"variations"`, an object of axis values such as
-`{ "wght": 700, "wdth": 80 }`) and its `"glyphs"`,
-each an `"id"` (the glyph's index in the font) and the position (`"x"`,
-`"y"`) of its origin, and a `"mask"` if it is masked. The outlines are not
-written.
+Content is written like a page (`"clips"`, `"draw_calls"` and, if used,
+`"patterns"`, `"masks"` and `"groups"`), in page coordinates.
 
 ### Web fonts
 
@@ -452,10 +319,6 @@ Only the `svg` and `svgz` renderers write web fonts. The portable renderers
 style block, so load the fonts in the HTML document instead.
 
 ## Performance considerations
-
-> For most applications, readability should be prioritized over performance.
-> Unless graphics rendering is bottlenecking your R script, you can safely skip
-> this section.
 
 The key thing to understand is when `unigd` needs to ask the R graphics engine
 to redraw a plot. Rendering happens after drawing, and the last drawn dimensions

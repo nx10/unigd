@@ -8,7 +8,7 @@
 \description{
 \if{html}{\figure{logo.png}{options: style='float: right' alt='logo' width='120'}}
 
-A unified R graphics backend. Render R graphics fast and easy to many common file formats. Provides a thread safe 'C' interface for asynchronous rendering of R graphics.
+A graphics device that records plots and renders them on demand, at any size, to SVG, PNG, PDF, PostScript, TIFF, TikZ and JSON. Provides a thread-safe 'C' interface for packages that render plots asynchronously, such as 'httpgd'.
 }
 \seealso{
 Useful links:

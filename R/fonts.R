@@ -116,17 +116,13 @@ glyph_ids <- function(chars, path, index) {
 
 #' CSS for web fonts
 #'
-#' The CSS rules that [ugd()] writes into the style block of SVG output for
-#' `web_fonts`. Use it to add the fonts once to an HTML page that inlines
-#' portable SVGs (`svgp`), which have no style block, as the viewer of
-#' 'httpgd' does. Family names are looked up as in [ugd()]. Passing the result
-#' as `web_fonts` to [ugd()] gives the same SVG output without looking them up
-#' again. Pass it alone, not together with other `web_fonts` elements: it
-#' starts with `@import` rules, which must precede all other rules.
-#'
-#' The CSS is meant for the content of a `<style>` element set through the
-#' DOM (e.g. `textContent`), not for pasting into HTML: URLs are escaped, but
-#' `@import` and `@font-face` rules from `web_fonts` are kept as they are.
+#' The CSS that [ugd()] writes into SVG output for `web_fonts`. Use it to load
+#' the fonts once in an HTML page that inlines portable SVGs (`svgp`), which
+#' have no style block. Set it as the content of a `<style>` element through
+#' the DOM (e.g. `textContent`), not spliced into HTML source: `@import` and
+#' `@font-face` rules from `web_fonts` pass through unescaped. To reuse it as
+#' `web_fonts` in [ugd()], pass it alone, as its `@import` rules must come
+#' first.
 #'
 #' @param web_fonts Web fonts, as in [ugd()].
 #'

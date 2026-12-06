@@ -23,7 +23,7 @@ but will only close the device if it has the unigd type.
 \examples{
 ugd()
 hist(rnorm(100))
-ugd_close() # Equvalent to dev.off()
+ugd_close()
 
 ugd()
 ugd()

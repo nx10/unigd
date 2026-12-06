@@ -1,0 +1,145 @@
+---
+title: "Benchmark"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+results <- readRDS("bench_results.rds")
+si <- attr(results, "sysinfo")
+
+fmt_ms <- function(s) {
+  ms <- s * 1000
+  ifelse(ms >= 100, sprintf("%.0f", ms),
+         ifelse(ms >= 10, sprintf("%.1f", ms), sprintf("%.2f", ms)))
+}
+fmt_kb <- function(b) sprintf("%.0f", b / 1024)
+
+# Median time in ms per plot (rows) and device (columns), fastest in bold.
+time_table <- function(grp) {
+  df <- results[results$group == grp, ]
+  med <- aggregate(time ~ device + plot, data = df, FUN = median)
+  devices <- unique(df$device)
+  plots <- unique(df$plot)
+  m <- matrix(NA_real_, length(plots), length(devices),
+              dimnames = list(plots, devices))
+  m[cbind(match(med$plot, plots), match(med$device, devices))] <- med$time
+  cells <- matrix(fmt_ms(m), nrow(m), dimnames = dimnames(m))
+  best <- cbind(seq_len(nrow(m)), apply(m, 1, which.min))
+  cells[best] <- paste0("**", cells[best], "**")
+  colnames(cells) <- paste0("`", devices, "`")
+  tab <- data.frame(Plot = paste0("`", plots, "`"), cells, check.names = FALSE)
+  knitr::kable(tab, row.names = FALSE, align = c("l", rep("r", length(devices))))
+}
+
+# Total size in KB of the files of all test plots, per format and device.
+size_table <- function() {
+  sizes <- unique(results[c("group", "device", "plot", "file_size")])
+  total <- aggregate(file_size ~ group + device, data = sizes, FUN = sum)
+  key <- unique(results[c("group", "device")])
+  total <- total[match(paste(key$group, key$device),
+                       paste(total$group, total$device)), ]
+  knitr::kable(data.frame(Format = total$group,
+                          Device = paste0("`", total$device, "`"),
+                          `Size (KB)` = fmt_kb(total$file_size),
+                          check.names = FALSE),
+               row.names = FALSE, align = c("l", "l", "r"))
+}
+```
+
+This article compares how long unigd and other R graphics devices take to
+draw a plot and write it to a file.
+
+## Method
+
+Each measurement opens a device, draws one of the test plots, writes the file
+and closes the device. For unigd that is `ugd()`, the plot, `ugd_save()` and
+`dev.off()`. Raster output is 720 x 576 px, vector output 10 x 8 in. Each
+plot ran 15 times per device, with the devices of a format taking turns. The
+tables show the median time in milliseconds, the fastest device in bold. The
+machine ran other work at the same time: taking turns gives all devices the
+same load, but between two runs the medians differed by 18% (median
+difference), so small differences in the tables are noise.
+
+```{r sysinfo, results="asis"}
+pkgs <- si$packages[!is.na(si$packages)]
+cat(sprintf(
+  "Run on %s with %s, %s, %s, Cairo %s and %s.\n",
+  format(si$timestamp, "%Y-%m-%d"), si$cpu, si$os, si$R.version, si$cairo,
+  paste(names(pkgs), pkgs, collapse = ", ")
+))
+```
+
+The test plots, drawn with unigd:
+
+```{r thumbnails, results="asis"}
+plots <- unique(results$plot)
+cat(sprintf(
+  '<img src="bench_plot_%s.png" width="200" alt="%s" title="%s">',
+  plots, plots, plots
+), sep = "\n")
+```
+
+## Results
+
+### SVG
+
+```{r svg, results="asis"}
+time_table("SVG")
+```
+
+![Median time per device, one panel per plot](bench_chart_svg.png)
+
+### PNG
+
+```{r png, results="asis"}
+time_table("PNG")
+```
+
+![Median time per device, one panel per plot](bench_chart_png.png)
+
+### PDF
+
+```{r pdf, results="asis"}
+time_table("PDF")
+```
+
+![Median time per device, one panel per plot](bench_chart_pdf.png)
+
+### TIFF
+
+```{r tiff, results="asis"}
+time_table("TIFF")
+```
+
+![Median time per device, one panel per plot](bench_chart_tiff.png)
+
+### File size
+
+Total size of the six files per device.
+
+```{r sizes}
+size_table()
+```
+
+## Findings
+
+- SVG: unigd is the fastest device for every plot, from 1.4 times
+  (`polygons`) to 10 times (`scatter_large`) faster than the next one, and
+  writes the smallest files.
+- PNG: the devices are close. unigd is not the fastest on any plot, but within
+  11% of the fastest on four of the six; it takes 26% longer than
+  `png(type = "windows")` on `scatter_small` and 37% longer than
+  `png(type = "cairo")` on `text_heavy`. Its files are 14% and 27% larger
+  than those of `png(type = "cairo")` and `Cairo::CairoPNG()`.
+- PDF: `pdf()`, which does not use Cairo, is the fastest on four plots, unigd
+  on `polygons` and `ggplot_complex`. unigd takes about as long as
+  `cairo_pdf()`, except on `text_heavy`, where it is 3 times slower than
+  `cairo_pdf()` and 5 times slower than `pdf()`.
+- TIFF: unigd is not the fastest on any plot. `tiff(type = "cairo")` and
+  'ragg', the fastest, write uncompressed files, 23 times the size of unigd's.
+  `Cairo::CairoTIFF()`, which also compresses, is up to 25% faster than
+  unigd on five plots and 19% slower on `scatter_large`.
+- `ggplot_complex` is dominated by 'ggplot2' itself (the loess fit and the
+  layout): all devices of a format are within 16% of each other.
+
+To run the benchmark, from a clone of the repository: `Rscript bench/run.R`.

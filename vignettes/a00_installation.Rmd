@@ -7,23 +7,19 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
-<!--Install `unigd` from CRAN:
+Install `unigd` from CRAN:
 
-```R
+```r
 install.packages("unigd")
 ```
 
-Or get the latest development version from GitHub:
--->
+Or get the development version from GitHub:
 
-You can install the development version of `unigd` from GitHub with:
-
-``` r
-# install.packages("remotes")
+```r
 remotes::install_github("nx10/unigd")
 ```
 
-See [system requirements](#System-requirements) for troubleshooting.
+See [system requirements](#system-requirements) for troubleshooting.
 
 ## System requirements
 
@@ -36,7 +32,7 @@ from source, unigd needs these system libraries:
 | `zlib` | yes | |
 | `cairo` | no | PNG, PDF, PS and EPS renderers |
 | `libtiff` | no | TIFF renderer (needs `cairo`) |
-| `freetype2` | no | Glyph runs drawn from their font files in the `cairo` renderers (needs `cairo` with its FreeType backend; without it they draw the glyph outlines) |
+| `freetype2` | no | Glyph runs drawn from their font files in the Cairo renderers (needs `cairo` with FreeType) |
 
 The SVG, JSON, TikZ and other renderers are always available. Use
 `ugd_renderers()` to list the renderers of an installed build.
@@ -106,7 +102,7 @@ R CMD INSTALL --configure-vars='UNIGD_CAIRO_CFLAGS=-I/opt/cairo/include/cairo UN
 ```
 
 If only one of the two is set, the other half comes from `pkg-config` or
-the default paths. Note that the search paths in R's own `LDFLAGS`
+the default paths. The search paths in R's own `LDFLAGS`
 (`R CMD config LDFLAGS`) come first on the link line.
 
 Or for all libraries at once:
