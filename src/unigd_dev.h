@@ -500,6 +500,9 @@ class unigd_device : public generic_dev<unigd_device>
   std::unordered_map<std::string, GlyphFaceCache> m_glyph_faces;
   // Outlines and images in m_glyph_faces (all are dropped at 65536).
   std::size_t m_glyph_outlines{0};
+  // Bytes of the images of bitmap glyphs in m_glyph_faces (all are dropped at
+  // 64 MiB).
+  std::size_t m_glyph_image_bytes{0};
   GlyphFaceCache& glyph_face(SEXP t_font);
   // systemfonts can draw bitmap glyphs.
   bool glyph_images();

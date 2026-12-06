@@ -248,6 +248,32 @@ static cairo_surface_t* luminance_to_alpha(cairo_surface_t* t_argb)
   return a8;
 }
 
+// A box (x0, y0, x1, y1) that holds what the glyphs of t_run draw, each
+// within a circle about its origin: twice the size if its outline is unknown,
+// and with room for Cairo's own scaling of bitmap glyphs.
+static void glyph_run_box(const GlyphRun& t_run, double* t_box)
+{
+  double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+  for (const auto& g : t_run.glyphs)
+  {
+    double r = 2 * t_run.size;
+    if (g.outline != nullptr)
+    {
+      const auto& box = g.outline->box;
+      r = g.outline->raster.empty()
+              ? g.outline->radius * t_run.size
+              : std::max(std::hypot(box.x, box.y),
+                         std::hypot(box.x + box.width, box.y + box.height)) +
+                    std::max(box.width, box.height);
+    }
+    b[0] = std::min(b[0], g.pos.x - r);
+    b[1] = std::min(b[1], g.pos.y - r);
+    b[2] = std::max(b[2], g.pos.x + r);
+    b[3] = std::max(b[3], g.pos.y + r);
+  }
+  std::copy(b, b + 4, t_box);
+}
+
 // A box (page coordinates) that holds what the draw calls of a page draw,
 // within their clip rectangles: their geometry, widened by strokes (mitres
 // and square caps included) and text by its width and size in any direction.
@@ -342,27 +368,8 @@ class content_box : public draw_call_visitor
 
   void visit(const Glyphs* t_dc) override
   {
-    const GlyphRun& run = *t_dc->run;
-    double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
-    for (const auto& g : run.glyphs)
-    {
-      // Within a circle about the origin; twice the size if the outline is
-      // unknown (Cairo may still draw the glyph).
-      double r = 2 * run.size;
-      if (g.outline != nullptr)
-      {
-        const auto& box = g.outline->box;
-        r = g.outline->raster.empty()
-                ? g.outline->radius * run.size
-                : std::max(std::hypot(box.x, box.y),
-                           std::hypot(box.x + box.width, box.y + box.height)) +
-                      std::max(box.width, box.height);
-      }
-      b[0] = std::min(b[0], g.pos.x - r);
-      b[1] = std::min(b[1], g.pos.y - r);
-      b[2] = std::max(b[2], g.pos.x + r);
-      b[3] = std::max(b[3], g.pos.y + r);
-    }
+    double b[4];
+    glyph_run_box(*t_dc->run, b);
     add(t_dc, b[0], b[1], b[2], b[3], 1);
   }
 
@@ -1026,6 +1033,33 @@ static cairo_font_face_t* ft_font_face(const GlyphFace& t_face)
   faces.emplace(key, font_face);
   return font_face;
 }
+
+// The scaled font of t_run's font file in cr: its size, each glyph rotated
+// about its origin, with the options Cairo would use (the surface's). Null if
+// it can not be made (instead of putting cr into an error state).
+static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
+{
+  cairo_font_face_t* face = ft_font_face(*t_run.face);
+  if (face == nullptr)
+  {
+    return nullptr;
+  }
+  cairo_matrix_t m;
+  cairo_matrix_init_scale(&m, t_run.size, t_run.size);
+  cairo_matrix_rotate(&m, -t_run.rot / 180.0 * MATH_PI);
+  cairo_matrix_t ctm;
+  cairo_get_matrix(cr, &ctm);
+  cairo_font_options_t* options = cairo_font_options_create();
+  cairo_surface_get_font_options(cairo_get_group_target(cr), options);
+  cairo_scaled_font_t* font = cairo_scaled_font_create(face, &m, &ctm, options);
+  cairo_font_options_destroy(options);
+  if (cairo_scaled_font_status(font) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_scaled_font_destroy(font);
+    return nullptr;
+  }
+  return font;
+}
 #endif
 
 // As R's Cairo device: the glyph IDs of the font file (cairo-ft), each at its
@@ -1040,8 +1074,8 @@ void RendererCairo::visit(const Glyphs* t_glyphs)
   cairo_save(cr);
   set_color(cr, t_glyphs->col);
 #ifdef UNIGD_CAIRO_FT
-  cairo_font_face_t* face = ft_font_face(*run.face);
-  if (face != nullptr)
+  cairo_scaled_font_t* font = ft_scaled_font(cr, run);
+  if (font != nullptr)
   {
     std::vector<cairo_glyph_t> glyphs;
     glyphs.reserve(run.glyphs.size());
@@ -1050,22 +1084,15 @@ void RendererCairo::visit(const Glyphs* t_glyphs)
       glyphs.push_back({g.id, g.pos.x, g.pos.y});
     }
     const int n = static_cast<int>(glyphs.size());
-    cairo_set_font_face(cr, face);
-    // Rotates each glyph about its origin.
-    cairo_matrix_t m;
-    cairo_matrix_init_scale(&m, run.size, run.size);
-    cairo_matrix_rotate(&m, -run.rot / 180.0 * MATH_PI);
-    cairo_set_font_matrix(cr, &m);
+    cairo_set_scaled_font(cr, font);
+    cairo_scaled_font_destroy(font);
     bool masked = false;
     if (m_mask != nullptr)
     {
-      // Bounded by the outlines of the glyphs.
-      cairo_new_path(cr);
-      cairo_glyph_path(cr, glyphs.data(), n);
-      double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-      cairo_fill_extents(cr, &x0, &y0, &x1, &y1);
-      cairo_new_path(cr);
-      masked = begin_mask(x0, y0, x1, y1);
+      // Cairo has no extents for colour bitmap glyphs.
+      double b[4];
+      glyph_run_box(run, b);
+      masked = begin_mask(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1);
       if (!masked)
       {
         cairo_restore(cr);

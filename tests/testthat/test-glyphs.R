@@ -348,5 +348,11 @@ test_that("bitmap glyphs (colour emoji without outlines) are drawn as images", {
     img <- png::readPNG(ugd_render(as = "png"))
     # colour: red and blue differ somewhere
     expect_gt(max(abs(img[, , 1] - img[, , 3])), 0.3)
+    # also through a mask (bounded by the glyphs' ink, not their outlines)
+    grid::grid.newpage()
+    grid::pushViewport(grid::viewport(mask = grid::rectGrob(gp = grid::gpar(fill = "black"))))
+    grid::grid.glyph(info)
+    img <- png::readPNG(ugd_render(as = "png"))
+    expect_gt(max(abs(img[, , 1] - img[, , 3])), 0.3)
   }
 })

@@ -1948,7 +1948,8 @@ std::shared_ptr<renderers::GlyphOutline> parse_glyph_path(const std::string& t_p
 }
 
 // Number of line segments a curve with the second differences t_d of its
-// control points is drawn with, so that it deviates less than glyph_flatness.
+// control points is drawn with (cubic curves: 3 times the larger one), so
+// that it deviates less than glyph_flatness.
 int curve_segments(double t_d)
 {
   const double n = std::ceil(std::sqrt(t_d / (4 * glyph_flatness)));
@@ -1985,9 +1986,16 @@ GlyphFaceCache& unigd_device::glyph_face(SEXP t_font)
   // Whether systemfonts can load the font, without its warning per glyph. R's
   // Cairo device warns too, then draws with the family, which does not have
   // these glyph IDs: nothing is drawn instead.
-  double ascent = 0, descent = 0, width = 0;
-  cache.found = systemfonts::ver2::glyph_metrics(0, *cache.settings, 12, 72, &ascent,
-                                                 &descent, &width) == 0;
+  // systemfonts calls can jump out (an R error, or a warning with warn = 2).
+  int error = 0;
+  cpp11::unwind_protect(
+      [&]
+      {
+        double ascent = 0, descent = 0, width = 0;
+        error = systemfonts::ver2::glyph_metrics(0, *cache.settings, 12, 72, &ascent,
+                                                 &descent, &width);
+      });
+  cache.found = error == 0;
   if (!cache.found)
   {
     cpp11::warning("Font file not found or not readable: %s", file);
@@ -2003,7 +2011,7 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
     return nullptr;
   }
   // Runs keep the outlines they use.
-  if (m_glyph_outlines >= 65536)
+  if (m_glyph_outlines >= 65536 || m_glyph_image_bytes >= 64 * 1024 * 1024)
   {
     for (auto& f : m_glyph_faces)
     {
@@ -2011,6 +2019,7 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
       f.second.bitmaps.clear();
     }
     m_glyph_outlines = 0;
+    m_glyph_image_bytes = 0;
   }
   const auto it = t_face.outlines.find(t_id);
   const bool known = it != t_face.outlines.end();
@@ -2024,8 +2033,13 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
     // y down: the outline is mirrored.
     double t[6] = {1, 0, 0, -1, 0, 0};
     bool no_outline = false;
-    const std::string path = systemfonts::ver2::get_glyph_path(
-        static_cast<int>(t_id), t, font, glyph_ref_size, &no_outline);
+    std::string path;
+    cpp11::unwind_protect(
+        [&]
+        {
+          path = systemfonts::ver2::get_glyph_path(static_cast<int>(t_id), t, font,
+                                                   glyph_ref_size, &no_outline);
+        });
     ++m_glyph_outlines;
     // Bitmap glyphs (no outline) are null here, empty glyphs have no contours.
     std::shared_ptr<const renderers::GlyphOutline> o;
@@ -2057,8 +2071,12 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
     t_face.bitmaps.emplace(key, o);
     return o;
   }
-  cpp11::sexp raster(systemfonts::ver2::get_glyph_raster(static_cast<int>(t_id), font,
-                                                         t_size, glyph_image_res, t_col));
+  cpp11::sexp raster(cpp11::unwind_protect(
+      [&]
+      {
+        return systemfonts::ver2::get_glyph_raster(static_cast<int>(t_id), font, t_size,
+                                                   glyph_image_res, t_col);
+      }));
   if (raster != R_NilValue && TYPEOF(raster) == INTSXP)
   {
     const SEXP size = Rf_getAttrib(raster, Rf_install("size"));
@@ -2081,6 +2099,7 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
         }
       }
       o->wh = {w, h};
+      m_glyph_image_bytes += o->raster.size() * sizeof(unsigned int);
       // size: height and width, offset: from the origin to the top and left
       // edges (bigpts, y up).
       o->box = {REAL(offset)[1], -REAL(offset)[0], REAL(size)[1], REAL(size)[0]};
@@ -2170,7 +2189,7 @@ void unigd_device::dev_glyph(int n, int* glyphs, double* x, double* y, SEXP font
         {
           const gvertex<double> p0{px.back(), py.back()};
           const int k = curve_segments(
-              1.5 *
+              3 *
               std::max(
                   std::hypot(p0.x - 2 * t_c1.x + t_c2.x, p0.y - 2 * t_c1.y + t_c2.y),
                   std::hypot(t_c1.x - 2 * t_c2.x + t_p.x, t_c1.y - 2 * t_c2.y + t_p.y)));
