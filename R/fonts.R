@@ -109,6 +109,12 @@ glyph_ids <- function(chars, path, index) {
   )
 }
 
+# Whether systemfonts draws bitmap glyphs (colour emoji) as the device reads
+# them: by column, since 1.3.3. Called by the device.
+systemfonts_glyph_images <- function() {
+  package_version(getNamespaceVersion("systemfonts")) >= "1.3.3"
+}
+
 #' CSS for web fonts
 #'
 #' The CSS rules that [ugd()] writes into the style block of SVG output for

@@ -502,6 +502,45 @@ void RendererTikZ::visit(const GroupUse* t_use)
   fmt::format_to(std::back_inserter(os), R""(\end{{scope}})"");
 }
 
+// The glyph outlines, filled (without the font). Bitmap glyphs are left out,
+// as rasters are.
+void RendererTikZ::visit(const Glyphs* t_glyphs)
+{
+  if (color::transparent(t_glyphs->col))
+  {
+    return;
+  }
+  fmt::memory_buffer path;
+  const auto point = [&](const char* t_sep, gvertex<double> t_p)
+  {
+    fmt::format_to(std::back_inserter(path), "{}({:.2f},{:.2f})", t_sep, t_p.x, t_p.y);
+  };
+  const auto cubic = [&](gvertex<double> t_c1, gvertex<double> t_c2, gvertex<double> t_p)
+  {
+    point(" .. controls ", t_c1);
+    point(" and ", t_c2);
+    point(" .. ", t_p);
+  };
+  for_each_glyph_contour(
+      *t_glyphs->run, [&](gvertex<double> t_p) { point(" ", t_p); },
+      [&](gvertex<double> t_p) { point(" -- ", t_p); },
+      [&](gvertex<double> t_p0, gvertex<double> t_c, gvertex<double> t_p)
+      {
+        cubic({t_p0.x + 2.0 / 3 * (t_c.x - t_p0.x), t_p0.y + 2.0 / 3 * (t_c.y - t_p0.y)},
+              {t_p.x + 2.0 / 3 * (t_c.x - t_p.x), t_p.y + 2.0 / 3 * (t_c.y - t_p.y)},
+              t_p);
+      },
+      cubic, [&]() { fmt::format_to(std::back_inserter(path), " -- cycle"); });
+  if (path.size() == 0)
+  {
+    return;
+  }
+  fmt::format_to(std::back_inserter(os), R""(\fill[)"");
+  tex_fill_or_omit(os, t_glyphs->col);
+  fmt::format_to(std::back_inserter(os), "draw=none]{};",
+                 std::string_view(path.data(), path.size()));
+}
+
 void RendererTikZ::visit(const Raster* t_raster)
 {
   fmt::format_to(std::back_inserter(os),

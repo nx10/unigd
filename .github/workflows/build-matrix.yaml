@@ -196,6 +196,11 @@ jobs:
             echo "::error::install log lacks '$LOG_GREP'"
             exit 1
           fi
+          # Cairo draws glyph runs from their font files (cairo-ft).
+          if [ "$EXPECT_CAIRO" = true ] && ! grep -qiE 'freetype:? +yes' install.log; then
+            echo "::error::cairo found, FreeType not"
+            exit 1
+          fi
 
       - name: configure.log
         if: always() && runner.os != 'Windows'

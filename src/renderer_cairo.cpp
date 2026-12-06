@@ -14,6 +14,21 @@
 #include <tiffio.hxx>
 #endif
 
+// Glyph runs are drawn from their font files with FreeType where Cairo has it
+// (as R's Cairo device), else from the outlines recorded with them.
+#if !defined(UNIGD_NO_FREETYPE) && CAIRO_HAS_FT_FONT
+#define UNIGD_CAIRO_FT
+#include <cairo-ft.h>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <sys/stat.h>
+#include <tuple>
+#include <utility>
+#endif
+
 // Implementation based on grDevices::cairo
 // https://github.com/wch/r-source/blob/trunk/src/library/grDevices/src/cairo/cairoFns.c
 
@@ -237,6 +252,33 @@ static cairo_surface_t* luminance_to_alpha(cairo_surface_t* t_argb)
   return a8;
 }
 
+// A box (x0, y0, x1, y1) that holds what the glyphs of t_run draw, each
+// within a circle about its origin: twice the size if its outline is unknown
+// or empty (FreeType can still draw it, e.g. COLRv1), and with room for
+// Cairo's own scaling of bitmap glyphs.
+void glyph_run_box(const GlyphRun& t_run, double* t_box)
+{
+  double b[4] = {HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+  for (const auto& g : t_run.glyphs)
+  {
+    double r = 2 * t_run.size;
+    if (g.outline != nullptr && (!g.outline->ops.empty() || !g.outline->raster.empty()))
+    {
+      const auto& box = g.outline->box;
+      r = g.outline->raster.empty()
+              ? g.outline->radius * t_run.size
+              : std::max(std::hypot(box.x, box.y),
+                         std::hypot(box.x + box.width, box.y + box.height)) +
+                    std::max(box.width, box.height);
+    }
+    b[0] = std::min(b[0], g.pos.x - r);
+    b[1] = std::min(b[1], g.pos.y - r);
+    b[2] = std::max(b[2], g.pos.x + r);
+    b[3] = std::max(b[3], g.pos.y + r);
+  }
+  std::copy(b, b + 4, t_box);
+}
+
 // A box (page coordinates) that holds what the draw calls of a page draw,
 // within their clip rectangles: their geometry, widened by strokes (mitres
 // and square caps included) and text by its width and size in any direction.
@@ -327,6 +369,13 @@ class content_box : public draw_call_visitor
           }
         });
     add(t_dc, b[0], b[1], b[2], b[3], pad(t_dc->line));
+  }
+
+  void visit(const Glyphs* t_dc) override
+  {
+    double b[4];
+    glyph_run_box(*t_dc->run, b);
+    add(t_dc, b[0], b[1], b[2], b[3], 1);
   }
 
   void visit(const GroupUse* t_dc) override
@@ -948,6 +997,169 @@ void RendererCairo::visit(const Text* t_text)
   }
 
   cairo_restore(cr);
+}
+
+#ifdef UNIGD_CAIRO_FT
+// The Cairo font face of a font file, kept with its FreeType face for the
+// session: no destroy callback points into this library, which can be
+// unloaded while Cairo still caches faces. The file is read into memory, so
+// it is not held open, and a file that changes (time or size) is read again.
+// Null if FreeType can not load it (tried again next time).
+static cairo_font_face_t* ft_font_face(const GlyphFace& t_face)
+{
+  static std::mutex mutex;
+  static FT_Library library = nullptr;
+  // By file, time and size: the file's bytes, which its faces use.
+  using file_key = std::tuple<std::string, long long, long long>;
+  static std::map<file_key, std::unique_ptr<std::string>> files;
+  static std::map<std::pair<file_key, int>, cairo_font_face_t*> faces;
+
+  struct stat st;
+  if (t_face.index < 0 || stat(t_face.file.c_str(), &st) != 0)
+  {
+    return nullptr;
+  }
+  const file_key fkey{t_face.file, static_cast<long long>(st.st_mtime),
+                      static_cast<long long>(st.st_size)};
+  const auto key = std::make_pair(fkey, t_face.index);
+  const std::lock_guard<std::mutex> lock(mutex);
+  const auto it = faces.find(key);
+  if (it != faces.end())
+  {
+    return it->second;
+  }
+  if (library == nullptr && FT_Init_FreeType(&library) != 0)
+  {
+    library = nullptr;
+    return nullptr;
+  }
+  auto& data = files[fkey];
+  if (!data)
+  {
+    std::ifstream in(t_face.file, std::ios::binary);
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    if (!in || buf.str().empty())
+    {
+      files.erase(fkey);
+      return nullptr;
+    }
+    data = std::make_unique<std::string>(buf.str());
+  }
+  FT_Face face = nullptr;
+  if (FT_New_Memory_Face(library, reinterpret_cast<const FT_Byte*>(data->data()),
+                         static_cast<FT_Long>(data->size()), t_face.index, &face) != 0)
+  {
+    return nullptr;
+  }
+  cairo_font_face_t* font_face = cairo_ft_font_face_create_for_ft_face(face, 0);
+  if (cairo_font_face_status(font_face) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_font_face_destroy(font_face);
+    FT_Done_Face(face);
+    return nullptr;
+  }
+  faces.emplace(key, font_face);
+  return font_face;
+}
+
+// The scaled font of t_run's font file in cr: its size, each glyph rotated
+// about its origin, with the options Cairo would use (the surface's). Null if
+// it can not be made (instead of putting cr into an error state).
+static cairo_scaled_font_t* ft_scaled_font(cairo_t* cr, const GlyphRun& t_run)
+{
+  cairo_font_face_t* face = ft_font_face(*t_run.face);
+  if (face == nullptr)
+  {
+    return nullptr;
+  }
+  cairo_matrix_t m;
+  cairo_matrix_init_scale(&m, t_run.size, t_run.size);
+  cairo_matrix_rotate(&m, -t_run.rot / 180.0 * MATH_PI);
+  cairo_matrix_t ctm;
+  cairo_get_matrix(cr, &ctm);
+  cairo_font_options_t* options = cairo_font_options_create();
+  cairo_surface_get_font_options(cairo_get_group_target(cr), options);
+  cairo_scaled_font_t* font = cairo_scaled_font_create(face, &m, &ctm, options);
+  cairo_font_options_destroy(options);
+  if (cairo_scaled_font_status(font) != CAIRO_STATUS_SUCCESS)
+  {
+    cairo_scaled_font_destroy(font);
+    return nullptr;
+  }
+  return font;
+}
+#endif
+
+// As R's Cairo device: the glyph IDs of the font file (cairo-ft), each at its
+// position and rotated about it.
+void RendererCairo::visit(const Glyphs* t_glyphs)
+{
+  const GlyphRun& run = *t_glyphs->run;
+  if (color::transparent(t_glyphs->col) || run.glyphs.empty())
+  {
+    return;
+  }
+  cairo_save(cr);
+  set_color(cr, t_glyphs->col);
+#ifdef UNIGD_CAIRO_FT
+  cairo_scaled_font_t* font = ft_scaled_font(cr, run);
+  if (font != nullptr)
+  {
+    std::vector<cairo_glyph_t> glyphs;
+    glyphs.reserve(run.glyphs.size());
+    for (const auto& g : run.glyphs)
+    {
+      glyphs.push_back({g.id, g.pos.x, g.pos.y});
+    }
+    const int n = static_cast<int>(glyphs.size());
+    cairo_set_scaled_font(cr, font);
+    cairo_scaled_font_destroy(font);
+    bool masked = false;
+    if (m_mask != nullptr)
+    {
+      // Cairo has no extents for colour bitmap glyphs.
+      double b[4];
+      glyph_run_box(run, b);
+      masked = begin_mask(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1);
+      if (!masked)
+      {
+        cairo_restore(cr);
+        return;
+      }
+    }
+    if (begin_op())
+    {
+      cairo_show_glyphs(cr, glyphs.data(), n);
+      end_op();
+    }
+    if (masked)
+    {
+      end_mask();
+    }
+    cairo_restore(cr);
+    return;
+  }
+#endif
+  // The recorded outlines, and the images of bitmap glyphs.
+  cairo_new_path(cr);
+  for_each_glyph_contour(
+      run, [&](gvertex<double> t_p) { cairo_move_to(cr, t_p.x, t_p.y); },
+      [&](gvertex<double> t_p) { cairo_line_to(cr, t_p.x, t_p.y); },
+      [&](gvertex<double> t_p0, gvertex<double> t_c, gvertex<double> t_p)
+      {
+        cairo_curve_to(cr, t_p0.x + 2.0 / 3 * (t_c.x - t_p0.x),
+                       t_p0.y + 2.0 / 3 * (t_c.y - t_p0.y),
+                       t_p.x + 2.0 / 3 * (t_c.x - t_p.x),
+                       t_p.y + 2.0 / 3 * (t_c.y - t_p.y), t_p.x, t_p.y);
+      },
+      [&](gvertex<double> t_c1, gvertex<double> t_c2, gvertex<double> t_p)
+      { cairo_curve_to(cr, t_c1.x, t_c1.y, t_c2.x, t_c2.y, t_p.x, t_p.y); },
+      [&]() { cairo_close_path(cr); });
+  fill();
+  cairo_new_path(cr);
+  cairo_restore(cr);
+  for_each_glyph_image(*t_glyphs, [&](const Raster& t_raster) { visit(&t_raster); });
 }
 
 void RendererCairo::visit(const Circle* t_circle)

@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -23,6 +24,8 @@
 #include "plot_history.h"
 #include "unigd_commons.h"
 #include "unigd_external.h"
+
+struct FontSettings2;  // systemfonts.h
 
 namespace unigd
 {
@@ -102,6 +105,20 @@ struct GlyphCoverage
   std::unordered_map<uint32_t, GlyphFont> fallback;
   // by UTF-8 sequence: ASCII base with attached characters (keycaps)
   std::unordered_map<std::string, GlyphFont> sequences;
+};
+
+// A font of glyph runs, and the outlines of its glyphs by glyph ID.
+struct GlyphFaceCache
+{
+  std::shared_ptr<const renderers::GlyphFace> face;
+  std::shared_ptr<FontSettings2> settings;  // for systemfonts
+  bool found{false};                        // systemfonts can load it
+  // Null for bitmap glyphs, which have an image per size (and per colour if
+  // grey).
+  std::unordered_map<uint32_t, std::shared_ptr<const renderers::GlyphOutline>> outlines;
+  std::map<std::tuple<uint32_t, double, int>,
+           std::shared_ptr<const renderers::GlyphOutline>>
+      bitmaps;
 };
 
 class DeviceTarget
@@ -241,6 +258,8 @@ class unigd_device : public generic_dev<unigd_device>
   void dev_fill(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) override;
   void dev_fillStroke(SEXP path, int rule, const pGEcontext gc, pDevDesc dd) override;
   SEXP dev_capabilities(SEXP cap) override;
+  void dev_glyph(int n, int* glyphs, double* x, double* y, SEXP font, double size,
+                 int colour, double rot, pDevDesc dd) override;
 
  private:
   PlotHistory m_history;
@@ -477,6 +496,22 @@ class unigd_device : public generic_dev<unigd_device>
   void stroke_fill(SEXP t_fun, int t_rule, pGEcontext gc, bool t_stroke, bool t_fill);
   // Clips what is drawn next (on the page or tile) to t_path.
   void clip_to(const renderers::clip_path_ptr& t_path);
+
+  // Fonts of glyph runs, by file, index, family, weight and style.
+  std::unordered_map<std::string, GlyphFaceCache> m_glyph_faces;
+  // Outlines and images in m_glyph_faces (all are dropped at 65536).
+  std::size_t m_glyph_outlines{0};
+  // Bytes of the images of bitmap glyphs in m_glyph_faces (all are dropped at
+  // 64 MiB).
+  std::size_t m_glyph_image_bytes{0};
+  GlyphFaceCache& glyph_face(SEXP t_font);
+  // systemfonts can draw bitmap glyphs.
+  bool glyph_images();
+  // The outline of glyph t_id, or for a bitmap glyph its image at t_size in
+  // colour t_col; null if the font has neither.
+  std::shared_ptr<const renderers::GlyphOutline> glyph_outline(GlyphFaceCache& t_face,
+                                                               uint32_t t_id,
+                                                               double t_size, int t_col);
 };
 
 }  // namespace unigd

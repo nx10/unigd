@@ -2,6 +2,7 @@
 #define __UNIGD_DRAW_DATA_H__
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -260,6 +261,7 @@ class Path;
 class Raster;
 class StrokeFill;
 class GroupUse;
+class Glyphs;
 
 struct draw_call_visitor
 {
@@ -273,6 +275,7 @@ struct draw_call_visitor
   virtual void visit(const Raster* t_raster) = 0;
   virtual void visit(const StrokeFill* t_stroke_fill) = 0;
   virtual void visit(const GroupUse* t_use) = 0;
+  virtual void visit(const Glyphs* t_glyphs) = 0;
 };
 
 class DrawCall
@@ -406,6 +409,78 @@ class GroupUse : public DrawCall
   Transform transform;
 };
 
+// The outline of a glyph (R >= 4.3) for a font size of 1 bigpt, with y down
+// and the glyph's origin at 0: contours of lines and quadratic and cubic
+// Bezier curves, each closed. A glyph without outlines (a bitmap glyph, such
+// as a colour emoji) has an image instead, for one size and colour.
+class GlyphOutline
+{
+ public:
+  enum Op : uint8_t
+  {
+    MOVE,  // 1 point, starts a contour
+    LINE,  // 1 point
+    QUAD,  // 2 points: control, end
+    CUBIC  // 3 points: 2 controls, end
+  };
+
+  std::vector<uint8_t> ops{};
+  std::vector<gvertex<double>> points{};
+  // Largest distance of a point from the origin.
+  double radius{0};
+
+  // Bitmap glyphs: the image (R colours, by row), and the box it covers
+  // (bigpts, unrotated, y down) relative to the glyph's origin.
+  std::vector<unsigned int> raster{};
+  gvertex<int> wh{0, 0};
+  grect<double> box{0, 0, 0, 0};
+};
+
+// The font of a glyph run as R gives it (R >= 4.3): a file and the index of
+// the font in it, with the family, weight and style R reports.
+class GlyphFace
+{
+ public:
+  std::string file{};
+  int index{0};
+  std::string family{};
+  double weight{400};
+  // Values as in R_ext/GraphicsEngine.h: 1 normal, 2 italic, 3 oblique.
+  int style{1};
+};
+
+struct Glyph
+{
+  uint32_t id;
+  gvertex<double> pos;          // origin of the glyph
+  const GlyphOutline* outline;  // null if the font gave none
+};
+
+// A run of glyphs of one font, size and rotation (R >= 4.3, glyph()): glyph
+// IDs at positions, each rotated by rot degrees (anticlockwise) about its
+// origin. Their outlines were taken from the font when R drew them. Shared
+// and unchanged once recorded.
+class GlyphRun
+{
+ public:
+  std::shared_ptr<const GlyphFace> face{};
+  double size{12};  // bigpts
+  double rot{0};
+  std::vector<Glyph> glyphs{};
+  // The outlines the glyphs point to.
+  std::vector<std::shared_ptr<const GlyphOutline>> outlines{};
+};
+
+// A glyph run drawn in a colour.
+class Glyphs : public DrawCall
+{
+ public:
+  void visit(draw_call_visitor* t_visitor) const override;
+
+  color_t col;
+  const GlyphRun* run;
+};
+
 using clip_path_ptr = std::shared_ptr<const ClipPath>;
 
 // A clip region: a rectangle, or a clipping path that replaces it (as in R's
@@ -444,6 +519,7 @@ struct DrawState
 using pattern_ptr = std::shared_ptr<const Pattern>;
 using mask_ptr = std::shared_ptr<const Mask>;
 using group_ptr = std::shared_ptr<const Group>;
+using glyph_run_ptr = std::shared_ptr<const GlyphRun>;
 
 // Storage unit of a draw stream. Records never span chunks.
 struct DrawChunk
@@ -462,9 +538,10 @@ struct DrawChunk
 // graphics context field where it changes, then one per draw call with its
 // geometry. Consecutive circles, rects or lines without a change between
 // them share a record. Full chunks are immutable and shared by copies.
-// Fills can reference a pattern, draw calls a mask, and paths and group uses
-// their outlines and group: the stream holds the patterns, masks, paths and
-// groups its records use, by index.
+// Fills can reference a pattern, draw calls a mask, paths and group uses
+// their outlines and group, and glyph draw calls their run: the stream holds
+// the patterns, masks, paths, groups and glyph runs its records use, by
+// index.
 class DrawStream
 {
  public:
@@ -502,6 +579,7 @@ class DrawStream
                    const clip_path_ptr& t_path, const mask_ptr& t_mask);
   void group(const group_ptr& t_group, const Transform& t_transform,
              const mask_ptr& t_mask);
+  void glyphs(color_t t_col, const glyph_run_ptr& t_run, const mask_ptr& t_mask);
 
   // Moves the draw calls of t_src (which has no clip records) to the end, in
   // clip t_clip.
@@ -548,6 +626,8 @@ class DrawStream
   std::unordered_map<const ClipPath*, int32_t> m_path_index{};
   std::vector<group_ptr> m_groups{};
   std::unordered_map<const Group*, int32_t> m_group_index{};
+  std::vector<glyph_run_ptr> m_glyph_runs{};
+  std::unordered_map<const GlyphRun*, int32_t> m_glyph_run_index{};
 
   uint8_t* reserve(std::size_t t_size);
   void commit(const uint8_t* t_end);
@@ -578,6 +658,7 @@ struct DrawViews
   Raster raster;
   StrokeFill stroke_fill;
   GroupUse use;
+  Glyphs glyphs;
 };
 
 // Forward pass over the draw calls of a stream.
@@ -749,7 +830,8 @@ class Group
 // path. Rects are recorded as polygons in the order of their corners (which
 // the winding rule depends on), polylines as open outlines (filled as if
 // closed), and lines too in stroked and filled paths (in clipping paths they
-// have no area); text and rasters add nothing. Shared and unchanged once
+// have no area). Glyphs add their outlines as polygons, as R's Cairo device
+// adds glyph paths; text and rasters add nothing. Shared and unchanged once
 // recorded.
 class ClipPath
 {
@@ -814,6 +896,8 @@ void for_each_outline(const ClipPath& t_path, CircleFn&& t_circle, PolyFn&& t_po
 
     void visit(const GroupUse*) override {}
 
+    void visit(const Glyphs*) override {}
+
     void visit(const Circle* t_dc) override { circle(t_dc->pos, t_dc->radius); }
 
     void visit(const Line* t_dc) override
@@ -840,6 +924,125 @@ void for_each_outline(const ClipPath& t_path, CircleFn&& t_circle, PolyFn&& t_po
   } v(t_circle, t_poly);
 
   for_each_draw_call(t_path.outlines, [&](const DrawCall& t_dc) { t_dc.visit(&v); });
+}
+
+// Maps the outline of a glyph (size 1, y down) to device coordinates: scaled
+// by the run's size, rotated about the glyph's origin and moved there.
+class glyph_placement
+{
+ public:
+  explicit glyph_placement(const GlyphRun& t_run)
+      : m_c(std::cos(t_run.rot * 3.14159265358979323846 / 180))
+      , m_s(std::sin(t_run.rot * 3.14159265358979323846 / 180))
+      , m_size(t_run.size)
+  {
+  }
+
+  // A point of the outline of the glyph at t_origin.
+  gvertex<double> outline(gvertex<double> t_origin, gvertex<double> t_q) const
+  {
+    return rotated(t_origin, {t_q.x * m_size, t_q.y * m_size});
+  }
+
+  // t_q (bigpts, relative to t_origin) rotated about t_origin.
+  gvertex<double> rotated(gvertex<double> t_origin, gvertex<double> t_q) const
+  {
+    return {t_origin.x + m_c * t_q.x + m_s * t_q.y,
+            t_origin.y - m_s * t_q.x + m_c * t_q.y};
+  }
+
+ private:
+  double m_c, m_s, m_size;
+};
+
+// Visits the outlines of the glyphs of t_run in device coordinates: per
+// contour t_move(p), then t_line(p), t_quad(p0, c, p) and t_cubic(c1, c2, p)
+// (p0 is the current point), and t_close(). Bitmap glyphs are left out.
+template <typename Move, typename LineTo, typename Quad, typename Cubic, typename Close>
+void for_each_glyph_contour(const GlyphRun& t_run, Move&& t_move, LineTo&& t_line,
+                            Quad&& t_quad, Cubic&& t_cubic, Close&& t_close)
+{
+  const glyph_placement place(t_run);
+  for (const auto& g : t_run.glyphs)
+  {
+    if (g.outline == nullptr)
+    {
+      continue;
+    }
+    const gvertex<double>* p = g.outline->points.data();
+    gvertex<double> cur{0, 0};
+    bool open = false;
+    for (const uint8_t op : g.outline->ops)
+    {
+      switch (op)
+      {
+        case GlyphOutline::MOVE:
+          if (open)
+          {
+            t_close();
+          }
+          cur = place.outline(g.pos, *p++);
+          t_move(cur);
+          open = true;
+          break;
+        case GlyphOutline::LINE:
+          cur = place.outline(g.pos, *p++);
+          t_line(cur);
+          break;
+        case GlyphOutline::QUAD:
+        {
+          const auto c = place.outline(g.pos, p[0]);
+          const auto e = place.outline(g.pos, p[1]);
+          p += 2;
+          t_quad(cur, c, e);
+          cur = e;
+          break;
+        }
+        default:
+        {
+          const auto c1 = place.outline(g.pos, p[0]);
+          const auto c2 = place.outline(g.pos, p[1]);
+          const auto e = place.outline(g.pos, p[2]);
+          p += 3;
+          t_cubic(c1, c2, e);
+          cur = e;
+          break;
+        }
+      }
+    }
+    if (open)
+    {
+      t_close();
+    }
+  }
+}
+
+// Visits the bitmap glyphs of t_glyphs as rasters (rotated about their
+// bottom left corner, as R rotates rasters), in the draw call's clip and
+// mask.
+template <typename F>
+void for_each_glyph_image(const Glyphs& t_glyphs, F&& t_fun)
+{
+  const GlyphRun& run = *t_glyphs.run;
+  const glyph_placement place(run);
+  Raster r;
+  r.clip_id = t_glyphs.clip_id;
+  r.mask = t_glyphs.mask;
+  r.rot = run.rot;
+  r.interpolate = true;
+  for (const auto& g : run.glyphs)
+  {
+    const GlyphOutline* o = g.outline;
+    if (o == nullptr || o->raster.empty())
+    {
+      continue;
+    }
+    const auto bl = place.rotated(g.pos, {o->box.x, o->box.y + o->box.height});
+    r.raster = {o->raster.data(), o->raster.size()};
+    r.wh = o->wh;
+    r.rect = {bl.x, bl.y - o->box.height, o->box.width, o->box.height};
+    t_fun(static_cast<const Raster&>(r));
+  }
 }
 
 }  // namespace renderers

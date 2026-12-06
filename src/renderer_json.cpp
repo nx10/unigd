@@ -531,6 +531,34 @@ void RendererJSON::visit(const GroupUse* t_use)
       num(t.xx), num(t.yx), num(t.xy), num(t.yy), num(t.x0), num(t.y0));
 }
 
+// Glyph IDs of a font file at their positions (the outlines are not
+// written).
+void RendererJSON::visit(const Glyphs* t_glyphs)
+{
+  static const char* const styles[] = {"normal", "italic", "oblique"};
+  const GlyphRun& run = *t_glyphs->run;
+  const GlyphFace& face = *run.face;
+  fmt::format_to(
+      std::back_inserter(os),
+      R""("type": "glyphs", "clip_id": {}, "col": "{}", "size": {:.2f}, "rot": {:.2f}, "font": {{ "file": )"",
+      t_glyphs->clip_id, hexcol(t_glyphs->col), num(run.size), num(run.rot));
+  json_string(os, face.file);
+  fmt::format_to(std::back_inserter(os), R""(, "index": {}, "family": )"", face.index);
+  json_string(os, face.family);
+  fmt::format_to(std::back_inserter(os),
+                 R""(, "weight": {:.0f}, "style": "{}" }}, "glyphs": [)"",
+                 num(face.weight),
+                 face.style >= 1 && face.style <= 3 ? styles[face.style - 1] : "normal");
+  for (std::size_t i = 0; i < run.glyphs.size(); ++i)
+  {
+    const Glyph& g = run.glyphs[i];
+    fmt::format_to(std::back_inserter(os),
+                   R""({}{{ "id": {}, "x": {:.2f}, "y": {:.2f} }})"", i > 0 ? ", " : " ",
+                   g.id, num(g.pos.x), num(g.pos.y));
+  }
+  fmt::format_to(std::back_inserter(os), " ]");
+}
+
 void RendererJSON::visit(const Raster* t_raster)
 {
   fmt::format_to(

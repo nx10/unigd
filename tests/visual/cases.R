@@ -53,6 +53,29 @@ quad_raster <- function() {
 
 has_textshaping <- function() requireNamespace("textshaping", quietly = TRUE)
 
+# A glyph run of `txt` shaped by textshaping, rotated by `rot` degrees about
+# its left end (the glyphs and the baseline), anchored at its centre.
+shaped_glyphs <- function(txt, size, family = "sans", col = NA, rot = 0, ...) {
+  sh <- textshaping::shape_text(txt, size = size, family = family, ...)$shape
+  key <- paste(sh$font_path, sh$font_index)
+  fonts <- unique(key)
+  font_list <- do.call(grDevices::glyphFontList, lapply(fonts, function(f) {
+    r <- sh[match(f, key), ]
+    grDevices::glyphFont(r$font_path, r$font_index, family, 400, "normal")
+  }))
+  a <- rot / 180 * pi
+  x <- sh$x_offset * cos(a) - sh$y_offset * sin(a)
+  y <- sh$x_offset * sin(a) + sh$y_offset * cos(a)
+  w <- max(sh$cell_x1)
+  grDevices::glyphInfo(
+    sh$index, x, y, match(key, fonts), sh$font_size, font_list,
+    grDevices::glyphWidth(w), grDevices::glyphHeight(size),
+    hAnchor = grDevices::glyphAnchor(c(0, w / 2 * cos(a)), c("left", "centre")),
+    vAnchor = grDevices::glyphAnchor(c(0, w / 2 * sin(a)), c("bottom", "centre")),
+    col = col, rot = rot
+  )
+}
+
 extends <- c("pad", "repeat", "reflect", "none")
 
 # Four bands, one per extend mode, each filled by fill(extend).
@@ -1163,24 +1186,76 @@ visual_cases <- list(
   }, known = list(tikz = "patterns: mean colour, masks: drawn unmasked, compositing: operators fall back to over"),
   desc = "A filled path with a gradient, one through a mask, one in a group."),
 
-  # ---- Engine features (not implemented in unigd yet) -------------------
+  # ---- Glyphs -------------------------------------------------------------
 
-  vcase("eng_glyphs", "engine", function() {
+  vcase("eng_glyphs", "glyphs", function() {
     grid::grid.newpage()
     if (!has_textshaping()) {
       grid::grid.text("textshaping not installed")
       return(invisible())
     }
-    font <- systemfonts::match_fonts("sans")
-    s <- textshaping::shape_text("Glyphs", size = 36, path = font$path,
-                                 index = font$index)$shape
-    gf <- grDevices::glyphFont(font$path, font$index, "sans", 400, "normal")
-    gi <- grDevices::glyphInfo(s$index, s$x_offset, -s$y_offset,
-                               rep(1L, nrow(s)), rep(36, nrow(s)), grDevices::glyphFontList(gf),
-                               grDevices::glyphWidth(max(s$x_offset) + 40),
-                               grDevices::glyphHeight(40))
-    grid::grid.glyph(gi)
-  }, expect = "unsupported", desc = "Pre-shaped glyph runs (R 4.3 glyph API; also the path for variable fonts).")
+    grid::grid.glyph(shaped_glyphs("Glyphs, shaped", 32), y = 0.65)
+    grid::grid.glyph(shaped_glyphs("AVATAR office ffi", 22, col = "darkred"), y = 0.3)
+  }, desc = "Glyph runs shaped by textshaping (kerning, ligatures), drawn with grid.glyph()."),
+
+  vcase("eng_glyphs_rot", "glyphs", function() {
+    grid::grid.newpage()
+    if (!has_textshaping()) {
+      grid::grid.text("textshaping not installed")
+      return(invisible())
+    }
+    grid::grid.glyph(shaped_glyphs("Rotated 30", 24, rot = 30), x = 0.3, y = 0.5)
+    grid::grid.glyph(shaped_glyphs("Up 90", 20, rot = 90, col = "navy"), x = 0.65, y = 0.5)
+    grid::grid.glyph(shaped_glyphs("Down -45", 18, rot = -45, col = "darkgreen"), x = 0.85,
+                     y = 0.5)
+  }, desc = "Glyph runs rotated: each glyph about its origin, origins along the rotated baseline."),
+
+  vcase("eng_glyphs_fonts", "glyphs", function() {
+    grid::grid.newpage()
+    if (!has_textshaping()) {
+      grid::grid.text("textshaping not installed")
+      return(invisible())
+    }
+    grid::grid.glyph(shaped_glyphs("Serif and Sans", 22, family = "serif"), y = 0.85)
+    grid::grid.glyph(shaped_glyphs("Monospace 0O1l", 20, family = "mono", col = "#0000FF"),
+                     y = 0.65)
+    grid::grid.glyph(shaped_glyphs("Bold italic", 22, weight = "bold", italic = TRUE,
+                                   col = "#C0302080"), y = 0.45)
+    # fallback fonts from shaping: one run per font
+    grid::grid.glyph(shaped_glyphs("Fallback 日本語 Δα", 22),
+                     y = 0.2)
+  }, desc = "Glyph runs in several fonts and colours, with fallback fonts from shaping."),
+
+  vcase("eng_glyphs_features", "glyphs", function() {
+    grid::grid.newpage()
+    if (!has_textshaping()) {
+      grid::grid.text("textshaping not installed")
+      return(invisible())
+    }
+    word <- function(col = NA) grid::glyphGrob(shaped_glyphs("Glyph", 40, col = col))
+    # in a group's source (ragg ignores operators other than over for glyphs;
+    # testthat checks multiply against R's Cairo device)
+    grid::pushViewport(grid::viewport(x = 0.25, y = 0.75, width = 0.5, height = 0.5))
+    grid::grid.group(word("#2060C0A0"), "over",
+                     grid::rectGrob(width = 0.6, gp = grid::gpar(fill = "gold", col = NA)))
+    grid::popViewport()
+    # as a mask
+    grid::pushViewport(grid::viewport(x = 0.75, y = 0.75, width = 0.5, height = 0.5,
+                                      mask = word()))
+    grid::grid.rect(gp = grid::gpar(fill = grid::linearGradient(c("red", "blue")), col = NA))
+    grid::popViewport()
+    # as a clipping path
+    grid::pushViewport(grid::viewport(x = 0.25, y = 0.25, width = 0.5, height = 0.5,
+                                      clip = word()))
+    grid::grid.rect(gp = grid::gpar(fill = "orange", col = NA))
+    grid::grid.segments(0, 0, 1, 1, gp = grid::gpar(lwd = 4))
+    grid::popViewport()
+    # stroked and filled outlines
+    grid::pushViewport(grid::viewport(x = 0.75, y = 0.25, width = 0.5, height = 0.5))
+    grid::grid.fillStroke(word(), gp = grid::gpar(fill = "plum", col = "black", lwd = 1.5))
+    grid::popViewport()
+  }, known = list(tikz = "masks: drawn unmasked, patterns: mean colour"),
+  desc = "Glyphs in a group, as a mask, as a clipping path, and stroked and filled.")
 )
 
 names(visual_cases) <- vapply(visual_cases, `[[`, "", "name")
