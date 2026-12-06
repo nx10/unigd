@@ -105,17 +105,6 @@ bool find(const std::string& id, renderer_map_entry* renderer)
   return false;
 }
 
-bool find_generator(const std::string& id, renderer_gen* renderer)
-{
-  renderer_map_entry renderer_str;
-  if (find(id, &renderer_str))
-  {
-    *renderer = renderer_str.generator;
-    return true;
-  }
-  return false;
-}
-
 bool find_info(const std::string& id, unigd_renderer_info* renderer)
 {
   renderer_map_entry renderer_str;

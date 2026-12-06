@@ -1,4 +1,3 @@
-#include <R_ext/Utils.h>
 #include <algorithm>  // std::max
 #include <cerrno>
 #include <climits>
@@ -11,21 +10,16 @@
 
 #include <cpp11/as.hpp>
 #include <cpp11/data_frame.hpp>
-#include <cpp11/function.hpp>
 #include <cpp11/integers.hpp>
 #include <cpp11/list.hpp>
 #include <cpp11/logicals.hpp>
 #include <cpp11/raws.hpp>
 #include <cpp11/strings.hpp>
 
-#include "debug_print.h"
-#include "generic_dev.h"
 #include "r_thread.h"
-#include "renderer_svg.h"
 #include "renderers.h"
 #include "unigd_dev.h"
 #include "unigd_version.h"
-#include "uuid.h"
 
 namespace
 {
@@ -85,8 +79,6 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
 [[cpp11::register]] cpp11::list unigd_info_(int devnum)
 {
-  /*auto dev = validate_unigddev(devnum);*/
-
   using namespace cpp11::literals;
   return cpp11::writable::list{"version"_nm =
                                    cpp11::writable::list{"unigd"_nm = UNIGD_VERSION}};
@@ -98,8 +90,6 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
 
   const auto renderers = unigd::renderers::renderers();
 
-  cpp11::writable::list rens{static_cast<R_xlen_t>(renderers->size())};
-
   const R_xlen_t nren = renderers->size();
   cpp11::writable::strings ren_id{nren};
   cpp11::writable::strings ren_mime{nren};
@@ -107,7 +97,7 @@ inline std::shared_ptr<unigd::unigd_device> validate_unigddev(int devnum)
   cpp11::writable::strings ren_name{nren};
   cpp11::writable::strings ren_type{nren};
   cpp11::writable::logicals ren_text;
-  ren_text.resize(nren);  // R cpp11 bug?
+  ren_text.resize(nren);
   cpp11::writable::strings ren_descr{nren};
 
   R_xlen_t i = 0;

@@ -13,9 +13,6 @@ namespace unigd
 {
 namespace renderers
 {
-// regex for refactoring:
-// ([Rr]ect|[Tt]ext|[Cc]ircle|[Ll]ine|[Pp]olyline|[Pp]olygon|[Pp]ath|[Rr]aster)
-
 class render_target : public ex::render_data
 {
  public:
@@ -42,7 +39,6 @@ struct renderer_map_entry
 };
 
 bool find(const std::string& id, renderer_map_entry* renderer);
-bool find_generator(const std::string& id, renderer_gen* renderer);
 bool find_info(const std::string& id, unigd_renderer_info* renderer);
 const std::unordered_map<std::string, renderer_map_entry>* renderers();
 }  // namespace renderers

@@ -9,7 +9,6 @@
 #include <thread>
 
 #include <cpp11/doubles.hpp>
-#include <cpp11/function.hpp>
 #include <cpp11/integers.hpp>
 #include <cpp11/list.hpp>
 #define R_NO_REMAP

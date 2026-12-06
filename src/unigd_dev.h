@@ -3,14 +3,13 @@
 
 #include <atomic>
 #include <chrono>
-#include <compat/optional.hpp>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -188,22 +187,14 @@ class unigd_device : public generic_dev<unigd_device>
 
   // Asynchronous access (any thread)
 
-  // Without t_wait, calls that need the R thread wait for it indefinitely
-  // (requests deferred by drawing give up 10 s after the first deferral). With
-  // t_wait, they wait at most that long overall for R to start them (once started they
-  // run to completion); if R does not, the status is UNIGD_CALL_BUSY, the queued task is
-  // skipped when R gets to it, and the client is notified once R runs tasks again. A busy
-  // render then returns the stored page at its stored size. A t_wait of 0 queues no task:
-  // it only reports UNIGD_CALL_BUSY.
+  // t_wait: see the *_wait calls in unigd_api_v1.h.
   std::unique_ptr<ex::render_data> api_render(
       ex::renderer_id_t t_renderer_id, ex::plot_id_t t_plot_id, double t_width,
-      double t_height, double t_scale,
-      std::experimental::optional<std::chrono::milliseconds> t_wait,
+      double t_height, double t_scale, std::optional<std::chrono::milliseconds> t_wait,
       UNIGD_CALL_STATUS* t_status);
-  UNIGD_CALL_STATUS api_remove(
-      ex::plot_id_t t_id, std::experimental::optional<std::chrono::milliseconds> t_wait);
-  UNIGD_CALL_STATUS api_clear(
-      std::experimental::optional<std::chrono::milliseconds> t_wait);
+  UNIGD_CALL_STATUS api_remove(ex::plot_id_t t_id,
+                               std::optional<std::chrono::milliseconds> t_wait);
+  UNIGD_CALL_STATUS api_clear(std::optional<std::chrono::milliseconds> t_wait);
   // What a stored plot draws. Any thread, never waits for R.
   bool api_plot_stats(ex::plot_id_t t_id, page_store::page_stats* t_stats);
 
@@ -372,7 +363,7 @@ class unigd_device : public generic_dev<unigd_device>
   void end_failed_replay(pDevDesc dd, Rboolean t_record);
 
   // Plot ID (or ex::plot_id_newest) to absolute index. R thread only.
-  std::experimental::optional<int> resolve_plot_id(ex::plot_id_t t_id);
+  std::optional<int> resolve_plot_id(ex::plot_id_t t_id);
 
   // Bounded wait of a *_wait call: until t_deadline; t_queue false (a wait of
   // 0) queues no task at all.
@@ -388,10 +379,8 @@ class unigd_device : public generic_dev<unigd_device>
   // can not run now; the call is then queued again shortly. With t_wait, if
   // no attempt has run t_fun within it, returns t_fail and sets *t_busy.
   template <typename T, typename F>
-  T run_on_r_thread(F t_fun, T t_fail, std::experimental::optional<r_wait> t_wait,
-                    bool* t_busy);
-  static std::experimental::optional<r_wait> to_r_wait(
-      std::experimental::optional<std::chrono::milliseconds> t_wait);
+  T run_on_r_thread(F t_fun, T t_fail, std::optional<r_wait> t_wait, bool* t_busy);
+  static std::optional<r_wait> to_r_wait(std::optional<std::chrono::milliseconds> t_wait);
   // R runs tasks: send a pending notification unless R is drawing.
   void notify_if_idle();
 
@@ -399,7 +388,7 @@ class unigd_device : public generic_dev<unigd_device>
   // there (printed) instead of crossing C++ frames or being dropped
   // mid-unwind. Interrupts are handed back to R.
   template <typename T, typename F>
-  std::experimental::optional<T> run_protected(F& t_fun, T t_fail);
+  std::optional<T> run_protected(F& t_fun, T t_fail);
 
   const FontCacheEntry& resolve_font(const char* family, int face);
   // Font fallback (UTF-8 input must be valid, see sanitize_utf8()).
@@ -508,8 +497,6 @@ class unigd_device : public generic_dev<unigd_device>
   // 64 MiB).
   std::size_t m_glyph_image_bytes{0};
   GlyphFaceCache& glyph_face(SEXP t_font);
-  // systemfonts can draw bitmap glyphs.
-  bool glyph_images();
   // The outline of glyph t_id, or for a bitmap glyph its image at t_size in
   // colour t_col; null if the font has neither.
   std::shared_ptr<const renderers::GlyphOutline> glyph_outline(GlyphFaceCache& t_face,

@@ -12,7 +12,6 @@
 #include <cstring>
 #include <string>
 
-#include "debug_print.h"
 #include "plot_history.h"
 
 namespace unigd
@@ -120,7 +119,6 @@ bool PlotHistory::put_current(R_xlen_t t_index, pDevDesc dd)
     }
     catch (...)
     {
-      debug_print("GEcreateSnapshot error\n");
       return false;
     }
     return true;

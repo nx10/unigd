@@ -732,14 +732,9 @@ void RendererCairo::end_mask()
   cairo_restore(cr);
 }
 
-// As R's Cairo device, each fill and each stroke of a masked shape is drawn
-// in a group that is painted through the mask.
-// R's Cairo device draws each shape of a group's source with operator clear
-// or source in a group of its own that it paints with the operator, which
-// replaces all within the clip: clear leaves nothing, source the shape. That
-// is clearing the clip region, and for source drawing the shape over it.
-// Masked shapes are drawn in a group anyway, painted through the mask with
-// the operator.
+// As R's Cairo device: masked shapes, and shapes drawn with operator clear
+// or source, are drawn in a group of their own that is painted (through
+// the mask) with the operator.
 bool RendererCairo::begin_op()
 {
   const cairo_operator_t op = cairo_get_operator(cr);
@@ -2087,9 +2082,7 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
   TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
   TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
 
-  // Used to be COMPRESSION_DEFLATE but:
-  // TIFFWriteDirectorySec: Warning, Creating TIFF with legacy Deflate codec identifier,
-  // COMPRESSION_ADOBE_DEFLATE is more widely supported.
+  // libtiff warns that COMPRESSION_DEFLATE is a legacy code.
   TIFFSetField(tiff, TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
   const uint16_t extras[] = {EXTRASAMPLE_ASSOCALPHA};
   TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, EXTRASAMPLE_ASSOCALPHA, extras);

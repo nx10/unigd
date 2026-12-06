@@ -24,11 +24,6 @@ unigd_find_results find_results::c_repr()
 // No C++ exception may cross the C ABI: every entry point catches all
 // exceptions and reports failure through its return value.
 
-int api_test_fun()
-{
-  return 7;
-}
-
 void api_log(const char* t_message)
 {
   try
@@ -137,7 +132,7 @@ unigd_device_state api_device_state(UNIGD_HANDLE ugd_handle)
   return {0, 0, false};
 }
 
-using opt_wait = std::experimental::optional<std::chrono::milliseconds>;
+using opt_wait = std::optional<std::chrono::milliseconds>;
 
 UNIGD_CALL_STATUS api_plots_clear_wait(UNIGD_HANDLE ugd_handle, uint32_t wait_ms)
 {
@@ -149,7 +144,7 @@ UNIGD_CALL_STATUS api_plots_clear_wait(UNIGD_HANDLE ugd_handle, uint32_t wait_ms
 bool api_plots_clear(UNIGD_HANDLE ugd_handle)
 {
   const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  return ugd->device->api_clear(std::experimental::nullopt) == UNIGD_CALL_OK;
+  return ugd->device->api_clear(std::nullopt) == UNIGD_CALL_OK;
 }
 
 UNIGD_CALL_STATUS api_plots_remove_wait(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id,
@@ -162,7 +157,7 @@ UNIGD_CALL_STATUS api_plots_remove_wait(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID i
 bool api_plots_remove(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id)
 {
   const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
-  return ugd->device->api_remove(id, std::experimental::nullopt) == UNIGD_CALL_OK;
+  return ugd->device->api_remove(id, std::nullopt) == UNIGD_CALL_OK;
 }
 
 UNIGD_RENDER_HANDLE render_create(UNIGD_HANDLE ugd_handle, UNIGD_RENDERER_ID renderer_id,
@@ -206,7 +201,7 @@ UNIGD_RENDER_HANDLE api_render_create(UNIGD_HANDLE ugd_handle,
 {
   UNIGD_CALL_STATUS status;
   return render_create(ugd_handle, renderer_id, plot_id, render_args, render_access,
-                       std::experimental::nullopt, &status);
+                       std::nullopt, &status);
 }
 
 UNIGD_RENDER_HANDLE api_render_create_wait(UNIGD_HANDLE ugd_handle,

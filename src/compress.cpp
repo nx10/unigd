@@ -1,6 +1,5 @@
 #include "compress.h"
 
-#include <string>
 #include <vector>
 #include <zlib.h>
 
@@ -8,27 +7,23 @@ namespace unigd
 {
 namespace compr
 {
-template <typename charTypeIn, typename charTypeOut>
-inline std::vector<charTypeOut> compressToGzip(const charTypeIn* input, size_t inputSize)
+std::vector<uint8_t> compress(const uint8_t* input, size_t input_size)
 {
-  static_assert(sizeof(charTypeIn) == 1, "input not a char type");
-  static_assert(sizeof(charTypeOut) == 1, "output not a char type vector");
-
   z_stream zs;
   zs.zalloc = Z_NULL;
   zs.zfree = Z_NULL;
   zs.opaque = Z_NULL;
-  zs.avail_in = static_cast<uInt>(inputSize);
+  zs.avail_in = static_cast<uInt>(input_size);
   zs.next_in = (Bytef*)input;
 
   int ret = deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 | 16, 8,
                          Z_DEFAULT_STRATEGY);
   if (ret != Z_OK)
   {
-    return std::vector<charTypeOut>{};
+    return {};
   }
 
-  std::vector<charTypeOut> buffer;
+  std::vector<uint8_t> buffer;
 
   for (;;)
   {
@@ -42,7 +37,7 @@ inline std::vector<charTypeOut> compressToGzip(const charTypeIn* input, size_t i
     if (ret == Z_STREAM_ERROR)
     {
       deflateEnd(&zs);
-      return std::vector<charTypeOut>{};
+      return {};
     }
     buffer.resize(old_size + (chunk_size - zs.avail_out));
 
@@ -53,16 +48,6 @@ inline std::vector<charTypeOut> compressToGzip(const charTypeIn* input, size_t i
   }
   deflateEnd(&zs);
   return buffer;
-}
-
-std::vector<uint8_t> compress(const uint8_t* input, size_t input_size)
-{
-  return compressToGzip<uint8_t, uint8_t>(input, input_size);
-}
-
-std::vector<unsigned char> compress_str(const std::string& s)
-{
-  return compressToGzip<char, unsigned char>(s.c_str(), s.size());
 }
 
 }  // namespace compr

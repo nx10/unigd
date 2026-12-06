@@ -5,7 +5,6 @@
 #include <functional>
 
 #include <fmt/compile.h>
-#include <fmt/ostream.h>
 
 #include "base_64.h"
 #include "compress.h"

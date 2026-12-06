@@ -40,7 +40,7 @@
 #include <Rinternals.h>
 
 #include <cairo.h>
-#include <compat/optional.hpp>
+#include <optional>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <unigd_api_v1.h>
