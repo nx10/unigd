@@ -1,0 +1,37 @@
+# Builds unigd for WebAssembly as r-universe does (rwasm in r-universe's
+# build-wasm image) and runs a smoke test and the tests in webR under Node.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+name: wasm
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    name: webR
+    runs-on: ubuntu-latest
+    container: ghcr.io/r-universe-org/build-wasm:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build source package
+        run: |
+          chmod +x configure cleanup
+          R CMD build --no-build-vignettes --no-manual .
+
+      - name: Build WebAssembly binary
+        run: Rscript -e 'rwasm::build(Sys.glob("unigd_*.tar.gz"), out_dir = "wasm")'
+
+      - name: Install webR for Node
+        # webR 0.6 runs R 4.6, as the build image.
+        run: npm install --prefix .github/wasm --no-save webr@0.6
+
+      - name: Test in webR
+        run: node .github/wasm/run.mjs . .github/wasm/check.R

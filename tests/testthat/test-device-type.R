@@ -7,6 +7,7 @@ test_that("internal functions reject devices that are not unigd devices", {
 })
 
 test_that("closing the device releases a pending C API call", {
+  skip_on_wasm("calls the C API from another thread")
   tf <- tempfile(fileext = ".pdf")
   pdf(tf)
   other <- dev.cur()

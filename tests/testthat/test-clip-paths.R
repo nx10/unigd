@@ -156,6 +156,7 @@ test_that("an error in a clipping path keeps the page drawing", {
 })
 
 test_that("a clipping path error at top level drops the failed drawing", {
+  skip_on_wasm("starts R subprocesses")
   # R cleans up (GEonExit) before the C++ frames of the clipping path unwind;
   # run in a script so the error reaches top level.
   skip_on_cran()
@@ -208,6 +209,7 @@ test_that("a clipping path error at top level drops the failed drawing", {
 })
 
 test_that("the device counts as drawing while a clipping path is recorded", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))

@@ -113,6 +113,7 @@ test_that("an error in a path keeps the page drawing", {
 })
 
 test_that("the device counts as drawing while a path is recorded", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))

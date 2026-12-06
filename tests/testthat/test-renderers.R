@@ -15,6 +15,27 @@ test_that("Cairo renderers fail cleanly on invalid sizes", {
   expect_gt(length(ugd_render(as = "png", width = 300, height = 200)), 0)
 })
 
+test_that("Cairo renderers stroke dashed curves", {
+  # Crashed webR's Cairo, see flatten_curves() in renderer_cairo.cpp.
+  for (r in intersect(c("png", "pdf", "ps", "tiff"), ugd_renderers()$id)) {
+    out <- render_as(r, {
+      grid::grid.circle(0.5, 0.5, r = 0.3, gp = grid::gpar(col = "red", lty = "dashed"))
+      symbols(0.5, 0.5, circles = 0.2, inches = FALSE, lty = 3)
+    })
+    expect_gt(length(out), 0)
+  }
+  if ("png" %in% ugd_renderers()$id && requireNamespace("png", quietly = TRUE)) {
+    px <- png::readPNG(render_as("png", {
+      grid::grid.circle(0.5, 0.5, r = 0.4, gp = grid::gpar(col = "red", lwd = 4, lty = "dashed"))
+    }))
+    # Dashes all around the circle, nothing at its centre.
+    red <- px[, , 1] > 0.8 & px[, , 2] < 0.3
+    expect_true(all(c(sum(red[1:100, 1:150]), sum(red[1:100, 151:300]),
+                      sum(red[101:200, 1:150]), sum(red[101:200, 151:300])) > 20))
+    expect_false(any(red[90:110, 140:160]))
+  }
+})
+
 test_that("SVG escapes font family and stays well-formed", {
   font <- systemfonts::font_info("sans")$path[1]
   fonts <- list(sans = list(plain = list(alias = "Fo\"o<&>'s", file = font)))

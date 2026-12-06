@@ -136,6 +136,12 @@ fi
 
 OS=$(uname -s)
 
+# webR (rwasm puts a uname reporting Emscripten on PATH).
+WASM=no
+case "$OS:$CC" in
+  Emscripten:*|*:emcc*|*:*/emcc*) WASM=yes ;;
+esac
+
 # PKG_CONFIG may carry arguments, e.g. 'pkgconf --env-only'.
 PKG_CONFIG_USER=$PKG_CONFIG
 PKG_CONFIG=${PKG_CONFIG:-pkg-config}
@@ -261,6 +267,32 @@ dedup_flags() {
   printf '%s' "${_out% }"
 }
 
+# Emscripten links side modules with --whole-archive, so an archive listed
+# twice defines its symbols twice. There, keep only the last of repeated -l
+# flags (as rwasm's pkg-config wrapper does within one call).
+link_libs() {
+  if [ "$WASM" != yes ]; then
+    printf '%s' "$1"
+    return
+  fi
+  _rev=""
+  for _f in $1; do
+    _rev="$_f $_rev"
+  done
+  _out=""
+  _seen=" "
+  for _f in $_rev; do
+    case "$_f" in
+      -l*)
+        case "$_seen" in *" $_f "*) continue ;; esac
+        _seen="$_seen$_f "
+        ;;
+    esac
+    _out="$_f $_out"
+  done
+  printf '%s' "${_out% }"
+}
+
 # -I flags for <root>/<sub> for every existing root.
 incsub_flags() {
   _sub=$1
@@ -294,9 +326,10 @@ try_link() {
     _need_cflags="$_need_cflags $(getv "cflags_$_n")"
     _need_libs="$_need_libs $(getv "libs_$_n")"
   done
+  _link=$(link_libs "$tried_libs $_need_libs")
   log ""
-  log "+ $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $tried_libs $_need_libs"
-  $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $tried_libs $_need_libs >> "$LOGFILE" 2>&1
+  log "+ $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags $_src -o $CONFTEST_DIR/conftest $LDFLAGS $_link"
+  $_cc $tried_cflags $_need_cflags $CPPFLAGS $_ccflags "$_src" -o "$CONFTEST_DIR/conftest" $LDFLAGS $_link >> "$LOGFILE" 2>&1
 }
 
 # try_fallbacks <id> <cflags> <ldprefix> <source label>
@@ -570,7 +603,7 @@ for id in $UNIGD_LIBS; do
 done
 
 ALL_CPPFLAGS=$(dedup_flags "$ALL_CPPFLAGS")
-ALL_LIBS=$(dedup_flags "$ALL_LIBS")
+ALL_LIBS=$(link_libs "$(dedup_flags "$ALL_LIBS")")
 
 # R puts LDFLAGS before PKG_LIBS on the link line, so its search paths win.
 LDFLAGS_L=""

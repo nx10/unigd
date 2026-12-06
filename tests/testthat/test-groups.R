@@ -231,6 +231,7 @@ test_that("an error in a group keeps the page drawing and frees the index", {
 })
 
 test_that("a group error at top level drops the failed drawing", {
+  skip_on_wasm("starts R subprocesses")
   # R cleans up (GEonExit) before the C++ frames of the group unwind; run in a
   # script so the error reaches top level.
   skip_on_cran()
@@ -286,6 +287,7 @@ test_that("a group error at top level drops the failed drawing", {
 })
 
 test_that("the device counts as drawing while a group is recorded", {
+  skip_on_wasm("calls the C API from another thread")
   ugd(width = 400, height = 300)
   d <- dev.cur()
   on.exit(close_devices(d))
