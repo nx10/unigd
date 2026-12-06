@@ -57,7 +57,7 @@ test_that("portable SVG background keeps alpha", {
   s <- render_as("svgp", plot.new(), bg = "#FF000080")
   bg <- xml2::xml_find_first(xml2::read_xml(s), "/d1:svg/d1:rect")
   expect_equal(xml2::xml_attr(bg, "fill"), "#FF0000")
-  expect_equal(xml2::xml_attr(bg, "fill-opacity"), "0.50")
+  expect_equal(xml2::xml_attr(bg, "fill-opacity"), ".5")
 })
 
 test_that("SVG dash lengths are in points", {
@@ -67,7 +67,7 @@ test_that("SVG dash lengths are in points", {
   })
   line <- xml2::xml_find_first(xml2::read_xml(s), "//d1:polyline")
   # 4 units of lwd 2 at 1/96 in, in 1/72 in
-  expect_equal(xml2::xml_attr(line, "stroke-dasharray"), "6.00, 6.00")
+  expect_equal(xml2::xml_attr(line, "stroke-dasharray"), "6, 6")
 })
 
 
@@ -203,7 +203,7 @@ test_that("SVG rasters rotate about their bottom-left corner", {
     })
     img <- xml2::xml_find_first(xml2::read_xml(s), "//d1:image")
     a <- vapply(c("x", "y", "height"), function(n) as.numeric(xml2::xml_attr(img, n)), 0)
-    pivot <- sprintf("rotate(-30.00,%.2f,%.2f)", a[1], a[2] + a[3])
+    pivot <- sprintf("rotate(-30,%s,%s)", round(a[1], 2), round(a[2] + a[3], 2))
     expect_match(xml2::xml_attr(img, "transform"), pivot, fixed = TRUE)
   }
 })

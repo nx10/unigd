@@ -241,7 +241,7 @@ test_that("a mask error at top level drops the failed drawing", {
     "  unigd:::unigd_test_call_poll_(3000)",
     "  r <- unigd:::unigd_test_call_finish_()",
     "}",
-    "cat('served', grepl('width=\"333.00\"', r$output, fixed = TRUE), '\\n')",
+    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
     "grid::grid.circle(r = 0.05)",
     "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
     "  simplifyVector = FALSE)",
@@ -284,7 +284,7 @@ test_that("the device counts as drawing while a mask is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_match(res$output, 'width="400"', fixed = TRUE)
 })
 
 test_that("masks survive release, replay at a new size and page removal", {
@@ -396,7 +396,7 @@ test_that("SVG defines masks with their type and refers to them", {
     masks <- xml2::xml_find_all(x, "//d1:defs/d1:mask", ns)
     expect_equal(xml2::xml_attr(masks, "mask-type"), c("alpha", "luminance"), info = as)
     expect_equal(xml2::xml_attr(masks, "maskUnits"), c("userSpaceOnUse", "userSpaceOnUse"))
-    expect_equal(xml2::xml_attr(masks, "width"), c("300.00", "300.00"))
+    expect_equal(xml2::xml_attr(masks, "width"), c("300", "300"))
     ids <- xml2::xml_attr(masks, "id")
     # each masked draw call is masked on its own (not in a style group)
     masked <- xml2::xml_find_all(x, "//d1:g[@mask]", ns)

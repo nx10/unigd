@@ -258,7 +258,7 @@ test_that("a group error at top level drops the failed drawing", {
     "  unigd:::unigd_test_call_poll_(3000)",
     "  r <- unigd:::unigd_test_call_finish_()",
     "}",
-    "cat('served', grepl('width=\"333.00\"', r$output, fixed = TRUE), '\\n')",
+    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
     "grid::grid.circle(r = 0.05)",
     "doc <- function(...) jsonlite::fromJSON(ugd_render(as = 'json', ...),",
     "  simplifyVector = FALSE)",
@@ -304,7 +304,7 @@ test_that("the device counts as drawing while a group is recorded", {
   expect_true(st$served)
   expect_true(res$ok)
   # served without a replay, at the stored size
-  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_match(res$output, 'width="400"', fixed = TRUE)
 })
 
 test_that("groups survive release, replay at a new size and page removal", {
@@ -386,7 +386,7 @@ test_that("SVG defines groups and uses them with their transformation", {
     refs <- sub("^#", "", xml2::xml_attr(uses, "xlink:href", ns))
     expect_equal(refs, ids[c(1, 1, 2)], info = as)
     expect_true(is.na(xml2::xml_attr(uses[[1]], "transform")))
-    expect_match(xml2::xml_attr(uses[[2]], "transform"), "^matrix\\(0\\.4330,")
+    expect_match(xml2::xml_attr(uses[[2]], "transform"), "^matrix\\([.]433,")
     # blended: an isolated group, each source draw call blended and clipped
     expect_match(xml2::xml_attr(groups[[2]], "style"), "isolation: isolate")
     blended <- xml2::xml_find_all(groups[[2]], ".//d1:g[contains(@style, 'mix-blend-mode')]",
@@ -402,8 +402,8 @@ test_that("SVG defines groups and uses them with their transformation", {
     if (as == "svg") {
       # stylesheet rules that reach the copies <use> draws
       expect_equal(xml2::xml_attr(groups, "class"), c("ug", "ug"))
-      expect_match(s, ".ug line, .ug polyline", fixed = TRUE)
-      expect_match(s, ".ug .iw > * { stroke-width: inherit; }", fixed = TRUE)
+      expect_match(s, ".ug line,.ug polyline", fixed = TRUE)
+      expect_match(s, ".ug .iw>*{stroke-width:inherit}", fixed = TRUE)
     } else {
       expect_match(ids, "^g[0-9]+-.+")
       expect_true(all(is.na(xml2::xml_attr(groups, "class"))))

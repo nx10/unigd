@@ -130,7 +130,7 @@ test_that("the device counts as drawing while a path is recorded", {
   res <- unigd_test_call_finish_()
   expect_true(st$served)
   expect_true(res$ok)
-  expect_match(res$output, 'width="400.00"', fixed = TRUE)
+  expect_match(res$output, 'width="400"', fixed = TRUE)
 })
 
 test_that("paths survive replay at a new size", {

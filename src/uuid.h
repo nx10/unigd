@@ -9,6 +9,7 @@ namespace unigd
 // (Seed could be predicted)
 namespace uuid
 {
+// A random ID of 8 hex digits.
 std::string uuid();
 }  // namespace uuid
 }  // namespace unigd

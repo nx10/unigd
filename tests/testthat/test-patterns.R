@@ -158,7 +158,7 @@ test_that("a tiling pattern error at top level drops the failed drawing", {
     "  unigd:::unigd_test_call_poll_(3000)",
     "  r <- unigd:::unigd_test_call_finish_()",
     "}",
-    "cat('served', grepl('width=\"333.00\"', r$output, fixed = TRUE), '\\n')",
+    "cat('served', grepl('width=\"333\"', r$output, fixed = TRUE), '\\n')",
     "grid::grid.circle(r = 0.05)",
     "types <- function(...) vapply(jsonlite::fromJSON(ugd_render(as = 'json', ...),",
     "  simplifyVector = FALSE)$draw_calls, function(d) d$type, '')",
@@ -283,7 +283,7 @@ test_that("SVG defines each pattern once and refers to it", {
   expect_length(xml2::xml_find_all(x, "//d1:defs/d1:pattern", ns), 1)
   # extend none: transparent outside the stops
   stops <- xml2::xml_find_all(x, "//d1:linearGradient[1]/d1:stop", ns)
-  expect_equal(xml2::xml_attr(stops, "stop-opacity"), c("0.00", NA, NA, "0.00"))
+  expect_equal(xml2::xml_attr(stops, "stop-opacity"), c("0", NA, NA, "0"))
   ids <- xml2::xml_attr(xml2::xml_find_all(x, "//d1:defs/*[@id]", ns), "id")
   refs <- regmatches(s, gregexpr("url\\(#([^)]+)\\)", s))[[1]]
   refs <- unique(sub("url\\(#([^)]+)\\)", "\\1", refs))
