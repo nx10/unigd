@@ -1,5 +1,6 @@
 #include "unigd_external.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <new>
@@ -226,6 +227,50 @@ UNIGD_RENDER_HANDLE api_render_create_wait(UNIGD_HANDLE ugd_handle,
   return handle;
 }
 
+bool api_plot_stats(UNIGD_HANDLE ugd_handle, UNIGD_PLOT_ID id, unigd_plot_stats* stats)
+{
+  if (!stats || stats->size < sizeof(stats->size))
+  {
+    return false;
+  }
+  try
+  {
+    const auto ugd = static_cast<unigd_handle_t*>(ugd_handle);
+    page_store::page_stats ps;
+    if (!ugd->device->api_plot_stats(id, &ps))
+    {
+      return false;
+    }
+    const auto& s = ps.stats;
+    unigd_plot_stats out{sizeof(unigd_plot_stats),
+                         ps.size.x,
+                         ps.size.y,
+                         ps.draw_calls,
+                         s.markers,
+                         s.rects,
+                         s.segments,
+                         s.paths,
+                         s.vertices,
+                         s.texts,
+                         s.text_bytes,
+                         s.glyph_runs,
+                         s.glyphs,
+                         s.glyph_points,
+                         s.rasters,
+                         s.raster_pixels,
+                         s.group_uses};
+    // A client built against an older header knows fewer members; copy
+    // whole 8 byte members only.
+    out.size = std::min<uint64_t>(stats->size, sizeof(out)) / 8 * 8;
+    std::memcpy(stats, &out, static_cast<std::size_t>(out.size));
+    return true;
+  }
+  catch (...)
+  {
+  }
+  return false;
+}
+
 void api_render_destroy(UNIGD_RENDER_HANDLE handle)
 {
   delete static_cast<unigd::ex::render_data*>(handle);
@@ -348,6 +393,8 @@ int api_v1_create(unigd_api_v1** api_)
   api->device_render_create_wait = api_render_create_wait;
   api->device_plots_remove_wait = api_plots_remove_wait;
   api->device_plots_clear_wait = api_plots_clear_wait;
+
+  api->device_plot_stats = api_plot_stats;
 
   *api_ = api;
   return 0;

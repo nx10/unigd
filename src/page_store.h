@@ -84,6 +84,17 @@ class page_store
   void clip(ex::plot_relative_t t_index, grect<double> t_rect);
   void clip(ex::plot_relative_t t_index, const renderers::clip_path_ptr& t_path);
 
+  // What a stored page draws, and its size. Never waits for R.
+  struct page_stats
+  {
+    renderers::DrawStats stats;
+    gvertex<double> size;
+    std::size_t draw_calls;
+  };
+
+  // ex::plot_id_newest selects the newest page. False if there is none.
+  bool stats(ex::plot_id_t t_id, page_stats* t_stats);
+
   ex::device_state state();
   void set_device_active(bool t_active);
   // Changes the update ID, so clients refetch.

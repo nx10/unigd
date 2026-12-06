@@ -96,6 +96,14 @@ unigd_test_api_revision_ <- function() {
   .Call(`_unigd_unigd_test_api_revision_`)
 }
 
+unigd_test_api_revision_of_ <- function(info) {
+  .Call(`_unigd_unigd_test_api_revision_of_`, info)
+}
+
+unigd_test_plot_stats_ <- function(devnum, id, size) {
+  .Call(`_unigd_unigd_test_plot_stats_`, devnum, id, size)
+}
+
 unigd_test_release_pattern_ <- function(devnum, ref) {
   invisible(.Call(`_unigd_unigd_test_release_pattern_`, devnum, ref))
 }
