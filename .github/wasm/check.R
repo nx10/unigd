@@ -1,5 +1,5 @@
 # Smoke test and test suite of the WebAssembly build in webR. The package
-# source is mounted at /host, the binary built by rwasm in /host/wasm.
+# source is mounted at /host, with the binary built by rwasm.
 lib <- file.path(tempdir(), "lib")
 dir.create(lib)
 .libPaths(c(lib, .libPaths()))
@@ -8,7 +8,7 @@ webr::install("systemfonts", repos = "https://cran.r-universe.dev", lib = lib)
 for (p in c("testthat", "xml2", "jsonlite", "png", "fontquiver", "ggplot2")) {
   webr::install(p, lib = lib)
 }
-untar(Sys.glob("/host/wasm/unigd_*.tgz"), exdir = lib, tar = "internal")
+untar(Sys.glob("/host/unigd_*.tgz"), exdir = lib, tar = "internal")
 
 library(unigd)
 print(ugd_renderers()[, c("id", "mime")])

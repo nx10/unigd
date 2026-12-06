@@ -27,7 +27,8 @@ jobs:
           R CMD build --no-build-vignettes --no-manual .
 
       - name: Build WebAssembly binary
-        run: Rscript -e 'rwasm::build(Sys.glob("unigd_*.tar.gz"), out_dir = "wasm")'
+        # As r-universe: a path to the tarball, the binary (.tgz) goes next to it.
+        run: Rscript -e 'rwasm::build(file.path(".", Sys.glob("unigd_*.tar.gz")))'
 
       - name: Install webR for Node
         # webR 0.6 runs R 4.6, as the build image.
