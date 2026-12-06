@@ -269,7 +269,7 @@ dedup_flags() {
 
 # Emscripten links side modules with --whole-archive, so an archive listed
 # twice defines its symbols twice. There, keep only the last of repeated -l
-# flags (as rwasm's pkg-config wrapper does within one call).
+# flags and archive paths (as rwasm's pkg-config wrapper does within one call).
 link_libs() {
   if [ "$WASM" != yes ]; then
     printf '%s' "$1"
@@ -283,7 +283,7 @@ link_libs() {
   _seen=" "
   for _f in $_rev; do
     case "$_f" in
-      -l*)
+      -l*|*.a)
         case "$_seen" in *" $_f "*) continue ;; esac
         _seen="$_seen$_f "
         ;;

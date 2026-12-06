@@ -6,6 +6,8 @@ on:
     branches: [main, master]
     paths: &wasm-paths
       - 'configure'
+      - 'R/**'
+      - 'NAMESPACE'
       - 'src/**'
       - 'inst/include/**'
       - 'DESCRIPTION'
@@ -43,8 +45,11 @@ jobs:
         run: Rscript -e 'rwasm::build(file.path(".", Sys.glob("unigd_*.tar.gz")))'
 
       - name: Install webR for Node
-        # webR 0.6 runs R 4.6, as the build image.
-        run: npm install --prefix .github/wasm --no-save webr@0.6
+        # The webR release series of the build image, so the R versions match.
+        run: |
+          WEBR_SERIES=$(node -p "require('${WEBR_ROOT:-/opt/webr}/src/package.json').version.split('.').slice(0, 2).join('.')")
+          echo "webR series of the build image: $WEBR_SERIES"
+          npm install --prefix .github/wasm --no-save "webr@$WEBR_SERIES"
 
       - name: Test in webR
         run: node .github/wasm/run.mjs . .github/wasm/check.R

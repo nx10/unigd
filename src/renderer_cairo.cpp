@@ -126,7 +126,13 @@ static void flatten_dashed_curves(cairo_t* cr)
     return;
   }
   cairo_path_t* path = cairo_copy_path(cr);
-  if (path->status != CAIRO_STATUS_SUCCESS)
+  bool curved = false;
+  for (int i = 0; path->status == CAIRO_STATUS_SUCCESS && i < path->num_data;
+       i += path->data[i].header.length)
+  {
+    curved = curved || path->data[i].header.type == CAIRO_PATH_CURVE_TO;
+  }
+  if (!curved)
   {
     cairo_path_destroy(path);
     return;

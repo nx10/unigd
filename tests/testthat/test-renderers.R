@@ -16,7 +16,7 @@ test_that("Cairo renderers fail cleanly on invalid sizes", {
 })
 
 test_that("Cairo renderers stroke dashed curves", {
-  # Crashed webR's Cairo, see flatten_curves() in renderer_cairo.cpp.
+  # Crashed webR's Cairo, see flatten_dashed_curves() in renderer_cairo.cpp.
   for (r in intersect(c("png", "pdf", "ps", "tiff"), ugd_renderers()$id)) {
     out <- render_as(r, {
       grid::grid.circle(0.5, 0.5, r = 0.3, gp = grid::gpar(col = "red", lty = "dashed"))
