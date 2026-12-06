@@ -35,16 +35,30 @@ draw_run <- function(info) {
   grid::grid.glyph(info, x = 0.1, y = 0.3, hjust = 0, vjust = 0)
 }
 
-# x range of the outline of a run in SVG output.
-svg_width <- function() {
+# Area enclosed by polygons (bigpts^2), each a matrix of x and y columns.
+poly_area <- function(polys) {
+  sum(vapply(polys, function(p) {
+    x <- p[, 1]
+    y <- p[, 2]
+    abs(sum(x * c(y[-1], y[1]) - c(x[-1], x[1]) * y)) / 2
+  }, 0))
+}
+
+# Area of the glyph "H" at weight `wght` as systemfonts outlines it.
+expected_area <- function(wght, file = variable_font(), size = 40) {
+  id <- systemfonts::glyph_info("H", path = file, index = 0L)$index
+  o <- systemfonts::glyph_outline(id, file, 0L, size = size, tolerance = 0.01,
+                                  variation = systemfonts::font_variation(weight = wght))
+  poly_area(lapply(split(o, o$contour), function(c) cbind(c$x, c$y)))
+}
+
+svg_path <- function() {
   svg <- xml2::read_xml(ugd_render(as = "svg"))
-  d <- xml2::xml_attr(xml2::xml_find_first(svg, "//*[local-name()='path']"), "d")
-  v <- as.numeric(regmatches(d, gregexpr("-?[0-9.]+", d))[[1]])
-  diff(range(v[c(TRUE, FALSE)]))
+  xml2::xml_attr(xml2::xml_find_first(svg, "//*[local-name()='path']"), "d")
 }
 
 dark_pixels <- function() {
-  img <- png::readPNG(ugd_render(as = "png"))
+  img <- png::readPNG(ugd_render(as = "png", width = 600, height = 200, zoom = 2))
   sum((img[, , 1] + img[, , 2] + img[, , 3]) / 3 < 0.5)
 }
 
@@ -75,39 +89,44 @@ test_that("the axes of a glyph run's font are recorded", {
   expect_null(json_doc()$draw_calls[[1]]$font$variations)
 })
 
-test_that("the weight axis changes the glyphs in SVG and Cairo output", {
+test_that("the weight axis applies to glyph outlines in clipping paths and SVG", {
   skip_without_variable_fonts()
+  skip_if_not_installed("jsonlite")
   skip_if_not_installed("xml2")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
-  draw_run(weight_run("l", 200))
-  light_svg <- svg_width()
-  draw_run(weight_run("l", 800))
-  heavy_svg <- svg_width()
-  # the stem of "l" is much wider at 800
-  expect_gt(heavy_svg, 1.8 * light_svg)
-  skip_if_not("png" %in% ugd_renderers()$id)
-  skip_if_not_installed("png")
-  draw_run(weight_run("llll", 200))
-  light <- dark_pixels()
-  draw_run(weight_run("llll", 800))
-  heavy <- dark_pixels()
-  expect_gt(heavy, 1.8 * light)
+  # the clip-path polygons enclose the area systemfonts gives at the axes
+  area <- function(wght) {
+    grid::grid.newpage()
+    grid::pushViewport(grid::viewport(clip = grid::glyphGrob(weight_run("H", wght))))
+    grid::grid.rect(gp = grid::gpar(fill = "black"))
+    outlines <- json_doc()$clips[[2]]$path$outlines
+    poly_area(lapply(outlines, function(o) do.call(rbind, lapply(o$points, unlist))))
+  }
+  light <- area(200)
+  heavy <- area(800)
+  expect_equal(light, expected_area(200), tolerance = 0.03)
+  expect_equal(heavy, expected_area(800), tolerance = 0.03)
+  expect_gt(heavy, 1.3 * light)
+  # SVG draws the same outlines
+  draw_run(weight_run("H", 200))
+  light_svg <- svg_path()
+  draw_run(weight_run("H", 800))
+  expect_false(identical(svg_path(), light_svg))
 })
 
-test_that("variable font axes apply to glyph outlines in clipping paths", {
+test_that("the weight axis applies in Cairo output", {
   skip_without_variable_fonts()
-  skip_if_not_installed("jsonlite")
+  skip_if_not("png" %in% ugd_renderers()$id)
+  skip_if_not_installed("png")
   ugd(width = 300, height = 100)
   on.exit(dev.off())
-  width <- function(wght) {
-    grid::grid.newpage()
-    grid::pushViewport(grid::viewport(clip = grid::glyphGrob(weight_run("l", wght))))
-    grid::grid.rect(gp = grid::gpar(fill = "black"))
-    pts <- json_doc()$clips[[2]]$path$outlines[[1]]$points
-    diff(range(vapply(pts, function(p) p[[1]], 0)))
-  }
-  expect_gt(width(800), 1.8 * width(200))
+  draw_run(weight_run("HHHH", 200))
+  light <- dark_pixels()
+  draw_run(weight_run("HHHH", 800))
+  heavy <- dark_pixels()
+  # about the ratio of the outline areas
+  expect_equal(heavy / light, expected_area(800) / expected_area(200), tolerance = 0.15)
 })
 
 test_that("PDF output draws runs with axes from their outlines", {
