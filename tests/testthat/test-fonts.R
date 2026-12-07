@@ -115,3 +115,25 @@ test_that("strwidth has fallback for unknown glyphs", {
   })
   expect_true(w > 0)
 })
+
+test_that("string widths are cached by font, face, size and string", {
+  w <- function(s = "Wide text", cex = 1, font = 1, family = "sans") {
+    strwidth(s, units = "inches", cex = cex, font = font, family = family)
+  }
+  variants <- list(list(), list(cex = 1.5), list(font = 2), list(family = "mono"),
+                   list(s = "Wide texts"))
+  # Each measured alone, on a device with an empty cache.
+  fresh <- vapply(variants, function(v) {
+    ugd(width = 300, height = 200)
+    on.exit(dev.off())
+    plot.new()
+    do.call(w, v)
+  }, 0)
+  # One device: each right after the others are cached.
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot.new()
+  cached <- vapply(c(variants, variants), function(v) do.call(w, v), 0)
+  expect_identical(cached, c(fresh, fresh))
+  expect_equal(fresh[[2]] / fresh[[1]], 1.5, tolerance = 1e-2)
+})

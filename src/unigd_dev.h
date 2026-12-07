@@ -407,11 +407,12 @@ class unigd_device : public generic_dev<unigd_device>
   GlyphFont glyph_font(const FontCacheEntry& t_font, uint32_t t_cp);
   std::vector<FallbackRun> fallback_runs(const FontCacheEntry& t_font,
                                          const std::string& t_str);
-  double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
-                   const std::vector<FallbackRun>& t_runs);
-  // Width of the string dev_strWidth() measured last, if t_str is that one.
-  bool last_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
-                  const std::vector<FallbackRun>& t_runs, double* t_width) const;
+  // False if systemfonts could not measure a part (measured as 0).
+  bool str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
+                 const std::vector<FallbackRun>& t_runs, double* t_width);
+  // str_width() through m_width_cache.
+  double cached_width(const std::string& t_str, const FontCacheEntry& t_font,
+                      double t_size, const std::vector<FallbackRun>& t_runs);
 
   // set device size
   void resize_device_to_page(pDevDesc dd);
@@ -430,18 +431,24 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::unordered_map<GlyphMetricsKey, GlyphMetrics, GlyphMetricsKeyHash> m_metrics_cache;
 
-  // Last string measured by dev_strWidth(): the graphics engine measures a
-  // string right before drawing it, and dev_text() needs its width too.
-  struct LastWidth
+  // Measured string widths: the graphics engine measures a string right before
+  // drawing it, dev_text() needs its width too, and replays measure it again.
+  struct CachedWidth
   {
-    const FontCacheEntry* font;
+    const FontCacheEntry* font;  // m_font_cache entries are never erased
     double size;
     std::string str;
     std::vector<FallbackRun> runs;
     double width;
   };
 
-  LastWidth m_last_width{nullptr, 0, {}, {}, 0};
+  // By hash of font, size and string, so lookups need no key copy.
+  std::unordered_map<std::size_t, std::vector<CachedWidth>> m_width_cache;
+  std::size_t m_width_cache_entries{0};
+  std::size_t m_width_cache_bytes{0};  // estimate
+  // Last width the cache did not keep: dev_text() needs the width
+  // dev_strWidth() measured right before.
+  CachedWidth m_last_width{nullptr, 0, {}, {}, 0};
 
   // Draw calls of the running graphics operation (dropped if it fails).
   renderers::DrawStream m_dc_buffer{};

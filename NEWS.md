@@ -36,6 +36,7 @@
 - Plots take about 5 times less memory and record faster (#71).
 - PNG and TIFF output of large scatter plots is 8 to 30 times faster (#79).
 - TIFF output is written in strips that libtiff compresses with libdeflate where available, which makes it 30 to 50% faster on Windows. Decoded pixels are unchanged (#89).
+- String widths are cached per device, so replays of text-heavy plots (resizing in httpgd) are about 10x faster. Output is unchanged (#90).
 - SVG output is smaller: style groups (#65) and compact numbers, clips and IDs (#80).
 - `ugd_save()` writes straight to the file, which is faster and lifts the 2 GB limit of R strings (#65).
 - Text is recorded about 2.4 times faster (#65).

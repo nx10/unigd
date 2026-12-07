@@ -785,19 +785,25 @@ std::vector<FallbackRun> unigd_device::fallback_runs(const FontCacheEntry& t_fon
 }
 
 // Width in points; parts drawn with a fallback font are measured with it.
-double unigd_device::str_width(const std::string& t_str, const FontCacheEntry& t_font,
-                               double t_size, const std::vector<FallbackRun>& t_runs)
+bool unigd_device::str_width(const std::string& t_str, const FontCacheEntry& t_font,
+                             double t_size, const std::vector<FallbackRun>& t_runs,
+                             double* t_width)
 {
+  bool ok = true;
   const auto measure = [&](const char* s, const std::string& file, unsigned int index)
   {
     double w = 0.0;
-    return string_width(s, file.c_str(), static_cast<int>(index), t_size, 1e4, 1, &w) == 0
-               ? w
-               : 0.0;
+    if (string_width(s, file.c_str(), static_cast<int>(index), t_size, 1e4, 1, &w) != 0)
+    {
+      ok = false;
+      return 0.0;
+    }
+    return w;
   };
   if (t_runs.empty())
   {
-    return measure(t_str.c_str(), t_font.file, t_font.index) * 72. / 1e4;
+    *t_width = measure(t_str.c_str(), t_font.file, t_font.index) * 72. / 1e4;
+    return ok;
   }
   double width = 0.0;
   std::size_t pos = 0;
@@ -816,7 +822,8 @@ double unigd_device::str_width(const std::string& t_str, const FontCacheEntry& t
   {
     width += measure(t_str.c_str() + pos, t_font.file, t_font.index);
   }
-  return width * 72. / 1e4;
+  *t_width = width * 72. / 1e4;
+  return ok;
 }
 
 static bool same_runs(const std::vector<FallbackRun>& t_a,
@@ -830,18 +837,92 @@ static bool same_runs(const std::vector<FallbackRun>& t_a,
                     });
 }
 
-bool unigd_device::last_width(const std::string& t_str, const FontCacheEntry& t_font,
-                              double t_size, const std::vector<FallbackRun>& t_runs,
-                              double* t_width) const
+static std::size_t width_hash(const FontCacheEntry* t_font, double t_size,
+                              std::string_view t_str)
 {
-  const auto& last = m_last_width;
+  std::size_t h = std::hash<const void*>()(t_font);
+  h ^= std::hash<double>()(t_size) + 0x9e3779b9 + (h << 6) + (h >> 2);
+  h ^= std::hash<std::string_view>()(t_str) + 0x9e3779b9 + (h << 6) + (h >> 2);
+  return h;
+}
+
+static std::size_t runs_bytes(const std::vector<FallbackRun>& t_runs)
+{
+  std::size_t n = 0;
+  for (const auto& run : t_runs)
+  {
+    n += sizeof(FallbackRun) + run.font.family.size() + run.font.file.size();
+  }
+  return n;
+}
+
+double unigd_device::cached_width(const std::string& t_str, const FontCacheEntry& t_font,
+                                  double t_size, const std::vector<FallbackRun>& t_runs)
+{
+  // Longer strings are not cached.
+  constexpr std::size_t max_str = std::size_t{64} << 10;
+  constexpr std::size_t max_entries = 65536;
+  constexpr std::size_t max_bytes = std::size_t{4} << 20;
+  constexpr std::size_t entry_overhead = sizeof(CachedWidth) + 64;
+
+  const bool cacheable = std::isfinite(t_size) && t_str.size() <= max_str;
+  const std::size_t hash = cacheable ? width_hash(&t_font, t_size, t_str) : 0;
+  std::vector<CachedWidth>* bucket = nullptr;
+  CachedWidth* cached = nullptr;
+  if (cacheable)
+  {
+    const auto it = m_width_cache.find(hash);
+    if (it != m_width_cache.end())
+    {
+      bucket = &it->second;
+      for (auto& entry : *bucket)
+      {
+        if (entry.font == &t_font && entry.size == t_size && entry.str == t_str)
+        {
+          cached = &entry;
+          break;
+        }
+      }
+    }
+  }
+  if (cached != nullptr && same_runs(cached->runs, t_runs))
+  {
+    return cached->width;
+  }
+  auto& last = m_last_width;
   if (last.font == &t_font && last.size == t_size && last.str == t_str &&
       same_runs(last.runs, t_runs))
   {
-    *t_width = last.width;
-    return true;
+    return last.width;
   }
-  return false;
+
+  double width = 0.0;
+  const bool ok = str_width(t_str, t_font, t_size, t_runs, &width);
+  const std::size_t bytes = entry_overhead + t_str.size() + runs_bytes(t_runs);
+  if (cached != nullptr)
+  {
+    // Stale fallback runs.
+    m_width_cache_bytes -= entry_overhead + cached->str.size() + runs_bytes(cached->runs);
+    --m_width_cache_entries;
+    bucket->erase(bucket->begin() + (cached - bucket->data()));
+  }
+  // Failed measurements are not cached (systemfonts may succeed next time), and
+  // what the cache skips is kept for the next call only.
+  if (!ok || !cacheable || bytes > max_bytes)
+  {
+    m_last_width = {&t_font, t_size, t_str, t_runs, width};
+    return width;
+  }
+  if (m_width_cache_entries >= max_entries || m_width_cache_bytes + bytes > max_bytes)
+  {
+    m_width_cache.clear();
+    m_width_cache_entries = 0;
+    m_width_cache_bytes = 0;
+  }
+  m_width_cache[hash].push_back({&t_font, t_size, t_str, t_runs, width});
+  ++m_width_cache_entries;
+  m_width_cache_bytes += bytes;
+  return width;
 }
 
 // DEVICE CALLBACKS
@@ -993,16 +1074,8 @@ double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   const double size = gc->ps * gc->cex;
-  std::string s = sanitize_utf8(str);
-  auto runs = fallback_runs(font, s);
-  double width;
-  if (last_width(s, font, size, runs, &width))
-  {
-    return width;
-  }
-  width = str_width(s, font, size, runs);
-  m_last_width = {&font, size, std::move(s), std::move(runs), width};
-  return width;
+  const std::string s = sanitize_utf8(str);
+  return cached_width(s, font, size, fallback_runs(font, s));
 }
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
@@ -1145,18 +1218,14 @@ void unigd_device::dev_line(double x1, double y1, double x2, double y2, pGEconte
 void unigd_device::dev_text(double x, double y, const char* str, double rot, double hadj,
                             pGEcontext gc, pDevDesc dd)
 {
-  const auto& font = resolve_font(gc->fontfamily, gc->fontface);
-  std::string s = sanitize_utf8(str);
-  auto runs = fallback_runs(font, s);
-  double width;
-  if (!last_width(s, font, gc->ps * gc->cex, runs, &width))
-  {
-    width = str_width(s, font, gc->ps * gc->cex, runs);
-  }
   if (discarding() || m_recording_path)
   {
     return;
   }
+  const auto& font = resolve_font(gc->fontfamily, gc->fontface);
+  std::string s = sanitize_utf8(str);
+  auto runs = fallback_runs(font, s);
+  const double width = cached_width(s, font, gc->ps * gc->cex, runs);
   std::vector<renderers::FontRun> font_runs;
   font_runs.reserve(runs.size());
   for (const auto& run : runs)
