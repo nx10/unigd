@@ -1,4 +1,4 @@
-# unigd (development version)
+# unigd 1.0.0
 
 ## Breaking changes
 
@@ -12,7 +12,6 @@
 - `ugd_render()` and `ugd_save()` no longer print the plot ID when given one (#59).
 - C API: of the vendored 'fmt' headers only `core.h`, `base.h`, `format.h`, `format-inl.h` and `compile.h` are installed, and `unigd_api.h` no longer includes `Rinternals.h` or defines `R_NO_REMAP` (#86).
 - `ugd_test_pattern()` is no longer exported (#85).
-<!-- Rename the heading to "# unigd 1.0.0" at release. -->
 
 ## New features
 

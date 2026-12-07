@@ -28,7 +28,13 @@ Install `unigd` from CRAN:
 install.packages("unigd")
 ```
 
-Or get the latest development version from GitHub:
+Or get the latest development version as a binary from R-universe:
+
+```R
+install.packages("unigd", repos = c("https://nx10.r-universe.dev", "https://cloud.r-project.org"))
+```
+
+Or build it from source on GitHub:
 
 ```R
 remotes::install_github("nx10/unigd")

@@ -13,6 +13,8 @@ Install `unigd` from CRAN:
 install.packages("unigd")
 ```
 
+Or from conda-forge: `conda install -c conda-forge r-unigd`.
+
 Or get the development version from GitHub:
 
 ```r

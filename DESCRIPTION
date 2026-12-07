@@ -1,7 +1,7 @@
 Package: unigd
 Type: Package
 Title: Universal Graphics Device
-Version: 0.2.0.9005
+Version: 1.0.0
 Authors@R: 
     c(
       person(given = "Florian", family = "Rupprecht", email = "floruppr@gmail.com", role = c("aut", "cre"), comment = c(ORCID = "0000-0002-1795-8624")),
@@ -19,6 +19,7 @@ Authors@R:
       person("Yixuan", "Qiu", role = "cph", comment = "Contributor to included svglite code"),
       person("Håkon", "Malmedal", role = "cph", comment = "Contributor to included svglite code"),
       person("RStudio", role = "cph", comment = "Copyright holder of included svglite code"),
+      person("R Core Team", role = "cph", comment = "Copyright holder of included code derived from the 'grDevices' Cairo device"),
       person("Victor", "Zverovich", role = "cph", comment = "Author of included fmt library")
     )
 Description: A graphics device that records plots and renders them on demand,
