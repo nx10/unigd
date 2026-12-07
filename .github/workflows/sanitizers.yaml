@@ -39,12 +39,10 @@ jobs:
       matrix:
         config:
           - {name: 'gcc ASan+UBSan', image: gcc-asan}
-          # libc++: Ubuntu's libtiffxx (libstdc++) does not link, so no TIFF.
-          - {name: 'clang ASan+UBSan', image: clang-asan, renderers: png pdf}
+          - {name: 'clang ASan+UBSan', image: clang-asan}
           - {name: 'valgrind', image: valgrind, slow: 10}
 
     env:
-      RENDERERS: ${{ matrix.config.renderers || 'png pdf tiff' }}
       # Scales the tests' wall-clock waits.
       UNIGD_SLOW_TESTS: ${{ matrix.config.slow || 1 }}
       # Stop at the first UBSan report, so findings fail the job.

@@ -29,7 +29,7 @@
 #'   load no fonts from URLs. Only the `svg` and `svgz` renderers write them.
 #'   See `vignette("b00_guide")`.
 #'
-#' @return No return value, called to initialize graphics device.
+#' @return The device number, invisibly.
 #'
 #' @export
 #'

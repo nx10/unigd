@@ -51,7 +51,7 @@ load no fonts from URLs. Only the \code{svg} and \code{svgz} renderers write the
 See \code{vignette("b00_guide")}.}
 }
 \value{
-No return value, called to initialize graphics device.
+The device number, invisibly.
 }
 \description{
 This function initializes a unigd graphics device.
