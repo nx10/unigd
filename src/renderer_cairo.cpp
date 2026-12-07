@@ -2014,11 +2014,13 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
   TIFFSetField(tiff, TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
   const uint16_t extras[] = {EXTRASAMPLE_ASSOCALPHA};
   TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, EXTRASAMPLE_ASSOCALPHA, extras);
-  const uint32_t rows_per_strip = TIFFDefaultStripSize(tiff, width * argb_size);
+  // About 1 MiB of uncompressed data per strip.
+  const std::size_t line_size = static_cast<std::size_t>(width) * argb_size;
+  const uint32_t rows_per_strip = static_cast<uint32_t>(std::clamp<std::size_t>(
+      (1 << 20) / line_size, 1, static_cast<std::size_t>(height)));
   TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, rows_per_strip);
 
   // Cairo's native-endian ARGB32 to RGBA bytes, in place, without row padding.
-  const std::size_t line_size = static_cast<std::size_t>(width) * argb_size;
   for (int row = 0; row < height; ++row)
   {
     const unsigned char* src = raw_buffer.data() + static_cast<std::size_t>(stride) * row;
@@ -2044,6 +2046,7 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
                                  static_cast<tmsize_t>(line_size * rows)) >= 0;
   }
 
+  m_ok = TIFFFlush(tiff) == 1 && m_ok;
   TIFFClose(tiff);
 
   if (m_ok)
