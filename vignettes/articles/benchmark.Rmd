@@ -127,13 +127,13 @@ size_table()
   files. Apart from `ggplot_complex`, it is 1.3 times (`polygons`) to 9 times
   (`scatter_large`) faster than the next one.
 - PNG: the devices are close. unigd is the fastest on `scatter_large` and
-  `ggplot_complex` and within 2% of the fastest on `polygons`. It takes 13%
+  `ggplot_complex` and about 2% slower than the fastest on `polygons`. It takes 13%
   longer than `png(type = "windows")` on `scatter_small`, 15% longer than
   'ragg' on `lines` and 40% longer than `png(type = "cairo")` on
   `text_heavy`. Its files are 14% and 27% larger than those of
   `png(type = "cairo")` and `Cairo::CairoPNG()`.
 - PDF: `pdf()`, which does not use Cairo, is the fastest on every plot; on
-  `polygons`, unigd and `cairo_pdf()` take the same time. unigd takes about
+  `polygons`, unigd takes the same time as `pdf()`. unigd takes about
   as long as `cairo_pdf()`, except on `text_heavy`, where it takes 3 times as
   long as `cairo_pdf()` and 5 times as long as `pdf()`.
 - TIFF: unigd is not the fastest on any plot. `tiff(type = "cairo")` and

@@ -33,8 +33,8 @@
 
 ## Performance
 
-- Plots with many shapes or labels take 3 to 6 times less memory and record faster (#71).
-- PNG and TIFF output of scatter plots with a million points is 17 to 35 times faster. Marker edges can differ slightly from Cairo's (#79).
+- Plots with many shapes or labels take 3 to 6 times less memory, and shapes record faster (#71).
+- PNG and TIFF output of scatter plots with a million points is 16 to 35 times faster. Marker edges can differ slightly from Cairo's (#79).
 - String widths are cached per device, so replays of text-heavy plots (resizing in httpgd) are about 10 times faster (#90).
 - SVG output is smaller: shapes with the same style are grouped (#65), and numbers, clips and IDs are written more compactly (#80).
 - `ugd_save()` writes straight to the file, which is faster and lifts the 2 GB limit of R strings (#65).
@@ -65,7 +65,7 @@
 - Optional features can be turned off with `UNIGD_NO_CAIRO` and `UNIGD_NO_FREETYPE` (#54, #77).
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
 - libtiff is no longer needed: unigd writes TIFF files itself, so TIFF output is available whenever Cairo is (#93).
-- libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off). With it, TIFF output takes 35 to 55% less time on Windows and SVGZ output about 35% less. Without it, zlib is used and TIFF files are 20 to 45% larger (#89, #93).
+- TIFF output takes 30 to 50% less time on Windows. libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off); with it, SVGZ output takes about 35% less time, and without it TIFF files are 20 to 45% larger (#89, #93).
 
 # unigd 0.2.0
 

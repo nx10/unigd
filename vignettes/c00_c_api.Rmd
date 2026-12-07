@@ -54,7 +54,7 @@ LinkingTo: unigd
 ```
 
 `Imports` loads `unigd` (and its shared library) before your package.
-`LinkingTo` puts the headers from `unigd/inst/include/` on the include path.
+`LinkingTo` puts unigd's `include/` directory (`inst/include/` in the sources) on the include path.
 
 ### Include the API header
 
@@ -184,8 +184,8 @@ since the last check, no plots have been added, removed, or redrawn.
 
 ```c
 struct unigd_render_args {
-    double width;   // Plot width in pixels (1/72 inch in vector output)
-    double height;  // Plot height in pixels (1/72 inch in vector output)
+    double width;   // Plot width in device units: px, 1/72 inch in PDF/PS/EPS/TikZ
+    double height;  // Plot height in device units: px, 1/72 inch in PDF/PS/EPS/TikZ
     double scale;   // Zoom/scale factor (1.0 = 100%)
 };
 ```
