@@ -298,11 +298,11 @@ ugd_render <- function(page = 0,
 #' plot(1, 1)
 #'
 #' tf <- tempfile()
-#' on.exit(unlink(tf))
 #'
 #' ugd_save(file = tf, width = 600, height = 400, as = "png")
 #'
 #' dev.off()
+#' unlink(tf)
 ugd_save <- function(file,
                      page = 0,
                      width = -1,
@@ -518,12 +518,12 @@ ugd_render_inline <- function(code,
 #'
 #' @examples
 #' tf <- tempfile(fileext=".svg")
-#' on.exit(unlink(tf))
 #'
 #' ugd_save_inline({
 #'   plot.new()
 #'   lines(c(0.5, 1, 0.5), c(0.5, 1, 1))
 #' }, file = tf)
+#' unlink(tf)
 ugd_save_inline <- function(code,
                        file,
                        page = 0,

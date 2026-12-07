@@ -49,9 +49,9 @@ ugd()
 plot(1, 1)
 
 tf <- tempfile()
-on.exit(unlink(tf))
 
 ugd_save(file = tf, width = 600, height = 400, as = "png")
 
 dev.off()
+unlink(tf)
 }
