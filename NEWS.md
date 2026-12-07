@@ -66,7 +66,7 @@
 - Optional features can be turned off with `UNIGD_NO_CAIRO` and `UNIGD_NO_FREETYPE` (#54, #77).
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
 - libtiff is no longer needed: unigd writes TIFF files itself, so TIFF output is available whenever Cairo is. Decoded pixels and tags are unchanged (#93).
-- libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off). TIFF and SVGZ output use it where available, where SVGZ output takes about 40% less time; else zlib, with TIFF files of plots 20 to 45% larger (#93).
+- libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off). TIFF and SVGZ output use it where available (SVGZ output then takes about 40% less time), else zlib, which makes TIFF files of plots 20 to 45% larger (#93).
 
 # unigd 0.2.0
 
