@@ -30,9 +30,9 @@ from source, unigd needs these system libraries:
 |---------|----------|---------|
 | `libpng` | yes | |
 | `zlib` | yes | |
-| `cairo` | no | PNG, PDF, PS and EPS renderers |
-| `libtiff` | no | TIFF renderer (needs `cairo`) |
+| `cairo` | no | PNG, PDF, PS, EPS and TIFF renderers |
 | `freetype2` | no | Glyph runs drawn from their font files in the Cairo renderers (needs `cairo` with FreeType) |
+| `libdeflate` | no | Faster compression of TIFF and SVGZ output (`zlib` otherwise) |
 
 The SVG, JSON, TikZ and other renderers are always available. Use
 `ugd_renderers()` to list the renderers of an installed build.
@@ -46,13 +46,13 @@ hints.
 ### Debian, Ubuntu, etc.
 
 ```sh
-sudo apt install pkg-config libpng-dev zlib1g-dev libcairo2-dev libtiff-dev libfreetype-dev
+sudo apt install pkg-config libpng-dev zlib1g-dev libcairo2-dev libfreetype-dev libdeflate-dev
 ```
 
 ### Fedora, CentOS, RHEL, etc.
 
 ```sh
-sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel libtiff-devel freetype-devel
+sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel freetype-devel libdeflate-devel
 ```
 
 ### macOS
@@ -60,7 +60,7 @@ sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel libtiff-
 With [Homebrew](https://brew.sh):
 
 ```sh
-brew install pkgconf libpng cairo libtiff freetype
+brew install pkgconf libpng cairo freetype libdeflate
 ```
 
 Alternatively, install the static libraries CRAN uses to build packages from
@@ -69,7 +69,7 @@ when they are present, since R itself is configured to use them:
 
 ```r
 source("https://mac.R-project.org/bin/install.R")
-install.libs(c("pkgconfig", "libpng", "cairo", "tiff", "freetype"))
+install.libs(c("pkgconfig", "libpng", "cairo", "freetype", "libdeflate"))
 ```
 
 unigd never links against X11, so XQuartz is not needed.
@@ -77,13 +77,14 @@ unigd never links against X11, so XQuartz is not needed.
 ### conda
 
 ```sh
-conda install -c conda-forge pkg-config libpng zlib cairo libtiff freetype
+conda install -c conda-forge pkg-config libpng zlib cairo freetype libdeflate
 ```
 
 ### Windows
 
-Rtools (4.3 or newer, matching your R version) contains all libraries and
-the `pkg-config` that unigd uses to find them.
+Rtools (4.3 or newer, matching your R version) contains the libraries and
+the `pkg-config` that unigd uses to find them. The optional `libdeflate` is in
+Rtools 4.4 and newer.
 
 ### Fonts
 
@@ -95,7 +96,7 @@ from source on Linux (`libfontconfig1-dev` on Debian/Ubuntu,
 
 If a library is installed somewhere `pkg-config` does not look, add its `.pc`
 file directory to `PKG_CONFIG_PATH`, or pass flags explicitly. Per library
-(`ZLIB`, `PNG`, `CAIRO`, `FREETYPE`, `TIFF`):
+(`ZLIB`, `PNG`, `CAIRO`, `FREETYPE`, `LIBDEFLATE`):
 
 ```sh
 R CMD INSTALL --configure-vars='UNIGD_CAIRO_CFLAGS=-I/opt/cairo/include/cairo UNIGD_CAIRO_LIBS="-L/opt/cairo/lib -lcairo"' unigd
@@ -112,11 +113,11 @@ R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/local/include LIB_DIR=/opt/loca
 ```
 
 Optional features can be turned off with `UNIGD_NO_CAIRO=1`,
-`UNIGD_NO_FREETYPE=1` or `UNIGD_NO_TIFF=1`, either as environment variables (on all platforms) or as
+`UNIGD_NO_FREETYPE=1` or `UNIGD_NO_LIBDEFLATE=1`, either as environment variables (on all platforms) or as
 `--configure-vars` (on Linux and macOS):
 
 ```r
-Sys.setenv(UNIGD_NO_TIFF = "1")
+Sys.setenv(UNIGD_NO_FREETYPE = "1")
 remotes::install_github("nx10/unigd")
 ```
 
@@ -140,7 +141,7 @@ Keep `cran.r-universe.dev` before the default webR repository
 (`repo.r-wasm.org`): unigd needs 'systemfonts' 1.3.3 or later, which
 `repo.r-wasm.org` does not have yet, while r-universe does.
 
-All renderers are available, as webR provides Cairo, libpng, libtiff and
+All renderers are available, as webR provides Cairo, libpng and
 FreeType. Text is measured and drawn with the fonts webR ships (Noto Sans,
 Noto Serif and Noto Sans Mono), which 'systemfonts' finds through
 fontconfig. SVG output names these families, so a browser without them

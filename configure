@@ -12,10 +12,10 @@
 #   5. Homebrew's prefix (macOS, if brew is available)
 #
 # Optional libraries can be forced off with UNIGD_NO_<ID>=1 (CAIRO, FREETYPE,
-# TIFF). Examples:
+# LIBDEFLATE). Examples:
 #
 #   UNIGD_NO_CAIRO=1 R CMD INSTALL unigd
-#   R CMD INSTALL --configure-vars='UNIGD_NO_TIFF=1' unigd
+#   R CMD INSTALL --configure-vars='UNIGD_NO_FREETYPE=1' unigd
 #   R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/x/include LIB_DIR=/opt/x/lib' unigd
 #
 # Details of every attempt are written to configure.log.
@@ -27,15 +27,13 @@ set -f
 #
 # Libraries are checked in this order. List a library after the ones it needs:
 # link flags are prepended, so dependents end up first on the link line.
-UNIGD_LIBS="zlib png cairo freetype tiff"
+UNIGD_LIBS="zlib png libdeflate cairo freetype"
 #
 # Fields per library <id>:
 #   name      display name
 #   kind      required | optional
 #   needs     ids of optional libraries this one is useless without
 #   pc        pkg-config module(s)
-#   pcextra   libs without a .pc file, put before the pkg-config libs and
-#             before user supplied UNIGD_<ID>_LIBS
 #   incsub    header subdirectory, for fallbacks without pkg-config
 #   libs      fallback link flags; alternatives separated by '|'
 #   test      test program in src/sysdep_tests/
@@ -57,6 +55,15 @@ lib_png_incsub="libpng16"
 lib_png_libs="-lpng16 -lz|-lpng -lz"
 lib_png_test="png.c"
 lib_png_deb="libpng-dev" lib_png_rpm="libpng-devel" lib_png_brew="libpng" lib_png_conda="libpng"
+
+# Faster deflate for TIFF and SVGZ output; zlib is used without it.
+lib_libdeflate_name="libdeflate"
+lib_libdeflate_kind=optional
+lib_libdeflate_pc="libdeflate"
+lib_libdeflate_libs="-ldeflate"
+lib_libdeflate_test="libdeflate.c"
+lib_libdeflate_feature="libdeflate compression of TIFF and SVGZ output (zlib is used instead)"
+lib_libdeflate_deb="libdeflate-dev" lib_libdeflate_rpm="libdeflate-devel" lib_libdeflate_brew="libdeflate" lib_libdeflate_conda="libdeflate"
 
 # Fallbacks: shared library; CRAN macOS static (/opt/R); static with quartz.
 lib_cairo_name="cairo"
@@ -85,18 +92,6 @@ lib_freetype_libs="-lfreetype\
 lib_freetype_test="freetype.c"
 lib_freetype_feature="glyph rendering from font files in PNG, PDF, PS, EPS and TIFF output (glyph outlines are drawn instead)"
 lib_freetype_deb="libfreetype-dev" lib_freetype_rpm="freetype-devel" lib_freetype_brew="freetype" lib_freetype_conda="freetype"
-
-lib_tiff_name="libtiff"
-lib_tiff_kind=optional
-lib_tiff_needs="cairo"
-lib_tiff_pc="libtiff-4"
-lib_tiff_pcextra="-ltiffxx"
-lib_tiff_libs="-ltiffxx -ltiff\
-|-ltiffxx -ltiff -ljpeg -lz\
-|-ltiffxx -ltiff -lwebp -lsharpyuv -lzstd -llzma -ljpeg -ldeflate -lz"
-lib_tiff_test="tiff.cpp"
-lib_tiff_feature="TIFF output"
-lib_tiff_deb="libtiff-dev" lib_tiff_rpm="libtiff-devel" lib_tiff_brew="libtiff" lib_tiff_conda="libtiff"
 
 # ------------------------------------------------------------------------------
 # Setup
@@ -360,7 +355,6 @@ try_pkg_config() {
   [ "$HAVE_PKG_CONFIG" = yes ] || return 1
   _pc=$(getv "lib_$1_pc")
   [ -n "$_pc" ] || return 1
-  _extra=$(getv "lib_$1_pcextra")
   for _mode in $PC_MODES; do
     _m=""
     [ "$_mode" = "--static" ] && _m="--static"
@@ -369,7 +363,6 @@ try_pkg_config() {
     $PKG_CONFIG $_m --exists $_pc >> "$LOGFILE" 2>&1 || continue
     _cf=$(strip_x11 "$($PKG_CONFIG $_m --cflags $_pc 2>>"$LOGFILE")")
     _lf=$(strip_x11 "$($PKG_CONFIG $_m --libs $_pc 2>>"$LOGFILE")")
-    _lf="${_extra:+$_extra }$_lf"
     if try_link "$1" "$_cf" "$_lf"; then
       found_cflags=$tried_cflags
       found_libs=$tried_libs
@@ -455,14 +448,6 @@ detect_lib() {
   if [ -n "$OVR_CFLAGS" ] || [ -n "$OVR_LIBS" ]; then
     _ok=no
     _label="UNIGD_${_ID}_CFLAGS/UNIGD_${_ID}_LIBS"
-    if [ -n "$OVR_LIBS" ]; then
-      for _x in $(getv "lib_${_id}_pcextra"); do
-        case "$OVR_LIBS" in
-          *"${_x#-l}"*) ;;
-          *) OVR_LIBS="$_x $OVR_LIBS" ;;
-        esac
-      done
-    fi
     if [ -n "$OVR_CFLAGS" ] && [ -n "$OVR_LIBS" ]; then
       if try_link "$_id" "" ""; then
         found_cflags=$tried_cflags

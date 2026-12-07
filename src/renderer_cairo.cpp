@@ -12,10 +12,7 @@
 #include <fmt/format.h>
 
 #include "base_64.h"
-
-#ifndef UNIGD_NO_TIFF
-#include <tiffio.hxx>
-#endif
+#include "tiff_writer.h"
 
 // Glyph runs are drawn from their font files with FreeType where Cairo has it
 // (as R's Cairo device), else from the outlines recorded with them.
@@ -1959,13 +1956,9 @@ void RendererCairoVector::render(const Page& t_page, double t_scale)
   }
 }
 
-#ifndef UNIGD_NO_TIFF
-
-// see: https://research.cs.wisc.edu/graphics/Courses/638-f1999/libtiff_tutorial.htm
 void RendererCairoTiff::render(const Page& t_page, double t_scale)
 {
   m_data.clear();
-  const int argb_size = 4;
   int width = 0;
   int height = 0;
   m_ok = image_size(t_page, t_scale, &width, &height);
@@ -1994,38 +1987,13 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
     return;
   }
 
-  std::ostringstream tiff_ostream;
-  TIFF* tiff = TIFFStreamOpen("memory", &tiff_ostream);  // filename is ignored
-  if (tiff == nullptr)
-  {
-    m_ok = false;
-    return;
-  }
-
-  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, width);
-  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, height);
-  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, argb_size);
-  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 8);
-  TIFFSetField(tiff, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
-  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
-  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
-
-  // libtiff warns that COMPRESSION_DEFLATE is a legacy code.
-  TIFFSetField(tiff, TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
-  const uint16_t extras[] = {EXTRASAMPLE_ASSOCALPHA};
-  TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, EXTRASAMPLE_ASSOCALPHA, extras);
-  // About 1 MiB of uncompressed data per strip.
-  const std::size_t line_size = static_cast<std::size_t>(width) * argb_size;
-  const uint32_t rows_per_strip = static_cast<uint32_t>(std::clamp<std::size_t>(
-      (1 << 20) / line_size, 1, static_cast<std::size_t>(height)));
-  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, rows_per_strip);
-
   // Cairo's native-endian ARGB32 to RGBA bytes, in place, without row padding.
+  const std::size_t line_size = static_cast<std::size_t>(width) * 4;
   for (int row = 0; row < height; ++row)
   {
     const unsigned char* src = raw_buffer.data() + static_cast<std::size_t>(stride) * row;
     unsigned char* dst = raw_buffer.data() + line_size * row;
-    for (std::size_t x = 0; x < line_size; x += argb_size)
+    for (std::size_t x = 0; x < line_size; x += 4)
     {
       uint32_t px;
       std::memcpy(&px, src + x, sizeof(px));
@@ -2036,27 +2004,9 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
     }
   }
 
-  // Whole strips, not scanlines: libtiff can then compress with libdeflate
-  // (about twice as fast as zlib) where it is built with it.
-  for (uint32_t row = 0, strip = 0; row < static_cast<uint32_t>(height) && m_ok;
-       row += rows_per_strip, ++strip)
-  {
-    const uint32_t rows = std::min(rows_per_strip, static_cast<uint32_t>(height) - row);
-    m_ok = TIFFWriteEncodedStrip(tiff, strip, raw_buffer.data() + line_size * row,
-                                 static_cast<tmsize_t>(line_size * rows)) >= 0;
-  }
-
-  m_ok = TIFFFlush(tiff) == 1 && m_ok;
-  TIFFClose(tiff);
-
-  if (m_ok)
-  {
-    const auto out = tiff_ostream.str();
-    m_data.assign(out.begin(), out.end());
-  }
+  m_ok = tiff_write_rgba(raw_buffer.data(), static_cast<uint32_t>(width),
+                         static_cast<uint32_t>(height), &m_data);
 }
-
-#endif
 
 }  // namespace renderers
 }  // namespace unigd
