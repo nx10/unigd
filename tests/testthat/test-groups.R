@@ -233,7 +233,7 @@ test_that("the device counts as drawing while a group is recorded", {
   st <- new.env()
   define_group(function() {
     unigd_test_call_start_(d, "render", 333, 222)
-    st$served <- unigd_test_call_poll_(2000)
+    st$served <- unigd_test_call_poll_(slow(2000))
     grid::grid.rect()
   })
   res <- unigd_test_call_finish_()

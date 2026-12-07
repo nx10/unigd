@@ -1,7 +1,7 @@
 # The test suite under ASan+UBSan, valgrind and TSan, like CRAN's additional
-# checks. Runs weekly, on manual dispatch and on PRs that change it, not on
-# every push or PR: it is slow. The tests include the C API calls from other
-# threads (unigd_test.cpp).
+# checks. Runs weekly, on manual dispatch and on PRs that change it or the
+# thread-safe code, not on every push or PR: it is slow. The tests include the
+# C API calls from other threads (unigd_test.cpp).
 on:
   schedule:
     - cron: '7 5 * * 1'
@@ -10,6 +10,8 @@ on:
     paths:
       - '.github/workflows/sanitizers.yaml'
       - '.github/sanitizers/**'
+      - 'src/page_store.*'
+      - 'src/unigd_external.*'
 
 name: Sanitizers
 
@@ -39,10 +41,12 @@ jobs:
           - {name: 'gcc ASan+UBSan', image: gcc-asan}
           # libc++: Ubuntu's libtiffxx (libstdc++) does not link, so no TIFF.
           - {name: 'clang ASan+UBSan', image: clang-asan, renderers: png pdf}
-          - {name: 'valgrind', image: valgrind}
+          - {name: 'valgrind', image: valgrind, slow: 10}
 
     env:
       RENDERERS: ${{ matrix.config.renderers || 'png pdf tiff' }}
+      # Scales the tests' wall-clock waits.
+      UNIGD_SLOW_TESTS: ${{ matrix.config.slow || 1 }}
       # Stop at the first UBSan report, so findings fail the job.
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
 
@@ -91,14 +95,14 @@ jobs:
           extra-packages: any::testthat, any::xml2, any::jsonlite, any::png, any::fontquiver
           dependencies: '"hard"'
 
-      # R loads an instrumented unigd only with libtsan preloaded. Not -O1:
-      # GCC 13 miscompiles fmt's format_to() there (fill-only polygons vanish
-      # from SVG).
+      # Appends to R's flags. R loads an instrumented unigd only with libtsan
+      # preloaded. R's -O2 stays: GCC 13 miscompiles fmt's format_to() at -O1
+      # (fill-only polygons vanish from SVG).
       - name: Install unigd
         run: |
-          f="-fsanitize=thread -fno-omit-frame-pointer -g -O2"
-          printf 'CFLAGS = %s\nCXXFLAGS = %s\nCXX17FLAGS = %s\nLDFLAGS = -fsanitize=thread\n' \
-            "$f" "$f" "$f" > "$RUNNER_TEMP/Makevars"
+          f="-fsanitize=thread -fno-omit-frame-pointer -g"
+          for v in CFLAGS CXXFLAGS CXX17FLAGS CXX20FLAGS; do echo "$v += $f"; done > "$RUNNER_TEMP/Makevars"
+          echo "LDFLAGS += -fsanitize=thread" >> "$RUNNER_TEMP/Makevars"
           chmod +x configure cleanup
           R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" R CMD INSTALL --no-test-load .
 
@@ -106,11 +110,13 @@ jobs:
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       # Shells crash with libtsan preloaded, so R's binary runs directly with
-      # the front end's environment. CRAN mode skips the tests that start R
-      # subprocesses. TSan exits with 66 if it reported anything.
+      # the front end's environment, and the tests start no R subprocesses
+      # (they could not load the instrumented unigd). TSan exits with 66 if it
+      # reported anything.
       - name: Test
         env:
-          NOT_CRAN: false
+          UNIGD_NO_SUBPROCESS: true
+          UNIGD_SLOW_TESTS: 5
         run: |
           eval "$(Rscript -e 'for (v in c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "LD_LIBRARY_PATH")) cat("export ", v, "=", shQuote(Sys.getenv(v)), "\n", sep = "")')"
           LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \

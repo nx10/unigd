@@ -19,7 +19,7 @@ test_that("closing the device releases a pending C API call", {
   res <- unigd_test_close_while_pending_(d)
   expect_true(res$finished)
   expect_false(res$rendered)
-  expect_lt(res$seconds, 2)
+  expect_lt(res$seconds, slow(2))
   expect_false(res$after_render)
   expect_false(res$after_remove)
   expect_false(res$after_clear)
