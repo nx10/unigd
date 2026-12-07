@@ -26,10 +26,8 @@ uses is unchanged; new functions are only appended.
 - On Linux the installed size is reported as INFO (23.7 Mb, libs 22.8 Mb,
   with debug symbols; 11.8 Mb on Windows). It is compiled C++ code: the
   graphics device, the renderers and the header-only 'fmt' library.
-- Sanitizers (ASAN, UBSAN, M1-SAN) and rchk report nothing. valgrind reports
-  no invalid reads, writes or uses of uninitialised values; it reports one
-  small leak inside cairo and fontconfig (from `cairo_select_font_face()`,
-  a few hundred bytes per process) and one in 'xml2', which the tests use.
+- Sanitizers (ASAN, UBSAN, M1-SAN), valgrind and rchk report nothing in
+  unigd's code.
 - R-hub's nosuggests run fails only at re-building the vignettes, because
   'rmarkdown' is not installed there. The tests and examples pass without
   the suggested packages.
