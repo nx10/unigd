@@ -65,7 +65,7 @@
 - macOS builds use CRAN's static libraries or Homebrew and no longer download libraries at install time (#54).
 - Optional features can be turned off with `UNIGD_NO_CAIRO` and `UNIGD_NO_FREETYPE` (#54, #77).
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
-- libtiff is no longer needed: unigd writes TIFF files itself, compressed with zlib, so TIFF output is available whenever Cairo is. Decoded pixels and tags are unchanged; files of plots are about 20 to 45% larger (#PRNUM).
+- libtiff is no longer needed: unigd writes TIFF files itself, compressed with zlib, so TIFF output is available whenever Cairo is. Decoded pixels and tags are unchanged; files are about 20 to 45% larger on the benchmark plots (#93).
 
 # unigd 0.2.0
 
