@@ -47,10 +47,10 @@ therefore not necessary.
 }
 \examples{
 tf <- tempfile(fileext=".svg")
-on.exit(unlink(tf))
 
 ugd_save_inline({
   plot.new()
   lines(c(0.5, 1, 0.5), c(0.5, 1, 1))
 }, file = tf)
+unlink(tf)
 }

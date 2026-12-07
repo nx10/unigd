@@ -9,6 +9,13 @@
 # they change), and the random ID of the portable SVG renderers. Compressed
 # PDF streams are compared inflated. Exits with status 1 if any file differs after that, or exists
 # in only one tree.
+#
+# PS and EPS output of interpolated rasters varies between processes of the
+# same build (a Cairo bug:
+# https://gitlab.freedesktop.org/cairo/cairo/-/work_items/1003): the size,
+# matrix and data of the embedded image. PS and EPS files of the cases in
+# `unstable_cases` that differ only in their images are reported as
+# "unstable" and do not fail the comparison.
 
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 2)
@@ -89,6 +96,22 @@ normalize <- function(x, renderer) {
   )
 }
 
+unstable_cases <- c("visual_raster_interpolate", "visual_test_pattern",
+                    "ggplot_tile_text", "base_raster_mix")
+
+# Cairo's PS images: the matrix before the image, its dictionary and its data.
+blank_images <- function(x) {
+  sub_raw(x, "(?s)(\\[[^]\\n]*\\] concat\\n)?/cairo_ascii85_file currentfile.*?~>",
+          "IMAGE")
+}
+
+# Normalized a and b of file f differ only in their images.
+is_unstable <- function(f, renderer, a, b) {
+  !grepl("\\.err$", f) && renderer %in% c("ps", "eps") &&
+    sub("/.*$", "", f) %in% unstable_cases &&
+    identical(blank_images(normalize(a, renderer)), blank_images(normalize(b, renderer)))
+}
+
 files_a <- list.files(dir_a, recursive = TRUE)
 files_b <- list.files(dir_b, recursive = TRUE)
 only_a <- setdiff(files_a, files_b)
@@ -107,17 +130,22 @@ for (i in seq_along(common)) {
   renderer <- sub("\\.err$", "", sub("^.*?\\.", "", basename(f)))
   same <- tryCatch(identical(normalize(a, renderer), normalize(b, renderer)),
                    error = function(e) FALSE)
-  status[i] <- if (same) "normalized" else "DIFFERENT"
+  unstable <- !same && tryCatch(is_unstable(f, renderer, a, b), error = function(e) FALSE)
+  status[i] <- if (same) "normalized" else if (unstable) "unstable" else "DIFFERENT"
 }
 
 renderer_of <- sub("\\.err$", "", sub("^.*?\\.", "", basename(common)))
 tab <- table(renderer_of, status)
 print(tab)
-cat(sprintf("\n%d files: %d identical, %d identical after normalization, %d different\n",
+cat(sprintf("\n%d files: %d identical, %d identical after normalization, %d unstable (known), %d different\n",
             length(common), sum(status == "identical"), sum(status == "normalized"),
-            sum(status == "DIFFERENT")))
+            sum(status == "unstable"), sum(status == "DIFFERENT")))
 if (length(only_a)) cat("Only in", dir_a, ":\n", paste0("  ", only_a, "\n"))
 if (length(only_b)) cat("Only in", dir_b, ":\n", paste0("  ", only_b, "\n"))
+if (any(status == "unstable")) {
+  cat("Unstable (Cairo PS/EPS images only, not a failure):\n",
+      paste0("  ", common[status == "unstable"], "\n"))
+}
 if (any(status == "DIFFERENT")) {
   cat("Different:\n", paste0("  ", common[status == "DIFFERENT"], "\n"))
 }

@@ -1,23 +1,15 @@
-## Resubmission
-
-This package was archived on 2026-02-06 due to fmt 12.x compilation errors on
-r-devel (Fedora). This release fixes those errors by upgrading the vendored fmt
-library to 12.1.0 and resolving all related compiler warnings.
-
 ## Test environments
 
-- GitHub Actions: macOS (release, oldrel), Windows (release), Ubuntu (devel,
-  release, oldrel-1, oldrel-2)
-- R-hub2
+- Local: Windows 11, R 4.5.2
+- GitHub Actions: macOS, Windows, Ubuntu (R devel, release, oldrel-1, oldrel-2)
+- R-hub: Linux, Windows, macOS (x86_64, arm64), sanitizers (ASan, UBSan, M1-SAN), valgrind, rchk, clang 22 and 23 with libc++, gcc 16, LTO
 
 ## R CMD check results
 
-There were no ERRORs or WARNINGs.
+0 errors | 0 warnings | 0 notes
 
-> checking installed package size ... NOTE
-    installed size is 15.0Mb
-    sub-directories of 1Mb or more:
-      libs  13.8Mb
+- The installed size can exceed 5 MB on some platforms (compiled C++ code).
 
-This package contains compiled C++ code, which accounts for the larger
-installed size.
+## Reverse dependencies
+
+httpgd: CRAN's 2.1.4 was checked against this version, no problems.

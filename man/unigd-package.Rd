@@ -8,7 +8,7 @@
 \description{
 \if{html}{\figure{logo.png}{options: style='float: right' alt='logo' width='120'}}
 
-A graphics device that records plots and renders them on demand, at any size, to SVG, PNG, PDF, PostScript, TIFF, TikZ and JSON. Provides a thread-safe 'C' interface for packages that render plots asynchronously, such as 'httpgd'.
+A graphics device that records plots and renders them on demand, at any size, to SVG, PNG, PDF, PostScript, TIFF, 'TikZ' and JSON. Provides a thread-safe 'C' interface for packages that render plots asynchronously, such as 'httpgd'.
 }
 \seealso{
 Useful links:
@@ -38,6 +38,7 @@ Other contributors:
   \item Yixuan Qiu (Contributor to included svglite code) [copyright holder]
   \item Håkon Malmedal (Contributor to included svglite code) [copyright holder]
   \item RStudio (Copyright holder of included svglite code) [copyright holder]
+  \item R Core Team (Copyright holder of included code derived from the 'grDevices' Cairo device) [copyright holder]
   \item Victor Zverovich (Author of included fmt library) [copyright holder]
 }
 

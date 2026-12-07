@@ -1,3 +1,6 @@
+// Portions derived from R's src/library/grDevices/src/cairo/cairoFns.c,
+// Copyright (C) The R Core Team, GPL (>= 2).
+
 #include "renderer_cairo.h"
 
 #ifndef UNIGD_NO_CAIRO
@@ -28,9 +31,6 @@
 #include <tuple>
 #include <utility>
 #endif
-
-// Implementation based on grDevices::cairo
-// https://github.com/wch/r-source/blob/trunk/src/library/grDevices/src/cairo/cairoFns.c
 
 namespace unigd
 {

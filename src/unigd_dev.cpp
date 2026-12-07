@@ -1426,7 +1426,15 @@ std::unique_ptr<renderers::Page> unigd_device::record_tile(SEXP t_fun, pDevDesc 
   return tile;
 }
 
+// R's references are allocated in the dev_*() callbacks, once the locals of
+// the new_*() helpers are gone (rchk).
+
 SEXP unigd_device::dev_setPattern(SEXP pattern, pDevDesc dd)
+{
+  return cpp11::safe[Rf_ScalarInteger](new_pattern(pattern, dd));
+}
+
+int unigd_device::new_pattern(SEXP pattern, pDevDesc dd)
 {
   auto p = std::make_shared<renderers::Pattern>();
   switch (R_GE_patternType(pattern))
@@ -1468,7 +1476,7 @@ SEXP unigd_device::dev_setPattern(SEXP pattern, pDevDesc dd)
       break;
     }
     default:
-      return cpp11::safe[Rf_ScalarInteger](-1);
+      return -1;
   }
   // The lowest free index, as R's Cairo device.
   std::size_t index = 0;
@@ -1481,7 +1489,7 @@ SEXP unigd_device::dev_setPattern(SEXP pattern, pDevDesc dd)
     m_patterns.emplace_back();
   }
   m_patterns[index] = std::move(p);
-  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+  return static_cast<int>(index);
 }
 
 void unigd_device::dev_releasePattern(SEXP ref, pDevDesc dd)
@@ -1552,6 +1560,23 @@ void unigd_device::clip_to(const renderers::clip_path_ptr& t_path)
   m_data_store->clip(m_target.get_index(), t_path);
 }
 
+int unigd_device::new_clip_path(SEXP path, bool winding)
+{
+  auto p = record_path(path, winding, false);
+  std::size_t index = 0;
+  while (index < m_clip_paths.size() && m_clip_paths[index])
+  {
+    ++index;
+  }
+  if (index == m_clip_paths.size())
+  {
+    m_clip_paths.emplace_back();
+  }
+  m_clip_paths[index] = p;
+  clip_to(p);
+  return static_cast<int>(index);
+}
+
 SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
 {
   // A path set while one is recorded is ignored, as R's graphics engine
@@ -1564,19 +1589,7 @@ SEXP unigd_device::dev_setClipPath(SEXP path, SEXP ref, pDevDesc dd)
   const bool winding = R_GE_clipPathFillRule(path) != R_GE_evenOddRule;
   if (ref == R_NilValue)
   {
-    auto p = record_path(path, winding, false);
-    std::size_t index = 0;
-    while (index < m_clip_paths.size() && m_clip_paths[index])
-    {
-      ++index;
-    }
-    if (index == m_clip_paths.size())
-    {
-      m_clip_paths.emplace_back();
-    }
-    m_clip_paths[index] = p;
-    clip_to(p);
-    return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+    return cpp11::safe[Rf_ScalarInteger](new_clip_path(path, winding));
   }
   if (TYPEOF(ref) != INTSXP || Rf_xlength(ref) < 1 || INTEGER(ref)[0] < 0)
   {
@@ -1666,6 +1679,11 @@ SEXP unigd_device::dev_setMask(SEXP mask, SEXP ref, pDevDesc dd)
     }
     // A mask that does not exist (any more) is recorded again as a new one.
   }
+  return cpp11::safe[Rf_ScalarInteger](new_mask(mask, dd));
+}
+
+int unigd_device::new_mask(SEXP mask, pDevDesc dd)
+{
   auto m = std::make_shared<renderers::Mask>();
   m->luminance = R_GE_maskType(mask) == R_GE_luminanceMask;
   m->content = record_tile(mask, dd);
@@ -1681,7 +1699,7 @@ SEXP unigd_device::dev_setMask(SEXP mask, SEXP ref, pDevDesc dd)
   }
   m_masks[index] = m;
   m_mask = std::move(m);
-  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+  return static_cast<int>(index);
 }
 
 void unigd_device::dev_releaseMask(SEXP ref, pDevDesc dd)
@@ -1728,6 +1746,11 @@ SEXP unigd_device::dev_defineGroup(SEXP source, int op, SEXP destination, pDevDe
   {
     return R_NilValue;
   }
+  return cpp11::safe[Rf_ScalarInteger](new_group(source, op, destination, dd));
+}
+
+int unigd_device::new_group(SEXP source, int op, SEXP destination, pDevDesc dd)
+{
   // The lowest free index, held while the group is recorded, so groups
   // defined inside it get others (as R's Cairo device).
   std::size_t index = 0;
@@ -1772,7 +1795,7 @@ SEXP unigd_device::dev_defineGroup(SEXP source, int op, SEXP destination, pDevDe
     m_groups.resize(index + 1);  // released meanwhile
   }
   m_groups[index] = std::move(g);
-  return cpp11::safe[Rf_ScalarInteger](static_cast<int>(index));
+  return static_cast<int>(index);
 }
 
 void unigd_device::dev_useGroup(SEXP ref, SEXP trans, pDevDesc dd)
@@ -2167,13 +2190,38 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
       }));
   if (raster != R_NilValue && TYPEOF(raster) == INTSXP)
   {
-    const SEXP size = Rf_getAttrib(raster, Rf_install("size"));
-    const SEXP offset = Rf_getAttrib(raster, Rf_install("offset"));
+    // size: height and width, offset: from the origin to the top and left
+    // edges (bigpts, y up). Each attribute is read before the next call into
+    // R (rchk).
+    const SEXP size_sym = Rf_install("size");
+    const SEXP offset_sym = Rf_install("offset");
+    double size_hw[2] = {0, 0};
+    double offset_tl[2] = {0, 0};
+    bool has_box = false;
+    {
+      const SEXP size = Rf_getAttrib(raster, size_sym);
+      if (TYPEOF(size) == REALSXP && Rf_xlength(size) >= 2)
+      {
+        size_hw[0] = REAL(size)[0];
+        size_hw[1] = REAL(size)[1];
+        has_box = true;
+      }
+    }
+    {
+      const SEXP offset = Rf_getAttrib(raster, offset_sym);
+      if (TYPEOF(offset) == REALSXP && Rf_xlength(offset) >= 2)
+      {
+        offset_tl[0] = REAL(offset)[0];
+        offset_tl[1] = REAL(offset)[1];
+      }
+      else
+      {
+        has_box = false;
+      }
+    }
     const int w = Rf_ncols(raster);
     const int h = Rf_nrows(raster);
-    if (TYPEOF(size) == REALSXP && Rf_xlength(size) >= 2 && TYPEOF(offset) == REALSXP &&
-        Rf_xlength(offset) >= 2 && w > 0 && h > 0 &&
-        Rf_xlength(raster) == static_cast<R_xlen_t>(w) * h)
+    if (has_box && w > 0 && h > 0 && Rf_xlength(raster) == static_cast<R_xlen_t>(w) * h)
     {
       o = std::make_shared<renderers::GlyphOutline>();
       // By column, rows from the top: by row for R rasters.
@@ -2198,9 +2246,7 @@ std::shared_ptr<const renderers::GlyphOutline> unigd_device::glyph_outline(
           break;
         }
       }
-      // size: height and width, offset: from the origin to the top and left
-      // edges (bigpts, y up).
-      o->box = {REAL(offset)[1], -REAL(offset)[0], REAL(size)[1], REAL(size)[0]};
+      o->box = {offset_tl[1], -offset_tl[0], size_hw[1], size_hw[0]};
     }
   }
   t_face.bitmaps.emplace(key, o);
@@ -2449,7 +2495,10 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   // drawn); an interrupt is let through after cleanup.
   bool ok = true;
   std::string error;
-  std::exception_ptr interrupt;
+  // The unwind token of an interrupt. It is thrown again as a new
+  // cpp11::unwind_exception: libc++ (clang -stdlib=libc++) loses the type of
+  // an exception rethrown with std::rethrow_exception() here.
+  SEXP interrupt = nullptr;
   SEXP jump_token = nullptr;
   cpp11::sexp jump_value;
   {
@@ -2470,7 +2519,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     }
     catch (const cpp11::unwind_exception& e)
     {
-      interrupt = std::current_exception();
+      interrupt = e.token;
       // The restore below replays through the same cpp11 call. If it does
       // not jump, R_UnwindProtect() only resets the CAR of the shared token
       // (the jump's value, e.g. what a tryCatch() handler gets), which is
@@ -2485,7 +2534,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     // The device is at the new size and drew what was replayed: keep it. An
     // interrupted page is replayed again before it is rendered, unless drawing
     // continues on it.
-    rewrite.commit(static_cast<bool>(interrupt));
+    rewrite.commit(interrupt != nullptr);
   }
   bool restore_ok = true;
   std::string restore_error;
@@ -2493,15 +2542,15 @@ bool unigd_device::plt_prerender(int index, double width, double height)
   {
     // Recreate the state of the open page; its drawing is dropped.
     m_target.set_void();
-    std::exception_ptr restore_interrupt;
+    SEXP restore_interrupt = nullptr;
     try
     {
       resize_device_to_page(dd);
       restore_ok = m_history.play(m_target.get_newest_index(), dd, &restore_error);
     }
-    catch (const cpp11::unwind_exception&)
+    catch (const cpp11::unwind_exception& e)
     {
-      restore_interrupt = std::current_exception();
+      restore_interrupt = e.token;
     }
     if (!restore_ok || restore_interrupt)
     {
@@ -2526,7 +2575,7 @@ bool unigd_device::plt_prerender(int index, double width, double height)
     {
       SETCAR(jump_token, jump_value);
     }
-    std::rethrow_exception(interrupt);
+    throw cpp11::unwind_exception(interrupt);
   }
   warn_failed("Replaying the plot failed", ok, error);
   warn_failed("Restoring the open plot failed", restore_ok, restore_error);
@@ -2584,7 +2633,7 @@ bool unigd_device::plt_remove(int index)
 
   bool ok = true;
   std::string error;
-  std::exception_ptr interrupt;
+  SEXP interrupt = nullptr;  // unwind token, see plt_prerender()
   {
     rewrite_guard guard(this);
     busy_scope busy(this);
@@ -2648,9 +2697,9 @@ bool unigd_device::plt_remove(int index)
       {
         ok = m_history.play(newest - 1, dd, &error);
       }
-      catch (const cpp11::unwind_exception&)
+      catch (const cpp11::unwind_exception& e)
       {
-        interrupt = std::current_exception();
+        interrupt = e.token;
       }
       if (!ok || interrupt)
       {
@@ -2660,14 +2709,14 @@ bool unigd_device::plt_remove(int index)
       {
         m_newest_replayable = true;
       }
-      rewrite->commit(static_cast<bool>(interrupt));
+      rewrite->commit(interrupt != nullptr);
       select.restore();
     }
   }
 
   if (interrupt)
   {
-    std::rethrow_exception(interrupt);
+    throw cpp11::unwind_exception(interrupt);
   }
   // After the guard, so the client may call back in.
   notify_changed();
