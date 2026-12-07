@@ -11,13 +11,13 @@
 - Portable SVG IDs end in 12 random hex digits instead of a UUID (#80).
 - `ugd_render()` and `ugd_save()` no longer print the plot ID when given one (#59).
 - C API: of the vendored 'fmt' headers only `core.h`, `base.h`, `format.h`, `format-inl.h` and `compile.h` are installed, and `unigd_api.h` no longer includes `Rinternals.h` or defines `R_NO_REMAP` (#86).
-- `ugd_test_pattern()` is no longer exported.
+- `ugd_test_pattern()` is no longer exported (#85).
 <!-- Rename the heading to "# unigd 1.0.0" at release. -->
 
 ## New features
 
-- Gradient and pattern fills (#72), clipping paths (#73), masks (#74), groups and compositing operators, and stroked and filled paths (#75) (unigd#1).
-- Glyph runs (`grid::grid.glyph()`) (#77) and variable fonts (#78) (unigd#1).
+- Gradient and pattern fills (#72), clipping paths (#73), masks (#74), groups and compositing operators, and stroked and filled paths (#75) (#1).
+- Glyph runs (`grid::grid.glyph()`) (#77) and variable fonts (#78) (#1).
 - `ugd()` gains `web_fonts` to add web fonts to SVG output (#69, httpgd#138). `ugd_web_fonts_css()` returns the same CSS for pages that inline portable SVGs (#70).
 - The `meta` renderer reports plot stats: counts of what a plot draws (#82).
 - Characters missing from the selected font are drawn with the fallback font 'systemfonts' picks (#63).
@@ -33,12 +33,12 @@
 
 ## Performance
 
-- Plots take about 5 times less memory and record faster (#71).
-- PNG and TIFF output of large scatter plots is 8 to 30 times faster (#79).
-- String widths are cached per device, so replays of text-heavy plots (resizing in httpgd) are about 10x faster. Output is unchanged (#90).
-- SVG output is smaller: style groups (#65) and compact numbers, clips and IDs (#80).
+- Plots with many shapes or labels take 3 to 6 times less memory, and shapes record faster (#71).
+- PNG and TIFF output of scatter plots with a million points is 16 to 35 times faster. Marker edges can differ slightly from Cairo's (#79).
+- String widths are cached per device, so replays of text-heavy plots (resizing in httpgd) are about 10 times faster (#90).
+- SVG output is smaller: shapes with the same style are grouped (#65), and numbers, clips and IDs are written more compactly (#80).
 - `ugd_save()` writes straight to the file, which is faster and lifts the 2 GB limit of R strings (#65).
-- Text is recorded about 2.4 times faster (#65).
+- Text is recorded more than twice as fast (#65).
 - Renders no longer wait for a replay at a new size, and clients resizing a plot no longer starve R's main thread (#64, #66, #67).
 
 ## Bug fixes
@@ -60,12 +60,12 @@
 
 ## Build
 
-- `configure` rewritten: it checks each library by linking against it, finds libraries with pkg-config, and stops with install hints when libpng or zlib is missing (#54).
+- `configure` is rewritten: it finds libraries with pkg-config, checks each one by linking against it, and stops with install hints when libpng or zlib is missing (#54).
 - macOS builds use CRAN's static libraries or Homebrew and no longer download libraries at install time (#54).
 - Optional features can be turned off with `UNIGD_NO_CAIRO` and `UNIGD_NO_FREETYPE` (#54, #77).
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
-- libtiff is no longer needed: unigd writes TIFF files itself, so TIFF output is available whenever Cairo is. Decoded pixels and tags are unchanged (#93).
-- libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off). Where it is available, TIFF output is 30 to 50% faster on Windows and SVGZ output takes about 40% less time; else zlib is used, and TIFF files of plots are 20 to 45% larger (#89, #93).
+- libtiff is no longer needed: unigd writes TIFF files itself, so TIFF output is available whenever Cairo is (#93).
+- TIFF output takes 30 to 50% less time on Windows. libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off); with it, SVGZ output takes about 35% less time, and without it TIFF files are 20 to 45% larger (#89, #93).
 
 # unigd 0.2.0
 

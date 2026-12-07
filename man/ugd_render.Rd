@@ -33,7 +33,7 @@ be 50\%.)}
 }
 \value{
 Rendered plot. Text renderers return strings, binary renderers
-return byte arrays.
+return raw vectors.
 }
 \description{
 See \code{\link[=ugd_save]{ugd_save()}} for saving rendered plots as files.

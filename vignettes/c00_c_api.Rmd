@@ -7,9 +7,8 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
-`unigd` exposes a C API that allows other R packages to interact with the
-graphics device from compiled code. This enables building applications like plot
-viewers, web servers, or IDE integrations on top of `unigd`.
+`unigd` has a C API for R packages that use the graphics device from compiled
+code, such as plot viewers, web servers or IDE integrations.
 
 The API has `extern "C"` linkage, so it can be used from both C and C++ client
 code. It is a versioned vtable (struct of function pointers) obtained at runtime
@@ -39,9 +38,9 @@ client package      attaches via device_attach(), receives callbacks,
                     renders plots on demand
 ```
 
-The API follows a **client model**: a client package registers itself with an
-open `unigd` device and receives lifecycle callbacks. It can then query device
-state, browse plot history, and render plots to any supported format.
+A client package attaches to an open `unigd` device and receives lifecycle
+callbacks. It can then query the device state, browse the plot history and
+render plots to any supported format.
 
 ## Package setup
 
@@ -54,9 +53,8 @@ Imports: unigd
 LinkingTo: unigd
 ```
 
-`Imports` ensures `unigd` is loaded (and its shared library available) before
-your package. `LinkingTo` gives your compiler access to the headers in
-`unigd/inst/include/`.
+`Imports` loads `unigd` (and its shared library) before your package.
+`LinkingTo` puts unigd's `include/` directory (`inst/include/` in the sources) on the include path.
 
 ### Include the API header
 
@@ -66,7 +64,7 @@ In your C/C++ source files:
 #include <unigd_api.h>
 ```
 
-This single header provides `unigd_api_v1_create()` and
+This header provides `unigd_api_v1_create()` and
 `unigd_api_v1_destroy()` (factory functions that obtain the API vtable via
 `R_GetCCallable`), as well as all type definitions from `<unigd_api_v1.h>`
 (structs, handle types, and typedefs).
@@ -115,7 +113,7 @@ api_guard guard;
 
 After this runs, `mypackage::api` points to the vtable and
 `mypackage::client_id` holds a unique identifier for your package. The guard
-ensures `unigd_api_v1_destroy` is called when the shared library unloads.
+calls `unigd_api_v1_destroy` when the shared library unloads.
 
 ## Types
 
@@ -159,14 +157,14 @@ struct unigd_graphics_client {
 };
 ```
 
-- **`start`**: Called once after `device_attach` succeeds. Use this to
+- `start`: Called once after `device_attach` succeeds. Use this to
   launch background threads or initialize resources.
-- **`close`**: Called when the device is closed (e.g. `dev.off()` in R).
+- `close`: Called when the device is closed (e.g. `dev.off()` in R).
   Clean up resources and call `device_destroy` on the handle here. After this
   returns, the device handle is no longer valid.
-- **`state_change`**: Called whenever a plot is created, modified, or removed.
+- `state_change`: Called whenever a plot is created, modified, or removed.
   Typically used to notify connected clients (e.g. push a WebSocket message).
-- **`info`**: Should return a static string identifying the client
+- `info`: Should return a static string identifying the client
   (e.g. `"mypkg 1.0.0"`).
 
 #### `unigd_device_state`
@@ -186,8 +184,8 @@ since the last check, no plots have been added, removed, or redrawn.
 
 ```c
 struct unigd_render_args {
-    double width;   // Plot width in inches (or pixels for raster)
-    double height;  // Plot height in inches (or pixels for raster)
+    double width;   // Plot width in device units: px, 1/72 inch in PDF/PS/EPS/TikZ
+    double height;  // Plot height in device units: px, 1/72 inch in PDF/PS/EPS/TikZ
     double scale;   // Zoom/scale factor (1.0 = 100%)
 };
 ```
@@ -409,11 +407,11 @@ within `wait_ms`. A busy render with `wait_ms > 0` still returns a handle with
 the plot at its stored size, so a viewer can show something; with
 `wait_ms = 0`, or when the device is closing, it returns `NULL`. If there is no
 complete stored plot to fall back to, it returns `NULL` with
-`UNIGD_CALL_FAILED`. `device_plots_remove_wait` and `device_plots_clear_wait` return the
-same statuses. See [Thread safety](#thread-safety).
+`UNIGD_CALL_FAILED`. `device_plots_remove_wait` and
+`device_plots_clear_wait` return the same statuses. See [Thread safety](#thread-safety).
 
 The buffer holds the renderer's output format. For the `"json"` renderer,
-colors are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise, and
+colours are `"#RRGGBB"` when opaque and `"#RRGGBBAA"` otherwise, and
 non-finite numbers are `null` (see the `"json"` entry in the guide vignette).
 
 To enumerate all available renderers:
@@ -454,8 +452,8 @@ whole 8 byte members and writes the bytes it filled back to `size`. The
 content of patterns, masks, groups, clipping paths and stroked and filled
 paths is counted once per stream; nested reuse and repeated clip paths may
 count more than once (the counts are an estimate for choosing a format).
-Glyph runs count at each use, and bitmap glyphs count as rasters. The `"meta"` renderer writes the same counts as its `"stats"`
-object.
+Glyph runs count at each use, and bitmap glyphs count as rasters. The
+`"meta"` renderer writes the same counts as its `"stats"` object.
 
 ## Retrieving a client from a device
 
