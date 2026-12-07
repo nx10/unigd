@@ -6,6 +6,7 @@
 
 #define R_NO_REMAP
 #include <R_ext/GraphicsEngine.h>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -274,7 +275,7 @@ class generic_dev : public std::enable_shared_from_this<generic_dev<T>>
   // calloc'd: fields not set here are zero or NULL.
   pDevDesc setup(device_container* t_device_specific)
   {
-    pDevDesc dd = (DevDesc*)calloc(1, sizeof(DevDesc));
+    pDevDesc dd = static_cast<DevDesc*>(std::calloc(1, sizeof(DevDesc)));
     if (dd == nullptr)
     {
       return dd;

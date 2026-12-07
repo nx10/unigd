@@ -506,6 +506,12 @@ class unigd_device : public generic_dev<unigd_device>
   void stroke_fill(SEXP t_fun, int t_rule, pGEcontext gc, bool t_stroke, bool t_fill);
   // Clips what is drawn next (on the page or tile) to t_path.
   void clip_to(const renderers::clip_path_ptr& t_path);
+  // Record a new pattern, clipping path, mask or group and return its index
+  // (-1: unsupported pattern).
+  int new_pattern(SEXP pattern, pDevDesc dd);
+  int new_clip_path(SEXP path, bool winding);
+  int new_mask(SEXP mask, pDevDesc dd);
+  int new_group(SEXP source, int op, SEXP destination, pDevDesc dd);
 
   // Fonts of glyph runs, by file, index, family, weight, style and
   // variations.

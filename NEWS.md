@@ -65,6 +65,7 @@
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
 - libtiff is no longer needed: unigd writes TIFF files itself, so TIFF output is available whenever Cairo is (#93).
 - TIFF output takes 30 to 50% less time on Windows. libdeflate is a new optional dependency (`UNIGD_NO_LIBDEFLATE=1` turns it off); with it, SVGZ output takes about 35% less time, and without it TIFF files are 20 to 45% larger (#89, #93).
+- Fixed compilation with clang 23 and libc++ (a missing `<cstdlib>`).
 
 # unigd 0.2.0
 
