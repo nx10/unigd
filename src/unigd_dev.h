@@ -96,6 +96,29 @@ struct GlyphMetricsKeyHash
   }
 };
 
+struct StringWidthKey
+{
+  const FontCacheEntry* font;  // m_font_cache entries are never erased
+  double size;
+  std::string str;
+
+  bool operator==(const StringWidthKey& t_other) const
+  {
+    return font == t_other.font && size == t_other.size && str == t_other.str;
+  }
+};
+
+struct StringWidthKeyHash
+{
+  std::size_t operator()(const StringWidthKey& t_key) const
+  {
+    std::size_t h = std::hash<const void*>()(t_key.font);
+    h ^= std::hash<double>()(t_key.size) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<std::string>()(t_key.str) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    return h;
+  }
+};
+
 // Glyph coverage and fallback fonts of one font, by code point.
 struct GlyphCoverage
 {
@@ -409,9 +432,9 @@ class unigd_device : public generic_dev<unigd_device>
                                          const std::string& t_str);
   double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
                    const std::vector<FallbackRun>& t_runs);
-  // Width of the string dev_strWidth() measured last, if t_str is that one.
-  bool last_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
-                  const std::vector<FallbackRun>& t_runs, double* t_width) const;
+  // str_width() through m_width_cache.
+  double cached_width(const std::string& t_str, const FontCacheEntry& t_font,
+                      double t_size, const std::vector<FallbackRun>& t_runs);
 
   // set device size
   void resize_device_to_page(pDevDesc dd);
@@ -430,18 +453,16 @@ class unigd_device : public generic_dev<unigd_device>
 
   std::unordered_map<GlyphMetricsKey, GlyphMetrics, GlyphMetricsKeyHash> m_metrics_cache;
 
-  // Last string measured by dev_strWidth(): the graphics engine measures a
-  // string right before drawing it, and dev_text() needs its width too.
-  struct LastWidth
+  // Measured string widths: the graphics engine measures a string right before
+  // drawing it, dev_text() needs its width too, and replays measure it again.
+  struct CachedWidth
   {
-    const FontCacheEntry* font;
-    double size;
-    std::string str;
     std::vector<FallbackRun> runs;
     double width;
   };
 
-  LastWidth m_last_width{nullptr, 0, {}, {}, 0};
+  std::unordered_map<StringWidthKey, CachedWidth, StringWidthKeyHash> m_width_cache;
+  std::size_t m_width_cache_bytes{0};
 
   // Draw calls of the running graphics operation (dropped if it fails).
   renderers::DrawStream m_dc_buffer{};

@@ -830,18 +830,29 @@ static bool same_runs(const std::vector<FallbackRun>& t_a,
                     });
 }
 
-bool unigd_device::last_width(const std::string& t_str, const FontCacheEntry& t_font,
-                              double t_size, const std::vector<FallbackRun>& t_runs,
-                              double* t_width) const
+double unigd_device::cached_width(const std::string& t_str, const FontCacheEntry& t_font,
+                                  double t_size, const std::vector<FallbackRun>& t_runs)
 {
-  const auto& last = m_last_width;
-  if (last.font == &t_font && last.size == t_size && last.str == t_str &&
-      same_runs(last.runs, t_runs))
+  StringWidthKey key{&t_font, t_size, t_str};
+  const auto it = m_width_cache.find(key);
+  if (it != m_width_cache.end() && same_runs(it->second.runs, t_runs))
   {
-    *t_width = last.width;
-    return true;
+    return it->second.width;
   }
-  return false;
+  const double width = str_width(t_str, t_font, t_size, t_runs);
+  if (it != m_width_cache.end())
+  {
+    it->second = {t_runs, width};
+    return width;
+  }
+  if (m_width_cache.size() >= 65536 || m_width_cache_bytes >= (std::size_t{4} << 20))
+  {
+    m_width_cache.clear();
+    m_width_cache_bytes = 0;
+  }
+  m_width_cache_bytes += t_str.size();
+  m_width_cache.emplace(std::move(key), CachedWidth{t_runs, width});
+  return width;
 }
 
 // DEVICE CALLBACKS
@@ -993,16 +1004,8 @@ double unigd_device::dev_strWidth(const char* str, pGEcontext gc, pDevDesc dd)
 {
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   const double size = gc->ps * gc->cex;
-  std::string s = sanitize_utf8(str);
-  auto runs = fallback_runs(font, s);
-  double width;
-  if (last_width(s, font, size, runs, &width))
-  {
-    return width;
-  }
-  width = str_width(s, font, size, runs);
-  m_last_width = {&font, size, std::move(s), std::move(runs), width};
-  return width;
+  const std::string s = sanitize_utf8(str);
+  return cached_width(s, font, size, fallback_runs(font, s));
 }
 
 void unigd_device::dev_clip(double x0, double x1, double y0, double y1, pDevDesc dd)
@@ -1148,11 +1151,7 @@ void unigd_device::dev_text(double x, double y, const char* str, double rot, dou
   const auto& font = resolve_font(gc->fontfamily, gc->fontface);
   std::string s = sanitize_utf8(str);
   auto runs = fallback_runs(font, s);
-  double width;
-  if (!last_width(s, font, gc->ps * gc->cex, runs, &width))
-  {
-    width = str_width(s, font, gc->ps * gc->cex, runs);
-  }
+  const double width = cached_width(s, font, gc->ps * gc->cex, runs);
   if (discarding() || m_recording_path)
   {
     return;

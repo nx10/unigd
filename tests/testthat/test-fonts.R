@@ -115,3 +115,20 @@ test_that("strwidth has fallback for unknown glyphs", {
   })
   expect_true(w > 0)
 })
+
+test_that("string widths are cached by font, face, size and string", {
+  ugd(width = 300, height = 200)
+  on.exit(dev.off())
+  plot.new()
+  args <- expand.grid(s = c("abc", "Wide text"), cex = c(1, 1.5), font = 1:2,
+                      family = c("sans", "serif"), stringsAsFactors = FALSE)
+  measure <- function(i) {
+    strwidth(args$s[i], units = "inches", cex = args$cex[i], font = args$font[i],
+             family = args$family[i])
+  }
+  first <- vapply(seq_len(nrow(args)), measure, 0)
+  again <- rev(vapply(rev(seq_len(nrow(args))), measure, 0))
+  expect_identical(again, first)
+  big <- args$cex == 1.5
+  expect_equal(first[big] / first[!big], rep(1.5, sum(big)), tolerance = 1e-2)
+})
