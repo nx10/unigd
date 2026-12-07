@@ -92,13 +92,11 @@ static std::unordered_map<std::string, renderer_map_entry> renderer_map = {
             renderers::RendererCairoVector::Kind::PDF);
       }}},
 
-#ifndef UNIGD_NO_TIFF
     {"tiff",
      {{"tiff", "image/tiff", ".tiff", "TIFF", "plot", "Tagged Image File Format (TIFF).",
        false},
       [](const extra_css_ptr&)
       { return std::make_unique<renderers::RendererCairoTiff>(); }}}
-#endif /* UNIGD_NO_TIFF */
 
 #endif /* UNIGD_NO_CAIRO */
 };

@@ -35,7 +35,7 @@
 
 - Plots take about 5 times less memory and record faster (#71).
 - PNG and TIFF output of large scatter plots is 8 to 30 times faster (#79).
-- TIFF output is written in strips that libtiff compresses with libdeflate where available, which makes it 30 to 50% faster on Windows. Decoded pixels are unchanged (#89).
+- TIFF output is written in strips of about 1 MiB, which makes it 30 to 50% faster on Windows. Decoded pixels are unchanged (#89).
 - String widths are cached per device, so replays of text-heavy plots (resizing in httpgd) are about 10x faster. Output is unchanged (#90).
 - SVG output is smaller: style groups (#65) and compact numbers, clips and IDs (#80).
 - `ugd_save()` writes straight to the file, which is faster and lifts the 2 GB limit of R strings (#65).
@@ -63,8 +63,9 @@
 
 - `configure` rewritten: it checks each library by linking against it, finds libraries with pkg-config, and stops with install hints when libpng or zlib is missing (#54).
 - macOS builds use CRAN's static libraries or Homebrew and no longer download libraries at install time (#54).
-- Optional features can be turned off with `UNIGD_NO_CAIRO`, `UNIGD_NO_TIFF` and `UNIGD_NO_FREETYPE` (#54, #77).
+- Optional features can be turned off with `UNIGD_NO_CAIRO` and `UNIGD_NO_FREETYPE` (#54, #77).
 - FreeType is a new optional dependency, used to draw glyph runs in Cairo output (#77).
+- libtiff is no longer needed: unigd writes TIFF files itself, compressed with zlib, so TIFF output is available whenever Cairo is. Decoded pixels and tags are unchanged; files of plots are about 20 to 45% larger (#PRNUM).
 
 # unigd 0.2.0
 

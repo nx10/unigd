@@ -167,15 +167,11 @@ class RendererCairoVector : public RendererCairo
   Kind m_kind;
 };
 
-#ifndef UNIGD_NO_TIFF
-
 class RendererCairoTiff : public RendererCairo
 {
  public:
   void render(const Page& t_page, double t_scale) override;
 };
-
-#endif /* UNIGD_NO_TIFF */
 
 }  // namespace renderers
 }  // namespace unigd

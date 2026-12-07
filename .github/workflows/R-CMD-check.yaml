@@ -39,7 +39,7 @@ jobs:
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
           # Test graceful degradation without optional system libraries
-          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo/tiff]', no-optional: true}
+          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo]', no-optional: true}
 
     env: &check-env
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -63,7 +63,7 @@ jobs:
       - name: Remove optional system libraries
         if: ${{ matrix.config.no-optional }}
         run: |
-          sudo apt-get remove --purge -y libcairo2-dev libtiff-dev || true
+          sudo apt-get remove --purge -y libcairo2-dev || true
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:

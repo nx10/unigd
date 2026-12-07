@@ -60,40 +60,37 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: 'Ubuntu, all libraries', os: ubuntu-latest, cairo: true, tiff: true,
-             apt-install: 'pkg-config libpng-dev zlib1g-dev libcairo2-dev libtiff-dev'}
-          - {name: 'Ubuntu, cairo missing', os: ubuntu-latest, cairo: false, tiff: false,
-             apt-install: 'libtiff-dev', apt-remove: 'libcairo2-dev'}
-          - {name: 'Ubuntu, UNIGD_NO_CAIRO=1', os: ubuntu-latest, cairo: false, tiff: false,
-             apt-install: 'libcairo2-dev libtiff-dev', no-cairo: '1'}
-          - {name: 'Ubuntu, UNIGD_NO_TIFF=1', os: ubuntu-latest, cairo: true, tiff: false,
-             apt-install: 'libcairo2-dev libtiff-dev', no-tiff: '1'}
-          - {name: 'Ubuntu, no pkg-config', os: ubuntu-latest, cairo: true, tiff: true,
-             apt-install: 'libcairo2-dev libtiff-dev', hide-pkg-config: true}
-          - {name: 'Ubuntu, only UNIGD_TIFF_LIBS set', os: ubuntu-latest, cairo: true, tiff: true,
-             apt-install: 'libcairo2-dev libtiff-dev', tiff-libs: '-ltiff',
-             log-grep: 'UNIGD_TIFF_LIBS, cflags from pkg-config'}
+          - {name: 'Ubuntu, all libraries', os: ubuntu-latest, cairo: true,
+             apt-install: 'pkg-config libpng-dev zlib1g-dev libcairo2-dev'}
+          - {name: 'Ubuntu, cairo missing', os: ubuntu-latest, cairo: false,
+             apt-remove: 'libcairo2-dev'}
+          - {name: 'Ubuntu, UNIGD_NO_CAIRO=1', os: ubuntu-latest, cairo: false,
+             apt-install: 'libcairo2-dev', no-cairo: '1'}
+          - {name: 'Ubuntu, no pkg-config', os: ubuntu-latest, cairo: true,
+             apt-install: 'libcairo2-dev', hide-pkg-config: true}
+          - {name: 'Ubuntu, only UNIGD_CAIRO_LIBS set', os: ubuntu-latest, cairo: true,
+             apt-install: 'libcairo2-dev', cairo-libs: '-lcairo',
+             log-grep: 'UNIGD_CAIRO_LIBS, cflags from pkg-config'}
           - {name: 'Ubuntu, libpng missing (must fail)', os: ubuntu-latest, expect-fail: true,
              apt-remove: 'libpng-dev', fail-grep: 'ERROR: unigd requires libpng'}
-          - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, tiff: true,
+          - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true,
              macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
-             cairo: true, tiff: true, macos-libs: cran}
+             cairo: true, macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, no pkg-config', os: macos-latest, cairo: true,
-             tiff: true, macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
-          - {name: 'macOS, Homebrew', os: macos-latest, cairo: true, tiff: true,
+             macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
+          - {name: 'macOS, Homebrew', os: macos-latest, cairo: true,
              macos-libs: homebrew}
-          - {name: 'Windows', os: windows-latest, cairo: true, tiff: true}
-          - {name: 'Windows, UNIGD_NO_TIFF=1', os: windows-latest, cairo: true, tiff: false,
-             no-tiff: '1'}
+          - {name: 'Windows', os: windows-latest, cairo: true}
+          - {name: 'Windows, UNIGD_NO_CAIRO=1', os: windows-latest, cairo: false,
+             no-cairo: '1'}
           - {name: 'Windows, no pkg-config (must fail)', os: windows-latest, expect-fail: true,
              pkg-config: nonexistent-pkg-config, fail-grep: 'unigd: pkg-config (nonexistent-pkg-config) cannot find'}
-          - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true, tiff: true}
+          - {name: 'Windows, R 4.3 (Rtools43)', os: windows-latest, r: '4.3', cairo: true}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       EXPECT_CAIRO: ${{ matrix.config.cairo }}
-      EXPECT_TIFF: ${{ matrix.config.tiff }}
 
     defaults:
       run:
@@ -128,13 +125,13 @@ jobs:
             source("https://mac.R-project.org/bin/install.R")
             os <- regmatches(R.version$platform, regexpr("darwin[0-9]+", R.version$platform))
             arch <- if (R.version$arch == "aarch64") "arm64" else R.version$arch
-            install.libs(c("pkgconfig", "cairo", "tiff", "libpng"), os.arch = paste0(os, "/", arch))'
+            install.libs(c("pkgconfig", "cairo", "libpng"), os.arch = paste0(os, "/", arch))'
           echo "/opt/R/$(uname -m)/bin" >> "$GITHUB_PATH"
 
       - name: Install Homebrew libraries (macOS)
         if: matrix.config.macos-libs == 'homebrew'
         run: |
-          brew install pkgconf cairo libtiff libpng
+          brew install pkgconf cairo libpng
           ls -d /opt/R/*/lib/pkgconfig 2>/dev/null || echo "no /opt/R pkgconfig dirs"
 
       - name: Hide pkg-config
@@ -150,13 +147,11 @@ jobs:
       - name: Set build variables
         env:
           M_NO_CAIRO: ${{ matrix.config.no-cairo }}
-          M_NO_TIFF: ${{ matrix.config.no-tiff }}
-          M_TIFF_LIBS: ${{ matrix.config.tiff-libs }}
+          M_CAIRO_LIBS: ${{ matrix.config.cairo-libs }}
           M_PKG_CONFIG: ${{ matrix.config.pkg-config }}
         run: |
           if [ -n "$M_NO_CAIRO" ]; then echo "UNIGD_NO_CAIRO=$M_NO_CAIRO" >> "$GITHUB_ENV"; fi
-          if [ -n "$M_NO_TIFF" ]; then echo "UNIGD_NO_TIFF=$M_NO_TIFF" >> "$GITHUB_ENV"; fi
-          if [ -n "$M_TIFF_LIBS" ]; then echo "UNIGD_TIFF_LIBS=$M_TIFF_LIBS" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_CAIRO_LIBS" ]; then echo "UNIGD_CAIRO_LIBS=$M_CAIRO_LIBS" >> "$GITHUB_ENV"; fi
           if [ -n "$M_PKG_CONFIG" ]; then echo "PKG_CONFIG=$M_PKG_CONFIG" >> "$GITHUB_ENV"; fi
 
       - name: Show toolchain
@@ -213,11 +208,9 @@ jobs:
           ids <- unigd::ugd_renderers()$id
           cat("renderers:", sort(ids), "\n")
           want_cairo <- Sys.getenv("EXPECT_CAIRO") == "true"
-          want_tiff <- Sys.getenv("EXPECT_TIFF") == "true"
           stopifnot(all(c("svg", "svgz", "json", "meta", "tikz") %in% ids))
-          cairo_ids <- c("png", "png-base64", "pdf", "ps", "eps")
+          cairo_ids <- c("png", "png-base64", "pdf", "ps", "eps", "tiff")
           if (want_cairo) stopifnot(all(cairo_ids %in% ids)) else stopifnot(!any(cairo_ids %in% ids))
-          stopifnot(identical("tiff" %in% ids, want_tiff))
 
       - name: Check linked libraries (macOS)
         if: runner.os == 'macOS'

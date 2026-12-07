@@ -3,7 +3,6 @@
 #
 # Optional features can be forced off with environment variables:
 #   UNIGD_NO_CAIRO=1     no PNG, PDF, PS, EPS and TIFF output
-#   UNIGD_NO_TIFF=1      no TIFF output
 #   UNIGD_NO_FREETYPE=1  Cairo draws glyph runs from their outlines, not
 #                        from their font files
 
@@ -13,12 +12,10 @@ endif
 unigd_pc_has = $(shell $(PKG_CONFIG) --exists $(1) 2>/dev/null && echo yes)
 
 UNIGD_NO_CAIRO := $(filter-out 0,$(UNIGD_NO_CAIRO))
-UNIGD_NO_TIFF := $(filter-out 0,$(UNIGD_NO_TIFF))
 UNIGD_NO_FREETYPE := $(filter-out 0,$(UNIGD_NO_FREETYPE))
 
-# libtiff and FreeType need cairo.
+# FreeType needs cairo.
 ifneq ($(UNIGD_NO_CAIRO),)
-  UNIGD_NO_TIFF := 1
   UNIGD_NO_FREETYPE := 1
 endif
 
@@ -35,7 +32,6 @@ ifeq ($(UNIGD_NO_CAIRO),)
     UNIGD_MODULES := cairo $(UNIGD_MODULES)
   else
     UNIGD_NO_CAIRO := 1
-    UNIGD_NO_TIFF := 1
     UNIGD_NO_FREETYPE := 1
   endif
 endif
@@ -50,23 +46,12 @@ ifeq ($(UNIGD_NO_FREETYPE),)
   endif
 endif
 
-# Optional: libtiff. libtiffxx has no .pc file.
-UNIGD_EXTRA_LIBS :=
-ifeq ($(UNIGD_NO_TIFF),)
-  ifeq ($(call unigd_pc_has,libtiff-4),yes)
-    UNIGD_MODULES := libtiff-4 $(UNIGD_MODULES)
-    UNIGD_EXTRA_LIBS := -ltiffxx
-  else
-    UNIGD_NO_TIFF := 1
-  endif
-endif
-
 UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
-UNIGD_LIBS := $(UNIGD_EXTRA_LIBS) $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
+UNIGD_LIBS := $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
 
-UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_TIFF),-DUNIGD_NO_TIFF) $(if $(UNIGD_NO_FREETYPE),-DUNIGD_NO_FREETYPE)
+UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_FREETYPE),-DUNIGD_NO_FREETYPE)
 
-$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), libtiff $(if $(UNIGD_NO_TIFF),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes))
+$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes))
 
 PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -I../inst/include -DFMT_HEADER_ONLY
 PKG_LIBS = $(UNIGD_LIBS)
