@@ -2,7 +2,8 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <zlib.h>
+
+#include "compress.h"
 
 // Baseline TIFF 6.0 with one IFD. The image is split into strips of about
 // 1 MiB, each compressed to a zlib stream (Compression = 8, no predictor).
@@ -13,9 +14,6 @@ namespace unigd
 namespace
 {
 constexpr std::size_t strip_bytes = 1 << 20;
-// Levels 4 to 6 make 15 to 30% smaller files of plots, but renders take 1.5 to
-// 1.8 times as long.
-constexpr int level = 3;
 constexpr uint32_t samples = 4;
 
 constexpr uint32_t SHORT = 3;
@@ -45,22 +43,15 @@ bool encode(const uint8_t* t_pixels, uint32_t t_width, uint32_t t_height,
   for (uint32_t s = 0; s < n_strips; ++s)
   {
     const uint32_t rows = std::min(rows_per_strip, t_height - s * rows_per_strip);
-    const auto len = static_cast<uLong>(row_bytes * rows);
-    auto size = compressBound(len);
     const std::size_t at = t_out->size();
-    t_out->resize(at + size);
-    if (compress2(t_out->data() + at, &size, t_pixels + row_bytes * rows_per_strip * s,
-                  len, level) != Z_OK)
+    if (!compr::zlib(t_pixels + row_bytes * rows_per_strip * s, row_bytes * rows,
+                     t_out) ||
+        uint64_t{t_out->size()} > UINT32_MAX)  // classic TIFF has 32-bit offsets
     {
       return false;
     }
-    t_out->resize(at + size);
-    if (uint64_t{t_out->size()} > UINT32_MAX)
-    {
-      return false;  // classic TIFF has 32-bit offsets
-    }
     offsets[s] = static_cast<uint32_t>(at);
-    counts[s] = static_cast<uint32_t>(size);
+    counts[s] = static_cast<uint32_t>(t_out->size() - at);
   }
   if (t_out->size() % 2 != 0)
   {

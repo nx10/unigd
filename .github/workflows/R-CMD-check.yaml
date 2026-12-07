@@ -39,7 +39,7 @@ jobs:
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
           # Test graceful degradation without optional system libraries
-          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo]', no-optional: true}
+          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo, zlib]', no-optional: true}
 
     env: &check-env
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -64,6 +64,7 @@ jobs:
         if: ${{ matrix.config.no-optional }}
         run: |
           sudo apt-get remove --purge -y libcairo2-dev || true
+          echo "UNIGD_NO_LIBDEFLATE=1" >> "$GITHUB_ENV"
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:

@@ -11,8 +11,8 @@
 #   4. R's configured paths (R CMD config CPPFLAGS / LDFLAGS) and system defaults
 #   5. Homebrew's prefix (macOS, if brew is available)
 #
-# Optional libraries can be forced off with UNIGD_NO_<ID>=1 (CAIRO, FREETYPE).
-# Examples:
+# Optional libraries can be forced off with UNIGD_NO_<ID>=1 (CAIRO, FREETYPE,
+# LIBDEFLATE). Examples:
 #
 #   UNIGD_NO_CAIRO=1 R CMD INSTALL unigd
 #   R CMD INSTALL --configure-vars='UNIGD_NO_FREETYPE=1' unigd
@@ -27,7 +27,7 @@ set -f
 #
 # Libraries are checked in this order. List a library after the ones it needs:
 # link flags are prepended, so dependents end up first on the link line.
-UNIGD_LIBS="zlib png cairo freetype"
+UNIGD_LIBS="zlib png libdeflate cairo freetype"
 #
 # Fields per library <id>:
 #   name      display name
@@ -55,6 +55,15 @@ lib_png_incsub="libpng16"
 lib_png_libs="-lpng16 -lz|-lpng -lz"
 lib_png_test="png.c"
 lib_png_deb="libpng-dev" lib_png_rpm="libpng-devel" lib_png_brew="libpng" lib_png_conda="libpng"
+
+# Faster deflate for TIFF and SVGZ output; zlib is used without it.
+lib_libdeflate_name="libdeflate"
+lib_libdeflate_kind=optional
+lib_libdeflate_pc="libdeflate"
+lib_libdeflate_libs="-ldeflate"
+lib_libdeflate_test="libdeflate.c"
+lib_libdeflate_feature="libdeflate compression of TIFF and SVGZ output (zlib is used instead)"
+lib_libdeflate_deb="libdeflate-dev" lib_libdeflate_rpm="libdeflate-devel" lib_libdeflate_brew="libdeflate" lib_libdeflate_conda="libdeflate"
 
 # Fallbacks: shared library; CRAN macOS static (/opt/R); static with quartz.
 lib_cairo_name="cairo"

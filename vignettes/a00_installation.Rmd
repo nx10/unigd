@@ -32,6 +32,7 @@ from source, unigd needs these system libraries:
 | `zlib` | yes | |
 | `cairo` | no | PNG, PDF, PS, EPS and TIFF renderers |
 | `freetype2` | no | Glyph runs drawn from their font files in the Cairo renderers (needs `cairo` with FreeType) |
+| `libdeflate` | no | Faster compression of TIFF and SVGZ output (`zlib` otherwise) |
 
 The SVG, JSON, TikZ and other renderers are always available. Use
 `ugd_renderers()` to list the renderers of an installed build.
@@ -45,13 +46,13 @@ hints.
 ### Debian, Ubuntu, etc.
 
 ```sh
-sudo apt install pkg-config libpng-dev zlib1g-dev libcairo2-dev libfreetype-dev
+sudo apt install pkg-config libpng-dev zlib1g-dev libcairo2-dev libfreetype-dev libdeflate-dev
 ```
 
 ### Fedora, CentOS, RHEL, etc.
 
 ```sh
-sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel freetype-devel
+sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel freetype-devel libdeflate-devel
 ```
 
 ### macOS
@@ -59,7 +60,7 @@ sudo dnf install pkgconf-pkg-config libpng-devel zlib-devel cairo-devel freetype
 With [Homebrew](https://brew.sh):
 
 ```sh
-brew install pkgconf libpng cairo freetype
+brew install pkgconf libpng cairo freetype libdeflate
 ```
 
 Alternatively, install the static libraries CRAN uses to build packages from
@@ -68,7 +69,7 @@ when they are present, since R itself is configured to use them:
 
 ```r
 source("https://mac.R-project.org/bin/install.R")
-install.libs(c("pkgconfig", "libpng", "cairo", "freetype"))
+install.libs(c("pkgconfig", "libpng", "cairo", "freetype", "libdeflate"))
 ```
 
 unigd never links against X11, so XQuartz is not needed.
@@ -76,7 +77,7 @@ unigd never links against X11, so XQuartz is not needed.
 ### conda
 
 ```sh
-conda install -c conda-forge pkg-config libpng zlib cairo freetype
+conda install -c conda-forge pkg-config libpng zlib cairo freetype libdeflate
 ```
 
 ### Windows
@@ -94,7 +95,7 @@ from source on Linux (`libfontconfig1-dev` on Debian/Ubuntu,
 
 If a library is installed somewhere `pkg-config` does not look, add its `.pc`
 file directory to `PKG_CONFIG_PATH`, or pass flags explicitly. Per library
-(`ZLIB`, `PNG`, `CAIRO`, `FREETYPE`):
+(`ZLIB`, `PNG`, `CAIRO`, `FREETYPE`, `LIBDEFLATE`):
 
 ```sh
 R CMD INSTALL --configure-vars='UNIGD_CAIRO_CFLAGS=-I/opt/cairo/include/cairo UNIGD_CAIRO_LIBS="-L/opt/cairo/lib -lcairo"' unigd
@@ -110,8 +111,8 @@ Or for all libraries at once:
 R CMD INSTALL --configure-vars='INCLUDE_DIR=/opt/local/include LIB_DIR=/opt/local/lib' unigd
 ```
 
-Optional features can be turned off with `UNIGD_NO_CAIRO=1` or
-`UNIGD_NO_FREETYPE=1`, either as environment variables (on all platforms) or as
+Optional features can be turned off with `UNIGD_NO_CAIRO=1`,
+`UNIGD_NO_FREETYPE=1` or `UNIGD_NO_LIBDEFLATE=1`, either as environment variables (on all platforms) or as
 `--configure-vars` (on Linux and macOS):
 
 ```r

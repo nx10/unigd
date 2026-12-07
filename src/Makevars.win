@@ -5,6 +5,7 @@
 #   UNIGD_NO_CAIRO=1     no PNG, PDF, PS, EPS and TIFF output
 #   UNIGD_NO_FREETYPE=1  Cairo draws glyph runs from their outlines, not
 #                        from their font files
+#   UNIGD_NO_LIBDEFLATE=1  TIFF and SVGZ output are compressed with zlib
 
 ifeq ($(strip $(PKG_CONFIG)),)
   PKG_CONFIG := pkg-config
@@ -13,6 +14,7 @@ unigd_pc_has = $(shell $(PKG_CONFIG) --exists $(1) 2>/dev/null && echo yes)
 
 UNIGD_NO_CAIRO := $(filter-out 0,$(UNIGD_NO_CAIRO))
 UNIGD_NO_FREETYPE := $(filter-out 0,$(UNIGD_NO_FREETYPE))
+UNIGD_NO_LIBDEFLATE := $(filter-out 0,$(UNIGD_NO_LIBDEFLATE))
 
 # FreeType needs cairo.
 ifneq ($(UNIGD_NO_CAIRO),)
@@ -46,12 +48,28 @@ ifeq ($(UNIGD_NO_FREETYPE),)
   endif
 endif
 
+# Optional: libdeflate, if a test program compiles and links with it.
+ifeq ($(UNIGD_NO_LIBDEFLATE),)
+  ifeq ($(call unigd_pc_has,libdeflate),yes)
+    unigd_cc := $(shell "$(R_HOME)/bin/R" CMD config CC)
+    unigd_deflate_flags := $(shell $(PKG_CONFIG) --cflags --libs libdeflate)
+    ifneq ($(shell $(unigd_cc) sysdep_tests/libdeflate.c -o libdeflate-test.exe $(unigd_deflate_flags) >/dev/null 2>&1 && echo yes; rm -f libdeflate-test.exe),yes)
+      UNIGD_NO_LIBDEFLATE := 1
+    endif
+  else
+    UNIGD_NO_LIBDEFLATE := 1
+  endif
+endif
+ifeq ($(UNIGD_NO_LIBDEFLATE),)
+  UNIGD_MODULES := libdeflate $(UNIGD_MODULES)
+endif
+
 UNIGD_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UNIGD_MODULES))
 UNIGD_LIBS := $(shell $(PKG_CONFIG) --libs $(UNIGD_MODULES))
 
-UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_FREETYPE),-DUNIGD_NO_FREETYPE)
+UNIGD_DEFINES := $(if $(UNIGD_NO_CAIRO),-DUNIGD_NO_CAIRO) $(if $(UNIGD_NO_FREETYPE),-DUNIGD_NO_FREETYPE) $(if $(UNIGD_NO_LIBDEFLATE),-DUNIGD_NO_LIBDEFLATE)
 
-$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes))
+$(info unigd: cairo $(if $(UNIGD_NO_CAIRO),no,yes), freetype $(if $(UNIGD_NO_FREETYPE),no,yes), libdeflate $(if $(UNIGD_NO_LIBDEFLATE),no,yes))
 
 PKG_CPPFLAGS = $(UNIGD_DEFINES) $(UNIGD_CFLAGS) -I../inst/include -DFMT_HEADER_ONLY
 PKG_LIBS = $(UNIGD_LIBS)

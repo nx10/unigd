@@ -856,8 +856,7 @@ void RendererSVG::render(const Page& t_page, double t_scale)
   page(t_page);
   if (m_compress)
   {
-    m_compressed =
-        compr::compress(reinterpret_cast<const uint8_t*>(os.data()), os.size());
+    m_compressed = compr::gzip(reinterpret_cast<const uint8_t*>(os.data()), os.size());
   }
 }
 

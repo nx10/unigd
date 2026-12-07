@@ -60,8 +60,10 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: 'Ubuntu, all libraries', os: ubuntu-latest, cairo: true,
-             apt-install: 'pkg-config libpng-dev zlib1g-dev libcairo2-dev'}
+          - {name: 'Ubuntu, all libraries', os: ubuntu-latest, cairo: true, libdeflate: true,
+             apt-install: 'pkg-config libpng-dev zlib1g-dev libcairo2-dev libdeflate-dev'}
+          - {name: 'Ubuntu, UNIGD_NO_LIBDEFLATE=1', os: ubuntu-latest, cairo: true, libdeflate: false,
+             apt-install: 'libcairo2-dev libdeflate-dev', no-libdeflate: '1'}
           - {name: 'Ubuntu, cairo missing', os: ubuntu-latest, cairo: false,
              apt-remove: 'libcairo2-dev'}
           - {name: 'Ubuntu, UNIGD_NO_CAIRO=1', os: ubuntu-latest, cairo: false,
@@ -73,15 +75,17 @@ jobs:
              log-grep: 'UNIGD_CAIRO_LIBS, cflags from pkg-config'}
           - {name: 'Ubuntu, libpng missing (must fail)', os: ubuntu-latest, expect-fail: true,
              apt-remove: 'libpng-dev', fail-grep: 'ERROR: unigd requires libpng'}
-          - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true,
+          - {name: 'macOS, CRAN static libraries', os: macos-latest, cairo: true, libdeflate: true,
              macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, R oldrel', os: macos-latest, r: oldrel-1,
-             cairo: true, macos-libs: cran}
+             cairo: true, libdeflate: true, macos-libs: cran}
           - {name: 'macOS, CRAN static libraries, no pkg-config', os: macos-latest, cairo: true,
-             macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
-          - {name: 'macOS, Homebrew', os: macos-latest, cairo: true,
+             libdeflate: true, macos-libs: cran, hide-pkg-config: true, log-grep: 'R and system paths'}
+          - {name: 'macOS, Homebrew', os: macos-latest, cairo: true, libdeflate: true,
              macos-libs: homebrew}
-          - {name: 'Windows', os: windows-latest, cairo: true}
+          - {name: 'Windows', os: windows-latest, cairo: true, libdeflate: true}
+          - {name: 'Windows, UNIGD_NO_LIBDEFLATE=1', os: windows-latest, cairo: true,
+             libdeflate: false, no-libdeflate: '1'}
           - {name: 'Windows, UNIGD_NO_CAIRO=1', os: windows-latest, cairo: false,
              no-cairo: '1'}
           - {name: 'Windows, no pkg-config (must fail)', os: windows-latest, expect-fail: true,
@@ -91,6 +95,7 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       EXPECT_CAIRO: ${{ matrix.config.cairo }}
+      EXPECT_LIBDEFLATE: ${{ matrix.config.libdeflate }}
 
     defaults:
       run:
@@ -125,13 +130,13 @@ jobs:
             source("https://mac.R-project.org/bin/install.R")
             os <- regmatches(R.version$platform, regexpr("darwin[0-9]+", R.version$platform))
             arch <- if (R.version$arch == "aarch64") "arm64" else R.version$arch
-            install.libs(c("pkgconfig", "cairo", "libpng"), os.arch = paste0(os, "/", arch))'
+            install.libs(c("pkgconfig", "cairo", "libpng", "libdeflate"), os.arch = paste0(os, "/", arch))'
           echo "/opt/R/$(uname -m)/bin" >> "$GITHUB_PATH"
 
       - name: Install Homebrew libraries (macOS)
         if: matrix.config.macos-libs == 'homebrew'
         run: |
-          brew install pkgconf cairo libpng
+          brew install pkgconf cairo libpng libdeflate
           ls -d /opt/R/*/lib/pkgconfig 2>/dev/null || echo "no /opt/R pkgconfig dirs"
 
       - name: Hide pkg-config
@@ -148,10 +153,12 @@ jobs:
         env:
           M_NO_CAIRO: ${{ matrix.config.no-cairo }}
           M_CAIRO_LIBS: ${{ matrix.config.cairo-libs }}
+          M_NO_LIBDEFLATE: ${{ matrix.config.no-libdeflate }}
           M_PKG_CONFIG: ${{ matrix.config.pkg-config }}
         run: |
           if [ -n "$M_NO_CAIRO" ]; then echo "UNIGD_NO_CAIRO=$M_NO_CAIRO" >> "$GITHUB_ENV"; fi
           if [ -n "$M_CAIRO_LIBS" ]; then echo "UNIGD_CAIRO_LIBS=$M_CAIRO_LIBS" >> "$GITHUB_ENV"; fi
+          if [ -n "$M_NO_LIBDEFLATE" ]; then echo "UNIGD_NO_LIBDEFLATE=$M_NO_LIBDEFLATE" >> "$GITHUB_ENV"; fi
           if [ -n "$M_PKG_CONFIG" ]; then echo "PKG_CONFIG=$M_PKG_CONFIG" >> "$GITHUB_ENV"; fi
 
       - name: Show toolchain
@@ -195,6 +202,13 @@ jobs:
           if [ "$EXPECT_CAIRO" = true ] && ! grep -qiE 'freetype:? +yes' install.log; then
             echo "::error::cairo found, FreeType not"
             exit 1
+          fi
+          if [ -n "$EXPECT_LIBDEFLATE" ]; then
+            want=no; [ "$EXPECT_LIBDEFLATE" = true ] && want=yes
+            if ! grep -qiE "libdeflate:? +$want" install.log; then
+              echo "::error::expected libdeflate: $want"
+              exit 1
+            fi
           fi
 
       - name: configure.log
