@@ -37,6 +37,7 @@ bool encode(const uint8_t* t_pixels, uint32_t t_width, uint32_t t_height,
   const uint32_t n_strips = (t_height - 1) / rows_per_strip + 1;
   std::vector<uint32_t> offsets(n_strips);
   std::vector<uint32_t> counts(n_strips);
+  compr::ZlibEncoder encoder;
 
   // Header (the IFD offset is filled in below), then the strips.
   t_out->assign({'I', 'I', 42, 0, 0, 0, 0, 0});
@@ -44,8 +45,8 @@ bool encode(const uint8_t* t_pixels, uint32_t t_width, uint32_t t_height,
   {
     const uint32_t rows = std::min(rows_per_strip, t_height - s * rows_per_strip);
     const std::size_t at = t_out->size();
-    if (!compr::zlib(t_pixels + row_bytes * rows_per_strip * s, row_bytes * rows,
-                     t_out) ||
+    if (!encoder.append(t_pixels + row_bytes * rows_per_strip * s, row_bytes * rows,
+                        t_out) ||
         uint64_t{t_out->size()} > UINT32_MAX)  // classic TIFF has 32-bit offsets
     {
       return false;

@@ -82,8 +82,9 @@ conda install -c conda-forge pkg-config libpng zlib cairo freetype libdeflate
 
 ### Windows
 
-Rtools (4.3 or newer, matching your R version) contains all libraries and
-the `pkg-config` that unigd uses to find them.
+Rtools (4.3 or newer, matching your R version) contains the libraries and
+the `pkg-config` that unigd uses to find them. The optional `libdeflate` is in
+Rtools 4.4 and newer.
 
 ### Fonts
 
