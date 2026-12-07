@@ -52,4 +52,4 @@ See [the guide](https://nx10.dev/unigd/articles/b00_guide.html).
 
 ## About &amp; License
 
-GPL (>= 2). Much of the font handling and SVG rendering code is modified code from the excellent [`svglite`](https://github.com/r-lib/svglite) package (GPL >= 2). It also includes [`fmt`](https://github.com/fmtlib/fmt) (MIT). Full copies of these licenses are in [`./inst/licenses`](https://github.com/nx10/unigd/tree/master/inst/licenses).
+GPL (>= 2). Much of the font handling and SVG rendering code is modified code from the excellent [`svglite`](https://github.com/r-lib/svglite) package (GPL >= 2), and parts of the Cairo renderers are derived from R's own Cairo device (GPL >= 2). It also includes [`fmt`](https://github.com/fmtlib/fmt) (MIT). Full copies of these licenses are in [`./inst/licenses`](https://github.com/nx10/unigd/tree/master/inst/licenses).
