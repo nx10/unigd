@@ -27,7 +27,9 @@ listed at the top of `run.R`.
 CI (`.github/workflows/visual.yaml`) runs the suite with `--strict`, which
 fails when a result regressed, went missing or has no baseline row (a new
 case). Improvements are only reported, since the toolchain (Chrome, ragg,
-Ghostscript) is not pinned; refresh the baseline when you see them.
+Ghostscript) is not pinned; refresh the baseline when you see them. Cases
+with error results are run once more before the comparison, so a tool that
+hangs or crashes once does not fail the run.
 
 When a PR changes output on purpose or adds a case, refresh the baseline in
 the same PR:

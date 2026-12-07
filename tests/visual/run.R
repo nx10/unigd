@@ -131,6 +131,19 @@ rows <- if (isolated) {
 } else {
   run_sequential(order_cases, cfg)
 }
+# Cases with error results run once more, so a tool that hung or crashed
+# once (Ghostscript has hung for the whole tool timeout on CI) does not fail
+# the run; only errors that persist are reported.
+errored <- names(rows)[vapply(rows, function(r) any(r$status == "error"), TRUE)]
+if (length(errored)) {
+  message("retrying case(s) with errors: ", paste(errored, collapse = ", "))
+  for (name in errored) remove_case_outputs(name, cfg)
+  rows[errored] <- if (isolated) {
+    run_pool(order_cases[errored], cfg, jobs, case_timeout)
+  } else {
+    run_sequential(order_cases[errored], cfg)
+  }
+}
 res <- do.call(rbind, unname(rows))
 res <- res[order(match(res$case, names(visual_cases)), res$page), ]
 rownames(res) <- NULL
