@@ -96,29 +96,6 @@ struct GlyphMetricsKeyHash
   }
 };
 
-struct StringWidthKey
-{
-  const FontCacheEntry* font;  // m_font_cache entries are never erased
-  double size;
-  std::string str;
-
-  bool operator==(const StringWidthKey& t_other) const
-  {
-    return font == t_other.font && size == t_other.size && str == t_other.str;
-  }
-};
-
-struct StringWidthKeyHash
-{
-  std::size_t operator()(const StringWidthKey& t_key) const
-  {
-    std::size_t h = std::hash<const void*>()(t_key.font);
-    h ^= std::hash<double>()(t_key.size) + 0x9e3779b9 + (h << 6) + (h >> 2);
-    h ^= std::hash<std::string>()(t_key.str) + 0x9e3779b9 + (h << 6) + (h >> 2);
-    return h;
-  }
-};
-
 // Glyph coverage and fallback fonts of one font, by code point.
 struct GlyphCoverage
 {
@@ -430,8 +407,9 @@ class unigd_device : public generic_dev<unigd_device>
   GlyphFont glyph_font(const FontCacheEntry& t_font, uint32_t t_cp);
   std::vector<FallbackRun> fallback_runs(const FontCacheEntry& t_font,
                                          const std::string& t_str);
-  double str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
-                   const std::vector<FallbackRun>& t_runs);
+  // False if systemfonts could not measure a part (measured as 0).
+  bool str_width(const std::string& t_str, const FontCacheEntry& t_font, double t_size,
+                 const std::vector<FallbackRun>& t_runs, double* t_width);
   // str_width() through m_width_cache.
   double cached_width(const std::string& t_str, const FontCacheEntry& t_font,
                       double t_size, const std::vector<FallbackRun>& t_runs);
@@ -457,12 +435,17 @@ class unigd_device : public generic_dev<unigd_device>
   // drawing it, dev_text() needs its width too, and replays measure it again.
   struct CachedWidth
   {
+    const FontCacheEntry* font;  // m_font_cache entries are never erased
+    double size;
+    std::string str;
     std::vector<FallbackRun> runs;
     double width;
   };
 
-  std::unordered_map<StringWidthKey, CachedWidth, StringWidthKeyHash> m_width_cache;
-  std::size_t m_width_cache_bytes{0};
+  // By hash of font, size and string, so lookups need no key copy.
+  std::unordered_map<std::size_t, std::vector<CachedWidth>> m_width_cache;
+  std::size_t m_width_cache_entries{0};
+  std::size_t m_width_cache_bytes{0};  // estimate
 
   // Draw calls of the running graphics operation (dropped if it fails).
   renderers::DrawStream m_dc_buffer{};
