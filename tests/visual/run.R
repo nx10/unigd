@@ -131,17 +131,32 @@ rows <- if (isolated) {
 } else {
   run_sequential(order_cases, cfg)
 }
-# Cases with error results run once more, so a tool that hung or crashed
-# once (Ghostscript has hung for the whole tool timeout on CI) does not fail
-# the run; only errors that persist are reported.
-errored <- names(rows)[vapply(rows, function(r) any(r$status == "error"), TRUE)]
-if (length(errored)) {
-  message("retrying case(s) with errors: ", paste(errored, collapse = ", "))
-  for (name in errored) remove_case_outputs(name, cfg)
-  rows[errored] <- if (isolated) {
-    run_pool(order_cases[errored], cfg, jobs, case_timeout)
-  } else {
-    run_sequential(order_cases[errored], cfg)
+# In isolated runs, cases with transient errors (a tool or the case timed
+# out, a worker died or could not run the case; Ghostscript has hung for the
+# whole tool timeout on CI) run once more, at most retry_max of them, so a
+# one-off hang does not fail the run. Deterministic errors are not retried.
+# Retried cases keep a note with the first error.
+retry_max <- 10
+transient <- "timed out|worker died|worker failed|could not start"
+first_transient <- function(r) {
+  hit <- r$status %in% "error" & grepl(transient, r$note)
+  if (any(hit)) r$note[hit][1] else NA_character_
+}
+retried <- character()
+if (isolated) {
+  first <- vapply(rows, first_transient, "")
+  retried <- utils::head(names(rows)[!is.na(first)], retry_max)
+}
+if (length(retried)) {
+  message("retrying case(s) with transient errors: ", paste(retried, collapse = ", "))
+  for (name in retried) remove_case_outputs(name, cfg)
+  rows[retried] <- run_pool(order_cases[retried], cfg, jobs, case_timeout)
+  for (name in retried) {
+    r <- rows[[name]]
+    again <- isTRUE(any(r$status == "error", na.rm = TRUE))
+    tag <- paste(if (again) "retried after:" else "passed on retry:", first[[name]])
+    r$note <- vapply(r$note, function(n) join(c(tag, n)), "", USE.NAMES = FALSE)
+    rows[[name]] <- r
   }
 }
 res <- do.call(rbind, unname(rows))
@@ -157,6 +172,10 @@ utils::write.csv(res, file.path(out_dir, "results.csv"), row.names = FALSE)
 env <- environment_info(tools, scale)
 write_report(res, cases, columns, env, out_dir, tol_ok, tol_minor)
 summary_md <- summary_markdown(res, env)
+if (length(retried)) {
+  summary_md <- c(summary_md, "", "### Retried", "",
+                  sprintf("- %s: %s", retried, first[retried]))
+}
 writeLines(summary_md, file.path(out_dir, "summary.md"))
 if (nzchar(Sys.getenv("GITHUB_STEP_SUMMARY"))) {
   cat(summary_md, file = Sys.getenv("GITHUB_STEP_SUMMARY"), sep = "\n", append = TRUE)

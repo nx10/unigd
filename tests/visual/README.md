@@ -27,9 +27,13 @@ listed at the top of `run.R`.
 CI (`.github/workflows/visual.yaml`) runs the suite with `--strict`, which
 fails when a result regressed, went missing or has no baseline row (a new
 case). Improvements are only reported, since the toolchain (Chrome, ragg,
-Ghostscript) is not pinned; refresh the baseline when you see them. Cases
-with error results are run once more before the comparison, so a tool that
-hangs or crashes once does not fail the run.
+Ghostscript) is not pinned; refresh the baseline when you see them.
+
+In isolated (callr) runs, a case whose results include a transient error (a
+tool or the case timed out, its worker died or could not run it) is run once
+more before the comparison, at most 10 cases per run. Deterministic errors,
+such as a missing renderer or page, are not retried. Retried cases are listed
+in `summary.md`, and their notes keep the first error ("passed on retry: ...").
 
 When a PR changes output on purpose or adds a case, refresh the baseline in
 the same PR:
