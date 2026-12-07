@@ -20,6 +20,13 @@ pump_events <- function(rounds = 20) {
   }
 }
 
+# A wall-clock time or timeout scaled by UNIGD_SLOW_TESTS (a factor, for
+# runs under valgrind or sanitizers).
+slow <- function(x) {
+  f <- suppressWarnings(as.numeric(Sys.getenv("UNIGD_SLOW_TESTS", "1")))
+  x * if (is.na(f) || f < 1) 1 else f
+}
+
 # WebAssembly (webR) has no threads and cannot start processes.
 skip_on_wasm <- function(why) {
   testthat::skip_if(R.version$os == "emscripten", paste("not in WebAssembly:", why))
@@ -41,6 +48,8 @@ types <- function(dcs) vapply(dcs, function(d) d$type, "")
 run_top_level_error <- function(draw, report = character(), fail_at = 1) {
   skip_on_wasm("starts R subprocesses")
   skip_on_cran()
+  # The TSan job: a subprocess cannot load the instrumented unigd.
+  skip_if(nzchar(Sys.getenv("UNIGD_NO_SUBPROCESS")), "R subprocesses disabled")
   skip_if(getRversion() < "4.4.0", "needs options(catch.script.errors)")
   script <- tempfile(fileext = ".R")
   on.exit(unlink(script))

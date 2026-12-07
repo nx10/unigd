@@ -163,11 +163,11 @@ test_that("a re-render requested while grid draws is served without a replay", {
       st$armed <- FALSE
       grid::pushViewport(grid::viewport(name = "probe"))
       unigd_test_call_start_(d, "render", 333, 222)
-      done <- unigd_test_call_poll_(2000)
+      done <- unigd_test_call_poll_(slow(2000))
       grid::upViewport()
       done
     },
-    list(st = st, d = d),
+    list(st = st, d = d, slow = slow),
     getNamespace("unigd")
   )
   res <- unigd_test_call_finish_()
@@ -199,7 +199,7 @@ test_that("a re-render between top-level grid calls replays consistently", {
   grid::pushViewport(grid::viewport(name = "a", layout = grid::grid.layout(2, 2)))
   grid::pushViewport(grid::viewport(layout.pos.row = 1, layout.pos.col = 2, name = "b"))
   unigd_test_call_start_(d, "render", 333, 222)
-  expect_true(unigd_test_call_poll_(2000))
+  expect_true(unigd_test_call_poll_(slow(2000)))
   grid::grid.text("between_calls")
   grid::upViewport()
   grid::upViewport()
@@ -226,7 +226,7 @@ test_that("an error caught inside grid.draw() does not defer requests forever", 
   expect_error(grid::grid.draw(bad), "boom")
   unigd_toplevel_() # what the task callback does after the top-level call
   unigd_test_call_start_(d, "remove", 0, 0)
-  expect_true(unigd_test_call_poll_(2000))
+  expect_true(unigd_test_call_poll_(slow(2000)))
   res <- unigd_test_call_finish_()
   expect_true(res$ok)
 })
@@ -275,10 +275,10 @@ test_that("a render that R does not start in time returns the stored plot", {
 
   # R's main thread is busy in C code that processes no events (like a long
   # computation) while the request waits.
-  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 300, 5000)
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 300, slow(5000))
   expect_true(blk$finished)
   expect_gte(blk$seconds, 0.25)
-  expect_lt(blk$seconds, 2)
+  expect_lt(blk$seconds, slow(2))
 
   # The queued task is skipped once R runs it (on Windows R may already have
   # done so), and the client is notified.
@@ -301,9 +301,9 @@ test_that("remove and clear that R does not start in time are not done", {
     d <- dev.cur()
     plot.new()
     plot.new()
-    blk <- unigd_test_call_start_wait_(d, op, 0, 0, 200, 5000)
+    blk <- unigd_test_call_start_wait_(d, op, 0, 0, 200, slow(5000))
     expect_true(blk$finished)
-    expect_lt(blk$seconds, 2)
+    expect_lt(blk$seconds, slow(2))
     res <- unigd_test_call_finish_()
     expect_equal(res$status, "busy")
     expect_false(res$ok)
@@ -329,7 +329,7 @@ test_that("a started call is waited for past the wait", {
   )
   st$armed <- TRUE
   unigd_test_call_start_wait_(d, "render", 333, 222, 100, 0)
-  expect_true(unigd_test_call_poll_(5000))
+  expect_true(unigd_test_call_poll_(slow(5000)))
   res <- unigd_test_call_finish_()
   expect_equal(res$status, "ok")
   expect_gte(res$seconds, 0.5)
@@ -343,9 +343,9 @@ test_that("a render with a wait of 0 queues nothing", {
   on.exit(close_devices(d))
   on.exit(unigd_test_call_finish_(), add = TRUE, after = FALSE)
   plot.new()
-  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 0, 5000)
+  blk <- unigd_test_call_start_wait_(d, "render", 333, 222, 0, slow(5000))
   expect_true(blk$finished)
-  expect_lt(blk$seconds, 0.5)
+  expect_lt(blk$seconds, slow(0.5))
   res <- unigd_test_call_finish_()
   expect_equal(res$status, "busy")
   expect_false(res$ok)
@@ -356,7 +356,7 @@ test_that("a render with a wait of 0 queues nothing", {
   ugd(width = 400, height = 300)
   d <- dev.cur()
   plot.new()
-  unigd_test_call_start_wait_(d, "render", 400, 300, 0, 5000)
+  unigd_test_call_start_wait_(d, "render", 400, 300, 0, slow(5000))
   res <- unigd_test_call_finish_()
   expect_equal(res$status, "ok")
 })
@@ -371,7 +371,7 @@ test_that("calls without a wait keep waiting for R", {
   # Longer than the waits of *_wait calls in clients (httpgd's R_WAIT_MS is 1500).
   blk <- unigd_test_call_start_wait_(d, "render", 333, 222, -1, 2000)
   expect_false(blk$finished)
-  expect_true(unigd_test_call_poll_(5000))
+  expect_true(unigd_test_call_poll_(slow(5000)))
   res <- unigd_test_call_finish_()
   expect_true(res$ok)
   expect_equal(svg_width(res$output), 333)
@@ -393,11 +393,11 @@ test_that("renders from the page store see the last complete page during a repla
       # The page is being rebuilt at 300 x 200 now: a stored-size render
       # gets the previous, complete page without waiting for the replay.
       unigd_test_call_start_wait_(d, "render", 400, 300, 200, 0)
-      Sys.sleep(0.6)
+      Sys.sleep(slow(0.6))
       # Finished while the replay is still running.
       st$done_in_replay <- unigd_test_call_poll_(0)
     },
-    list(st = st, d = d),
+    list(st = st, d = d, slow = slow),
     getNamespace("unigd")
   )
   st$armed <- TRUE
@@ -606,7 +606,7 @@ test_that("a replay that fails inside a graphics call does not defer C API calls
   expect_warning(ugd_render(width = 300, height = 200), "nosuchcolour")
   st$armed <- FALSE
   unigd_test_call_start_(d, "remove", 0, 0)
-  expect_true(unigd_test_call_poll_(2000))
+  expect_true(unigd_test_call_poll_(slow(2000)))
   expect_true(unigd_test_call_finish_()$ok)
   expect_equal(ugd_state()$hsize, 1)
 })
@@ -619,7 +619,7 @@ render_raises_interrupt <- function(d) {
   tryCatch(
     {
       unigd_test_call_start_(d, "render", 300, 200)
-      unigd_test_call_poll_(5000)
+      unigd_test_call_poll_(slow(5000))
       x <- 0
       for (i in 1:5000) x <- x + 1
       FALSE
@@ -774,7 +774,7 @@ test_that("an interrupt while replaying an older plot in a C API call is raised 
   interrupted <- tryCatch(
     {
       unigd_test_call_start_(d, "render_first", 300, 200)
-      unigd_test_call_poll_(5000)
+      unigd_test_call_poll_(slow(5000))
       x <- 0
       for (i in 1:5000) x <- x + 1
       FALSE
@@ -808,7 +808,7 @@ test_that("a remove done before an R error in a C API call is reported done", {
   old <- options(warn = 2)
   on.exit(options(old), add = TRUE, after = FALSE)
   unigd_test_call_start_(d, "remove", 0, 0)
-  out <- capture.output(done <- unigd_test_call_poll_(5000), type = "message")
+  out <- capture.output(done <- unigd_test_call_poll_(slow(5000)), type = "message")
   options(old)
   expect_true(done)
   expect_match(paste(out, collapse = "\n"), "replay boom", fixed = TRUE)

@@ -115,7 +115,7 @@ test_that("the device counts as drawing while a path is recorded", {
   st <- new.env()
   registerS3method("drawDetails", "unigd_path_poll", function(x, recording) {
     unigd_test_call_start_(d, "render", 333, 222)
-    st$served <- unigd_test_call_poll_(2000)
+    st$served <- unigd_test_call_poll_(slow(2000))
     grid::grid.rect()
   }, envir = asNamespace("grid"))
   grid::grid.stroke(grid::grob(cl = "unigd_path_poll"))

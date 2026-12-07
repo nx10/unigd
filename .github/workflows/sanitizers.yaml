@@ -1,0 +1,124 @@
+# The test suite under ASan+UBSan, valgrind and TSan, like CRAN's additional
+# checks. Runs weekly, on manual dispatch and on PRs that change it or the
+# thread-safe code, not on every push or PR: it is slow. The tests include the
+# C API calls from other threads (unigd_test.cpp).
+on:
+  schedule:
+    - cron: '7 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/sanitizers.yaml'
+      - '.github/sanitizers/**'
+      - 'src/page_store.*'
+      - 'src/unigd_external.*'
+
+name: Sanitizers
+
+permissions:
+  contents: read
+
+env:
+  NOT_CRAN: true
+  # The tests of missing renderers would be skipped, so their absence fails.
+  RENDERERS: png pdf tiff
+  TESTS: >-
+    stopifnot(strsplit(Sys.getenv("RENDERERS"), " ")[[1]] %in% unigd::ugd_renderers()$id);
+    testthat::test_dir("tests/testthat", package = "unigd", load_package = "installed")
+
+jobs:
+  # R-hub's images of CRAN's sanitizer and valgrind setups (R-devel).
+  rhub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    name: ${{ matrix.config.name }}
+    container: ghcr.io/r-hub/containers/${{ matrix.config.image }}:latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {name: 'gcc ASan+UBSan', image: gcc-asan}
+          # libc++: Ubuntu's libtiffxx (libstdc++) does not link, so no TIFF.
+          - {name: 'clang ASan+UBSan', image: clang-asan, renderers: png pdf}
+          - {name: 'valgrind', image: valgrind, slow: 10}
+
+    env:
+      RENDERERS: ${{ matrix.config.renderers || 'png pdf tiff' }}
+      # Scales the tests' wall-clock waits.
+      UNIGD_SLOW_TESTS: ${{ matrix.config.slow || 1 }}
+      # Stop at the first UBSan report, so findings fail the job.
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # pak also installs the system libraries.
+      - name: Install dependencies
+        run: |
+          Rscript -e 'pak::pkg_install(c("deps::.", "any::testthat", "any::xml2", "any::jsonlite", "any::png", "any::fontquiver"))'
+
+      - name: Install unigd
+        run: |
+          chmod +x configure cleanup
+          R CMD INSTALL .
+
+      - name: Test
+        if: matrix.config.image != 'valgrind'
+        run: Rscript -e "$TESTS"
+
+      # Fails on memcheck errors. Leaks are only reported: cairo's toy font
+      # cache and xml2 lose a few blocks.
+      - name: Test (valgrind)
+        if: matrix.config.image == 'valgrind'
+        run: |
+          R -d "valgrind --error-exitcode=1 --errors-for-leak-kinds=none" \
+            --no-save -e "$TESTS"
+
+  tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    name: gcc TSan
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::testthat, any::xml2, any::jsonlite, any::png, any::fontquiver
+          dependencies: '"hard"'
+
+      # Appends to R's flags. R loads an instrumented unigd only with libtsan
+      # preloaded. R's -O2 stays: GCC 13 miscompiles fmt's format_to() at -O1
+      # (fill-only polygons vanish from SVG).
+      - name: Install unigd
+        run: |
+          f="-fsanitize=thread -fno-omit-frame-pointer -g"
+          for v in CFLAGS CXXFLAGS CXX17FLAGS CXX20FLAGS; do echo "$v += $f"; done > "$RUNNER_TEMP/Makevars"
+          echo "LDFLAGS += -fsanitize=thread" >> "$RUNNER_TEMP/Makevars"
+          chmod +x configure cleanup
+          R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" R CMD INSTALL --no-test-load .
+
+      # TSan needs a smaller mmap randomization than the runner's default.
+      - run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      # Shells crash with libtsan preloaded, so R's binary runs directly with
+      # the front end's environment, and the tests start no R subprocesses
+      # (they could not load the instrumented unigd). TSan exits with 66 if it
+      # reported anything.
+      - name: Test
+        env:
+          UNIGD_NO_SUBPROCESS: true
+          UNIGD_SLOW_TESTS: 5
+        run: |
+          eval "$(Rscript -e 'for (v in c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "LD_LIBRARY_PATH")) cat("export ", v, "=", shQuote(Sys.getenv(v)), "\n", sep = "")')"
+          LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \
+            TSAN_OPTIONS="suppressions=$PWD/.github/sanitizers/tsan.supp:second_deadlock_stack=1:report_signal_unsafe=0:print_suppressions=1" \
+            "$R_HOME/bin/exec/R" --no-echo --no-save --no-restore -e "$TESTS"

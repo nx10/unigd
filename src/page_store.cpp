@@ -50,6 +50,7 @@ ex::plot_index_t page_store::append(gvertex<double> t_size)
 // render holds it, or else to a copy that replaces it. The copy shares the
 // full chunks of the draw stream and is made outside the lock; only the R thread writes,
 // so the page does not change meanwhile.
+// TSan misses the fences here: .github/sanitizers/tsan.supp names the writers.
 template <typename F>
 bool page_store::m_write(ex::plot_relative_t t_index, F&& t_fun)
 {
