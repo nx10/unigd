@@ -50,7 +50,7 @@ mixed_plot <- function() {
   rect(30, -2, 40, 0, col = "blue")
   segments(1, 1, 50, 1)
   rasterImage(as.raster(matrix(c(0, 1, 1, 0), 2) * 0.5), 40, 2, 45, 4)
-  text(25, 3, c("a", "bb", "ü"))
+  text(c(20, 25, 30), 3, c("a", "bb", "ü"))
 }
 
 test_that("stats count each kind of draw call", {
