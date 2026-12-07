@@ -91,10 +91,12 @@ jobs:
           extra-packages: any::testthat, any::xml2, any::jsonlite, any::png, any::fontquiver
           dependencies: '"hard"'
 
-      # R loads an instrumented unigd only with libtsan preloaded.
+      # R loads an instrumented unigd only with libtsan preloaded. Not -O1:
+      # GCC 13 miscompiles fmt's format_to() there (fill-only polygons vanish
+      # from SVG).
       - name: Install unigd
         run: |
-          f="-fsanitize=thread -fno-omit-frame-pointer -g -O1"
+          f="-fsanitize=thread -fno-omit-frame-pointer -g -O2"
           printf 'CFLAGS = %s\nCXXFLAGS = %s\nCXX17FLAGS = %s\nLDFLAGS = -fsanitize=thread\n' \
             "$f" "$f" "$f" > "$RUNNER_TEMP/Makevars"
           chmod +x configure cleanup
@@ -112,24 +114,5 @@ jobs:
         run: |
           eval "$(Rscript -e 'for (v in c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "LD_LIBRARY_PATH")) cat("export ", v, "=", shQuote(Sys.getenv(v)), "\n", sep = "")')"
           LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \
-            TSAN_OPTIONS="suppressions=$PWD/.github/sanitizers/tsan.supp:second_deadlock_stack=1:report_signal_unsafe=0" \
+            TSAN_OPTIONS="suppressions=$PWD/.github/sanitizers/tsan.supp:second_deadlock_stack=1:report_signal_unsafe=0:print_suppressions=1" \
             "$R_HOME/bin/exec/R" --no-echo --no-save --no-restore -e "$TESTS"
-
-      - name: Debug
-        if: failure()
-        run: |
-          eval "$(Rscript -e 'for (v in c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "LD_LIBRARY_PATH")) cat("export ", v, "=", shQuote(Sys.getenv(v)), "\n", sep = "")')"
-          cat > dbg.R <<'XEOF'
-          library(unigd)
-          ugd(width = 200, height = 200)
-          plot.new()
-          polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = "blue")
-          polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = NA)
-          rect(0.1, 0.1, 0.2, 0.2, col = "red", border = NA)
-          polygon(c(0.1, 0.4, 0.1), c(0.1, 0.4, 0.4), col = "green", border = NA)
-          polygon(c(0.1, 0.4, 0.1), c(0.1, 0.4, 0.4), col = NA, border = "black")
-          writeLines(ugd_render(as = "json"))
-          writeLines(sub("<style.*</style>", "", ugd_render(as = "svg")))
-          XEOF
-          LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" "$R_HOME/bin/exec/R" --no-echo --no-save --no-restore -f dbg.R
-          gcc --version | head -1; dpkg -l libtsan2 | tail -1; nproc; grep -m1 "model name" /proc/cpuinfo
