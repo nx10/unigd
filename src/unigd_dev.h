@@ -446,6 +446,9 @@ class unigd_device : public generic_dev<unigd_device>
   std::unordered_map<std::size_t, std::vector<CachedWidth>> m_width_cache;
   std::size_t m_width_cache_entries{0};
   std::size_t m_width_cache_bytes{0};  // estimate
+  // Last width the cache did not keep: dev_text() needs the width
+  // dev_strWidth() measured right before.
+  CachedWidth m_last_width{nullptr, 0, {}, {}, 0};
 
   // Draw calls of the running graphics operation (dropped if it fails).
   renderers::DrawStream m_dc_buffer{};

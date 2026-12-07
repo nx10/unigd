@@ -865,17 +865,23 @@ double unigd_device::cached_width(const std::string& t_str, const FontCacheEntry
   constexpr std::size_t max_bytes = std::size_t{4} << 20;
   constexpr std::size_t entry_overhead = sizeof(CachedWidth) + 64;
 
-  const std::size_t hash = width_hash(&t_font, t_size, t_str);
+  const bool cacheable = std::isfinite(t_size) && t_str.size() <= max_str;
+  const std::size_t hash = cacheable ? width_hash(&t_font, t_size, t_str) : 0;
+  std::vector<CachedWidth>* bucket = nullptr;
   CachedWidth* cached = nullptr;
-  const auto bucket = m_width_cache.find(hash);
-  if (bucket != m_width_cache.end())
+  if (cacheable)
   {
-    for (auto& entry : bucket->second)
+    const auto it = m_width_cache.find(hash);
+    if (it != m_width_cache.end())
     {
-      if (entry.font == &t_font && entry.size == t_size && entry.str == t_str)
+      bucket = &it->second;
+      for (auto& entry : *bucket)
       {
-        cached = &entry;
-        break;
+        if (entry.font == &t_font && entry.size == t_size && entry.str == t_str)
+        {
+          cached = &entry;
+          break;
+        }
       }
     }
   }
@@ -883,25 +889,30 @@ double unigd_device::cached_width(const std::string& t_str, const FontCacheEntry
   {
     return cached->width;
   }
+  auto& last = m_last_width;
+  if (last.font == &t_font && last.size == t_size && last.str == t_str &&
+      same_runs(last.runs, t_runs))
+  {
+    return last.width;
+  }
 
   double width = 0.0;
-  if (!str_width(t_str, t_font, t_size, t_runs, &width))
-  {
-    return width;  // not cached: systemfonts may succeed next time
-  }
+  const bool ok = str_width(t_str, t_font, t_size, t_runs, &width);
+  const std::size_t bytes = entry_overhead + t_str.size() + runs_bytes(t_runs);
   if (cached != nullptr)
   {
-    m_width_cache_bytes =
-        m_width_cache_bytes - runs_bytes(cached->runs) + runs_bytes(t_runs);
-    cached->runs = t_runs;
-    cached->width = width;
-    return width;
+    // Stale fallback runs.
+    m_width_cache_bytes -= entry_overhead + cached->str.size() + runs_bytes(cached->runs);
+    --m_width_cache_entries;
+    bucket->erase(bucket->begin() + (cached - bucket->data()));
   }
-  if (t_str.size() > max_str)
+  // Failed measurements are not cached (systemfonts may succeed next time), and
+  // what the cache skips is kept for the next call only.
+  if (!ok || !cacheable || bytes > max_bytes)
   {
+    m_last_width = {&t_font, t_size, t_str, t_runs, width};
     return width;
   }
-  const std::size_t bytes = entry_overhead + t_str.size() + runs_bytes(t_runs);
   if (m_width_cache_entries >= max_entries || m_width_cache_bytes + bytes > max_bytes)
   {
     m_width_cache.clear();
