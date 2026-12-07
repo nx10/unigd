@@ -39,7 +39,7 @@ jobs:
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
           # Test graceful degradation without optional system libraries
-          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo, zlib]', no-optional: true}
+          - {os: ubuntu-latest,   r: 'release', name: ' [no cairo, no libdeflate]', no-optional: true}
 
     env: &check-env
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}

@@ -5,9 +5,9 @@
 
 #include "compress.h"
 
-// Baseline TIFF 6.0 with one IFD. The image is split into strips of about
-// 1 MiB, each compressed to a zlib stream (Compression = 8, no predictor).
-// The tags, their types and values are those libtiff wrote for unigd before.
+// TIFF 6.0 with one IFD, deflate strips and no resolution tags, as libtiff
+// wrote it for unigd before (same tags, types and values). Strips hold about
+// 1 MiB of pixels, each compressed to a zlib stream (no predictor).
 
 namespace unigd
 {

@@ -164,7 +164,7 @@ std::vector<uint8_t> gzip(const uint8_t* t_input, std::size_t t_size)
           c(libdeflate_alloc_compressor(libdeflate_level), &libdeflate_free_compressor);
       if (!c)
       {
-        return {};
+        return zlib_gzip(t_input, t_size);
       }
       const std::size_t bound = libdeflate_gzip_compress_bound(c.get(), t_size);
       const std::unique_ptr<uint8_t[]> buffer(new uint8_t[bound]);  // not zero-filled
