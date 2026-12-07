@@ -18,9 +18,10 @@ permissions:
 
 env:
   NOT_CRAN: true
-  # Fails if the build lacks Cairo or libtiff, whose tests would be skipped.
+  # The tests of missing renderers would be skipped, so their absence fails.
+  RENDERERS: png pdf tiff
   TESTS: >-
-    stopifnot(c("png", "pdf", "tiff") %in% unigd::ugd_renderers()$id);
+    stopifnot(strsplit(Sys.getenv("RENDERERS"), " ")[[1]] %in% unigd::ugd_renderers()$id);
     testthat::test_dir("tests/testthat", package = "unigd", load_package = "installed")
 
 jobs:
@@ -36,10 +37,12 @@ jobs:
       matrix:
         config:
           - {name: 'gcc ASan+UBSan', image: gcc-asan}
-          - {name: 'clang ASan+UBSan', image: clang-asan}
+          # libc++: Ubuntu's libtiffxx (libstdc++) does not link, so no TIFF.
+          - {name: 'clang ASan+UBSan', image: clang-asan, renderers: png pdf}
           - {name: 'valgrind', image: valgrind}
 
     env:
+      RENDERERS: ${{ matrix.config.renderers || 'png pdf tiff' }}
       # Stop at the first UBSan report, so findings fail the job.
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
 
@@ -60,12 +63,12 @@ jobs:
         if: matrix.config.image != 'valgrind'
         run: Rscript -e "$TESTS"
 
-      # Fails on memcheck errors and definite leaks. Other leaks are only
-      # reported.
+      # Fails on memcheck errors. Leaks are only reported: cairo's toy font
+      # cache and xml2 lose a few blocks.
       - name: Test (valgrind)
         if: matrix.config.image == 'valgrind'
         run: |
-          R -d "valgrind --error-exitcode=1 --errors-for-leak-kinds=definite" \
+          R -d "valgrind --error-exitcode=1 --errors-for-leak-kinds=none" \
             --no-save -e "$TESTS"
 
   tsan:
@@ -111,3 +114,10 @@ jobs:
           LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \
             TSAN_OPTIONS="suppressions=$PWD/.github/sanitizers/tsan.supp:second_deadlock_stack=1:report_signal_unsafe=0" \
             "$R_HOME/bin/exec/R" --no-echo --no-save --no-restore -e "$TESTS"
+
+      - name: Debug
+        if: failure()
+        run: |
+          eval "$(Rscript -e 'for (v in c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "LD_LIBRARY_PATH")) cat("export ", v, "=", shQuote(Sys.getenv(v)), "\n", sep = "")')"
+          LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" "$R_HOME/bin/exec/R" --no-echo --no-save --no-restore -e 'library(unigd); s <- ugd_render_inline({plot.new(); segments(0.5, 0.5, 1, 1); lines(c(0.5, 1, 0.5), c(0.5, 1, 1)); polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = "blue"); polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = NA)}); cat(sub("<style.*</style>", "", s)); print(sessionInfo()); print(packageVersion("xml2")); x <- xml2::read_xml(s); print(xml2::xml_find_all(x, ".//d1:polygon"))'
+          Rscript -e 'library(unigd); s <- ugd_render_inline({plot.new(); polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = "blue"); polygon(c(0.5, 1, 0.5), c(0.5, 1, 1), col = "red", border = NA)}); cat(s)' || true
