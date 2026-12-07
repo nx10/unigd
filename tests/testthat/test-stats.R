@@ -43,14 +43,14 @@ stats_from_json <- function(doc) {
 
 mixed_plot <- function() {
   set.seed(1)
-  plot(1:50, cumsum(rnorm(50)), type = "b", main = "Stats é")
+  plot(1:50, cumsum(rnorm(50)), type = "b", main = "Stats \u00e9")
   polygon(c(10, 20, 15), c(0, 2, 4), col = "grey")
   polypath(c(5, 10, 10, 5, NA, 6, 9, 9, 6), c(0, 0, 3, 3, NA, 1, 1, 2, 2),
            col = "red", rule = "evenodd")
   rect(30, -2, 40, 0, col = "blue")
   segments(1, 1, 50, 1)
   rasterImage(as.raster(matrix(c(0, 1, 1, 0), 2) * 0.5), 40, 2, 45, 4)
-  text(c(20, 25, 30), 3, c("a", "bb", "ü"))
+  text(c(20, 25, 30), 3, c("a", "bb", "\u00fc"))
 }
 
 test_that("stats count each kind of draw call", {
