@@ -6,6 +6,7 @@
 #include <cairo-pdf.h>
 #include <cairo-ps.h>
 #include <cmath>
+#include <cstring>
 #include <sstream>
 
 #include <fmt/format.h>
@@ -2013,22 +2014,34 @@ void RendererCairoTiff::render(const Page& t_page, double t_scale)
   TIFFSetField(tiff, TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
   const uint16_t extras[] = {EXTRASAMPLE_ASSOCALPHA};
   TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, EXTRASAMPLE_ASSOCALPHA, extras);
-  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(tiff, width * argb_size));
+  const uint32_t rows_per_strip = TIFFDefaultStripSize(tiff, width * argb_size);
+  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, rows_per_strip);
 
+  // Cairo's native-endian ARGB32 to RGBA bytes, in place, without row padding.
   const std::size_t line_size = static_cast<std::size_t>(width) * argb_size;
-  std::vector<unsigned char> line(line_size);
-  for (int row = 0; row < height && m_ok; ++row)
+  for (int row = 0; row < height; ++row)
   {
-    const std::size_t row_offset = static_cast<std::size_t>(stride) * row;
+    const unsigned char* src = raw_buffer.data() + static_cast<std::size_t>(stride) * row;
+    unsigned char* dst = raw_buffer.data() + line_size * row;
     for (std::size_t x = 0; x < line_size; x += argb_size)
     {
-      const std::size_t raw_offset = row_offset + x;
-      line[x] = raw_buffer[raw_offset + 2];
-      line[x + 1] = raw_buffer[raw_offset + 1];
-      line[x + 2] = raw_buffer[raw_offset];
-      line[x + 3] = raw_buffer[raw_offset + 3];
+      uint32_t px;
+      std::memcpy(&px, src + x, sizeof(px));
+      dst[x] = static_cast<unsigned char>(px >> 16);
+      dst[x + 1] = static_cast<unsigned char>(px >> 8);
+      dst[x + 2] = static_cast<unsigned char>(px);
+      dst[x + 3] = static_cast<unsigned char>(px >> 24);
     }
-    m_ok = TIFFWriteScanline(tiff, line.data(), row) >= 0;
+  }
+
+  // Whole strips, not scanlines: libtiff can then compress with libdeflate
+  // (about twice as fast as zlib) where it is built with it.
+  for (uint32_t row = 0, strip = 0; row < static_cast<uint32_t>(height) && m_ok;
+       row += rows_per_strip, ++strip)
+  {
+    const uint32_t rows = std::min(rows_per_strip, static_cast<uint32_t>(height) - row);
+    m_ok = TIFFWriteEncodedStrip(tiff, strip, raw_buffer.data() + line_size * row,
+                                 static_cast<tmsize_t>(line_size * rows)) >= 0;
   }
 
   TIFFClose(tiff);
