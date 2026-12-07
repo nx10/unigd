@@ -55,10 +55,10 @@ Each measurement opens a device, draws one of the test plots, writes the file
 and closes the device. For unigd that is `ugd()`, the plot, `ugd_save()` and
 `dev.off()`. Raster output is 720 x 576 px, vector output 10 x 8 in. Each
 plot ran 15 times per device, with the devices of a format taking turns. The
-tables show the median time in milliseconds, the fastest device in bold. The
-machine ran other work at the same time: taking turns gives all devices the
-same load, but between two runs the medians differed by 18% (median
-difference), so small differences in the tables are noise.
+tables show the median time in milliseconds, the fastest device in bold.
+Taking turns gives all devices the same machine load, but the medians of the
+other devices differed by 11% (median difference) between this run and an
+earlier one, so small differences in the tables are noise.
 
 ```{r sysinfo, results="asis"}
 pkgs <- si$packages[!is.na(si$packages)]
@@ -123,23 +123,24 @@ size_table()
 
 ## Findings
 
-- SVG: unigd is the fastest device for every plot, from 1.4 times
-  (`polygons`) to 10 times (`scatter_large`) faster than the next one, and
-  writes the smallest files.
-- PNG: the devices are close. unigd is not the fastest on any plot, but within
-  11% of the fastest on four of the six; it takes 26% longer than
-  `png(type = "windows")` on `scatter_small` and 37% longer than
-  `png(type = "cairo")` on `text_heavy`. Its files are 14% and 27% larger
-  than those of `png(type = "cairo")` and `Cairo::CairoPNG()`.
-- PDF: `pdf()`, which does not use Cairo, is the fastest on four plots, unigd
-  on `polygons` and `ggplot_complex`. unigd takes about as long as
-  `cairo_pdf()`, except on `text_heavy`, where it is 3 times slower than
-  `cairo_pdf()` and 5 times slower than `pdf()`.
+- SVG: unigd is the fastest device for every plot and writes the smallest
+  files. Apart from `ggplot_complex`, it is 1.3 times (`polygons`) to 9 times
+  (`scatter_large`) faster than the next one.
+- PNG: the devices are close. unigd is the fastest on `scatter_large` and
+  `ggplot_complex` and within 2% of the fastest on `polygons`. It takes 13%
+  longer than `png(type = "windows")` on `scatter_small`, 15% longer than
+  'ragg' on `lines` and 40% longer than `png(type = "cairo")` on
+  `text_heavy`. Its files are 14% and 27% larger than those of
+  `png(type = "cairo")` and `Cairo::CairoPNG()`.
+- PDF: `pdf()`, which does not use Cairo, is the fastest on every plot; on
+  `polygons`, unigd and `cairo_pdf()` take the same time. unigd takes about
+  as long as `cairo_pdf()`, except on `text_heavy`, where it takes 3 times as
+  long as `cairo_pdf()` and 5 times as long as `pdf()`.
 - TIFF: unigd is not the fastest on any plot. `tiff(type = "cairo")` and
   'ragg', the fastest, write uncompressed files, 23 times the size of unigd's.
-  Against `Cairo::CairoTIFF()`, which also compresses, unigd takes up to 26%
-  longer on five plots and 19% less time on `scatter_large`.
+  Against `Cairo::CairoTIFF()`, which also compresses, unigd takes 17 to 47%
+  less time on five plots and about the same on `ggplot_complex`.
 - `ggplot_complex` is dominated by 'ggplot2' itself (the loess fit and the
-  layout): all devices of a format are within 16% of each other.
+  layout): all devices of a format are within 12% of each other.
 
 To run the benchmark, from a clone of the repository: `Rscript bench/run.R`.
