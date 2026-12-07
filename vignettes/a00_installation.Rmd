@@ -39,8 +39,8 @@ The SVG, JSON, TikZ and other renderers are always available. Use
 
 The `configure` script looks for each library with `pkg-config` (keep it on
 your `PATH`), then in the paths R was built with. At the end it prints which
-optional features were found. Missing optional libraries only disable their
-renderers; missing required libraries stop the installation with install
+optional features were found. A missing optional library only turns off what
+it enables; a missing required library stops the installation with install
 hints.
 
 ### Debian, Ubuntu, etc.
@@ -88,7 +88,7 @@ Rtools 4.4 and newer.
 
 ### Fonts
 
-The `{systemfonts}` dependency needs `fontconfig` and `freetype2` when built
+The 'systemfonts' dependency needs `fontconfig` and `freetype2` when built
 from source on Linux (`libfontconfig1-dev` on Debian/Ubuntu,
 `fontconfig-devel` on Fedora).
 

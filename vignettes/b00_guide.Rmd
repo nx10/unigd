@@ -28,7 +28,7 @@ hist(temp, col="darkblue")                     # (2) Plot a histogram
 dev.off()                                      # (3) Close the device
 ```
 
-This has some unfortunate constraints:
+This has some drawbacks:
 
 - Rendering information must be specified _before_ the plot is created:
   file format, filepath, and dimensions.
@@ -37,7 +37,7 @@ This has some unfortunate constraints:
 - No easy way to access the rendered data without writing to a file first.
 - `dev.off()` must be called every time, even if the plotting code errors.
 
-`unigd` solves these issues with a different graphics device architecture.
+`unigd` avoids these by separating plotting from rendering.
 
 ## Plot rendering with `unigd`
 
@@ -64,9 +64,8 @@ ugd_save(file="my_plot.pdf", width=300, height=300) # 300x300 PDF
 # ...
 ```
 
-Starting and closing a device can be cumbersome, especially if the plotting
-code errors and leaves the device open. For this reason `unigd` provides
-`ugd_*_inline` functions that handle device lifecycle automatically:
+The `ugd_*_inline()` functions open and close the device themselves, also
+when the plotting code fails:
 
 ```r
 library(unigd)
@@ -81,9 +80,9 @@ You can get the full list of included renderers with `ugd_renderers()`.
 
 ## In-memory render access
 
-For applications like report generation, web services, or interactive tools, you
-may want to access the rendered data directly instead of writing to a file. Use
-`ugd_render()` instead of `ugd_save()`:
+To get the rendered data in memory instead of in a file, for example for
+reports, web services or interactive tools, use `ugd_render()` instead of
+`ugd_save()`:
 
 ```r
 temp <- airquality$Temp
@@ -117,21 +116,21 @@ objects inside a plot independently of the plot dimensions. For example,
 `zoom=2` doubles all objects to 200%, `zoom=0.5` halves them to 50%.
 
 ```{r}
-my_svg_1_0 <- ugd_render_inline({
+png_1_0 <- ugd_render_inline({
   hist(temp, col="darkblue", main = "Zoom 1.0")
 }, as="png-base64", width=300, height=300, zoom=1.0)
 
-my_svg_1_5 <- ugd_render_inline({
+png_1_5 <- ugd_render_inline({
   hist(temp, col="darkblue", main = "Zoom 1.5")
 }, as="png-base64", width=300, height=300, zoom=1.5)
 
-my_svg_0_5 <- ugd_render_inline({
+png_0_5 <- ugd_render_inline({
   hist(temp, col="darkblue", main = "Zoom 0.5")
 }, as="png-base64", width=300, height=300, zoom=0.5)
 
 alts <- c("Histogram at zoom 1.0", "Histogram at zoom 1.5", "Histogram at zoom 0.5")
 knitr::raw_html(paste0(sprintf("<img src=\"%s\" alt=\"%s\" />",
-  c(my_svg_1_0, my_svg_1_5, my_svg_0_5), alts)))
+  c(png_1_0, png_1_5, png_0_5), alts)))
 ```
 
 ### Paging (by index)
@@ -185,12 +184,11 @@ ugd_save(file="plot_b.png", page = id_b)
 dev.off()
 ```
 
-In practice this is usually simpler: just call `ugd_id()` after each plot
-to capture its ID.
+Usually it is simplest to call `ugd_id()` right after each plot.
 
 ### Special renderers
 
-`unigd` ships with a few special renderers beyond image formats:
+Besides image formats, `unigd` has a few special renderers:
 
 - `"strings"`: All text elements inside a plot, one per line. Useful for
   searching through plots. Glyph runs are not listed: their glyph IDs do not
@@ -198,9 +196,9 @@ to capture its ID.
 - `"meta"`: Plot metadata in JSON format: the size, the number of clips and
   draw calls, and a `"stats"` object that counts what the plot draws
   (markers, rectangles, segments, paths and their vertices, texts, glyph
-  runs, rasters and group uses). The counts are kept as R draws, so this
-  renderer takes the same time for any plot. They are an estimate: nested
-  content may count more than once.
+  runs, rasters and group uses). The counts are kept as R draws, so the time
+  this renderer takes does not depend on the plot. They are an estimate:
+  nested content may count more than once.
 - `"json"`: All information `unigd` has about a plot, in JSON format (see
   [JSON output](#json-output)).
 
@@ -296,7 +294,7 @@ an `@import` or `@font-face` rule, a `svglite::font_face()` object, or a font
 family name. `ugd()` turns family names into imports with
 `systemfonts::fonts_as_import()` once, when the device opens. That looks them
 up online (Bunny Fonts, Google Fonts, Font Library) and embeds the font
-available to R if none is found there. A family that can not be looked up, for
+available to R if none is found there. A family that cannot be looked up, for
 example when offline, is left out with a warning. The SVG names the font that R
 measured the text with, so a web font is only used if it has that family name.
 The font must therefore also be available to R (installed, or registered with
@@ -318,16 +316,12 @@ Only the `svg` and `svgz` renderers write web fonts. The portable renderers
 (`svgp` and `svgzp`) are meant to be embedded in HTML documents and have no
 style block, so load the fonts in the HTML document instead.
 
-## Performance considerations
+## Performance
 
-The key thing to understand is when `unigd` needs to ask the R graphics engine
-to redraw a plot. Rendering happens after drawing, and the last drawn dimensions
-are cached. Two rules follow from this:
-
-- Rendering the same plot in different formats: **fast** (no redraw needed).
-- Rendering the same plot in different dimensions: **slower** (triggers a redraw).
-
-Grouping renders by dimension avoids unnecessary redraws:
+`unigd` keeps a plot at the size it was last drawn at. Rendering it at that
+size needs no redraw, in any format. Rendering it at another size makes the R
+graphics engine redraw it, which is slower. Grouping renders by size avoids
+redraws:
 
 ```r
 # Two redraws (dimensions keep changing):
@@ -341,8 +335,7 @@ ugd_save(file="my_plot.svg",  width=600, height=400)
 ugd_save(file="my_plot.pdf", width=300, height=300) # redraw
 ```
 
-You can also avoid the initial redraw by setting the target dimensions at
-device creation time:
+To avoid the first redraw, open the device at the target size:
 
 ```r
 ugd(width=300, height=300)
@@ -350,13 +343,14 @@ ugd(width=300, height=300)
 ugd_save(file="my_plot.png", width=300, height=300) # no redraw needed
 ```
 
-If you omit the dimensions when calling rendering functions, the last known
-dimensions are used and no redraw occurs:
+Without a size, the rendering functions use the last one and do not redraw:
 
 ```r
 ugd_save(file="my_plot.png")
 ```
 
-All `ugd_*_inline` functions also avoid unnecessary redraws.
+The `ugd_*_inline()` functions open the device at the target size, so they
+do not redraw.
 
-Note that `zoom` interacts with dimensions: the cached width is `width / zoom`.
+`zoom` changes the size a plot is drawn at: the stored width is
+`width / zoom`.

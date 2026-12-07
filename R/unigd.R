@@ -4,7 +4,7 @@
 #'
 #' @param width Graphics device width (pixels).
 #' @param height Graphics device height (pixels).
-#' @param bg Background color.
+#' @param bg Background colour.
 #' @param pointsize Graphics device point size.
 #' @param system_fonts Named list of font names to be aliased with
 #'   fonts installed on your system. If unspecified, the R default
@@ -12,7 +12,7 @@
 #'   are aliased to the family returned by
 #'   [systemfonts::font_info()].
 #' @param user_fonts Named list of fonts to be aliased with font files
-#'   provided by the user rather than fonts properly installed on the
+#'   provided by the user rather than fonts installed on the
 #'   system. The aliases can be fonts from the fontquiver package,
 #'   strings containing a path to a font file, or a list containing
 #'   `name` and `file` elements with `name` indicating
@@ -172,7 +172,7 @@ ugd_renderers <- function() {
 #' @param index Plot index. If this is set to `0`, the last page will be
 #'   selected.
 #' @param limit Limit the number of returned IDs. If this is set to a
-#'  value > 1 the returned type is a list if IDs. Set to `0` for all.
+#'  value > 1 the returned type is a list of IDs. Set to `0` for all.
 #' @param which Which device (ID).
 #' @param state Include the current device state in the returned result
 #'  (see also: [ugd_state()]).
@@ -247,7 +247,7 @@ print.unigd_pid <- function(x, ...) cat(x$id)
 #' @param which Which device (ID).
 #'
 #' @return Rendered plot. Text renderers return strings, binary renderers
-#'   return byte arrays.
+#'   return raw vectors.
 #'
 #' @export
 #'
@@ -283,8 +283,8 @@ ugd_render <- function(page = 0,
 #'   will be selected.
 #' @param zoom Zoom level. (For example: `2` corresponds to 200%, `0.5` would
 #'   be 50%.)
-#' @param as Renderer. When set to `"auto"` renderer is inferred from the file
-#'   extension.
+#' @param as Renderer. When set to `"auto"` the renderer is inferred from the
+#'   file extension.
 #' @param which Which device (ID).
 #'
 #' @return No return value. Plot will be saved to file.
@@ -438,7 +438,7 @@ inline_device <- function(...) {
 #'
 #' Convenience function for quick inline plot rendering.
 #' This is similar to [ugd_render()] but the plotting code
-#' is specified inline and an unigd graphics device is managed
+#' is specified inline and a unigd graphics device is managed
 #' (created and closed) automatically. Starting a device with [ugd()] is
 #' therefore not necessary.
 #'
@@ -454,7 +454,7 @@ inline_device <- function(...) {
 #' @param ... Additional parameters passed to `ugd(...)`
 #'
 #' @return Rendered plot. Text renderers return strings, binary renderers
-#'   return byte arrays.
+#'   return raw vectors.
 #' @export
 #'
 #' @examples
@@ -497,7 +497,7 @@ ugd_render_inline <- function(code,
 #'
 #' Convenience function for quick inline plot rendering.
 #' This is similar to [ugd_save()] but the plotting code
-#' is specified inline and an unigd graphics device is managed
+#' is specified inline and a unigd graphics device is managed
 #' (created and closed) automatically. Starting a device with [ugd()] is
 #' therefore not necessary.
 #'

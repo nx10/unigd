@@ -30,8 +30,8 @@ will be selected.}
 \item{zoom}{Zoom level. (For example: \code{2} corresponds to 200\%, \code{0.5} would
 be 50\%.)}
 
-\item{as}{Renderer. When set to \code{"auto"} renderer is inferred from the file
-extension.}
+\item{as}{Renderer. When set to \code{"auto"} the renderer is inferred from the
+file extension.}
 
 \item{which}{Which device (ID).}
 }

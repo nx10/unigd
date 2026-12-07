@@ -20,7 +20,7 @@ ugd(
 
 \item{height}{Graphics device height (pixels).}
 
-\item{bg}{Background color.}
+\item{bg}{Background colour.}
 
 \item{pointsize}{Graphics device point size.}
 
@@ -31,7 +31,7 @@ are aliased to the family returned by
 \code{\link[systemfonts:font_info]{systemfonts::font_info()}}.}
 
 \item{user_fonts}{Named list of fonts to be aliased with font files
-provided by the user rather than fonts properly installed on the
+provided by the user rather than fonts installed on the
 system. The aliases can be fonts from the fontquiver package,
 strings containing a path to a font file, or a list containing
 \code{name} and \code{file} elements with \code{name} indicating

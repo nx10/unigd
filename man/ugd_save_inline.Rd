@@ -41,7 +41,7 @@ No return value. Plot will be saved to file.
 \description{
 Convenience function for quick inline plot rendering.
 This is similar to \code{\link[=ugd_save]{ugd_save()}} but the plotting code
-is specified inline and an unigd graphics device is managed
+is specified inline and a unigd graphics device is managed
 (created and closed) automatically. Starting a device with \code{\link[=ugd]{ugd()}} is
 therefore not necessary.
 }

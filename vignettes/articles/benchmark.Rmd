@@ -137,8 +137,8 @@ size_table()
   `cairo_pdf()` and 5 times slower than `pdf()`.
 - TIFF: unigd is not the fastest on any plot. `tiff(type = "cairo")` and
   'ragg', the fastest, write uncompressed files, 23 times the size of unigd's.
-  `Cairo::CairoTIFF()`, which also compresses, is up to 25% faster than
-  unigd on five plots and 19% slower on `scatter_large`.
+  Against `Cairo::CairoTIFF()`, which also compresses, unigd takes up to 26%
+  longer on five plots and 19% less time on `scatter_large`.
 - `ggplot_complex` is dominated by 'ggplot2' itself (the loess fit and the
   layout): all devices of a format are within 16% of each other.
 

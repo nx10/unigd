@@ -38,11 +38,11 @@ See [system requirements](https://nx10.dev/unigd/articles/a00_installation.html#
 
 ## Getting started
 
-See [the guide](https://nx10.dev/unigd/articles/b00_guide.html) for more details.
+See [the guide](https://nx10.dev/unigd/articles/b00_guide.html).
 
-## Contributions welcome!
+## Contributing
 
-`unigd` is mostly written in C++, but contributions to the tests (in R) or the documentation are also always welcome!
+`unigd` is mostly written in C++, but contributions to the tests (in R) and the documentation are just as welcome.
 
 ## About &amp; License
 
