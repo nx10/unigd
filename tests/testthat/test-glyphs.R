@@ -329,9 +329,15 @@ test_that("Cairo bounds glyphs with unknown or empty outlines by twice their siz
 test_that("Cairo does not hold font files open or keep stale or failed fonts", {
   skip_if_not_installed("fontquiver")
   skip_if_not(has_png())
+  sans <- glyph_font_file()
+  # systemfonts keeps the files of the faces it caches open, which blocks
+  # removing them on some Windows versions
+  probe <- tempfile(fileext = ".ttf")
+  file.copy(sans, probe)
+  systemfonts::font_info(path = probe)
+  skip_if_not(file.remove(probe), "systemfonts holds font files open")
   file <- tempfile(fileext = ".ttf")
   on.exit(unlink(file), add = TRUE)
-  sans <- glyph_font_file()
   mono <- fontquiver::font("Liberation", "Mono", "Regular")$ttf
   # the glyphs of "WWW" in Liberation Sans, from `file`
   run <- glyph_run("WWW", size = 40)
