@@ -133,8 +133,9 @@ json_grobs <- function(page, W, H) {
           grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style)
         } else {
           grDevices::glyphFont(f$file, f$index, f$family, f$weight, f$style,
+                               # doubles: ragg 1.6.0 misreads integer axes
                                variations = do.call(grDevices::glyphFontVariation,
-                                                    f$variations))
+                                                    lapply(f$variations, as.double)))
         }
         info <- grDevices::glyphInfo(
           vapply(g, function(e) e$id, 0), vapply(g, function(e) e$x, 0),
